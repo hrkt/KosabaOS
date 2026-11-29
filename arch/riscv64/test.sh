@@ -872,7 +872,7 @@ echo "== scenario AI: oled_text syscall =="
 out=$(strip_ticks < test-ai.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
-    "oled: done" 'oled: text "HELLO"' 'oled: text "NEW DISPLAY"' || rc=1
+    "oled: done" 'oled: text "hello"' 'oled: text "new display"' || rc=1
 report "AI oled_text syscall (oled.elf via dmesg)" $rc
 
 echo "== scenario AJ: misaligned access =="
