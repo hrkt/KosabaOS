@@ -73,6 +73,12 @@ vtcon_prog_start:
     .incbin "vtcon.elf"
 vtcon_prog_end:
 
+    .globl ed_prog_start
+    .globl ed_prog_end
+ed_prog_start:
+    .incbin "ed.elf"
+ed_prog_end:
+
     .globl seek_prog_start
     .globl seek_prog_end
 seek_prog_start:

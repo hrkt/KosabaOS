@@ -1093,6 +1093,34 @@ echo "$out" | grep -q "at-front-check" || rc=1
 echo "$out" | grep -Eq "vtcon: drained [1-9][0-9]*" || rc=1
 report "AT getty lcd front" $rc
 
+echo "== scenario AU: ed line editor (W4) =="
+# run ed で /sd にファイルを作り、a で 2 行書いて w で保存、
+# cat で中身を見る。再度開いて 1d で 1 行目を消して保存し、
+# cat で残りだけになることを回数で見る (入力エコー + cat の
+# 出現回数: hello ed は 2 回、second line は 3 回のはず)
+{ sleep 3; printf 'run ed.elf /sd/EDTEST.TXT\n'; sleep 1; \
+  printf 'a\n'; sleep 1; \
+  printf 'hello ed\n'; sleep 1; \
+  printf 'second line\n'; sleep 1; \
+  printf '.\n'; sleep 1; \
+  printf 'w\n'; sleep 1; \
+  printf 'q\n'; sleep 1; \
+  printf 'cat /sd/EDTEST.TXT\n'; sleep 1; \
+  printf 'run ed.elf /sd/EDTEST.TXT\n'; sleep 1; \
+  printf '1d\n'; sleep 1; \
+  printf 'w\n'; sleep 1; \
+  printf 'q\n'; sleep 1; \
+  printf 'cat /sd/EDTEST.TXT\n'; sleep 1; \
+  printf 'exit\n'; sleep 1; } \
+    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-au.log 2>&1 || true
+out=$(strip_ticks < test-au.log)
+rc=0
+echo "$out" | grep -q "ed: new file" || rc=1
+[ "$(echo "$out" | grep -c "hello ed")" -eq 2 ] || rc=1
+[ "$(echo "$out" | grep -c "second line")" -eq 3 ] || rc=1
+report "AU ed line editor" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
