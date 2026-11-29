@@ -18,8 +18,9 @@
  * フレームバッファは 128x64 / 8 = 1024 バイト。
  * SSD1315 の GDDRAM と同じ並び (ページ = 8 行の帯、
  * バイト内 bit0 が帯の最上行) なので、そのまま送れる。
- * フォントは LCD と同じ 5x7 大文字フォント (lcd.c の表の
- * 複製。字形の並びも同じ: テーブルの bit6 が最上行)。
+ * フォントは LCD と同じ 5x7 フォント (lcd.c の表の複製。
+ * 印字可能 ASCII 全字形入り。字形の並びも同じ:
+ * テーブルの bit6 が最上行)。
  */
 
 #include <stdint.h>
@@ -329,22 +330,17 @@ static void oled_draw_char(uint32_t px, uint32_t page, char c)
     }
 }
 
-static char oled_upper(char c)
-{
-    if (c >= 'a' && c <= 'z')
-        return (char)(c - 'a' + 'A');
-    return c;
-}
-
-/* 1 行分 (最大 21 文字) を描いて klog に残す */
+/* 1 行分 (最大 21 文字) を描いて klog に残す。
+ * 文字はそのまま出す (小文字の字形も表にあるので、
+ * かつて字形が無かった時代の大文字化は 2026-11-30 に廃止) */
 static void oled_draw_line(uint32_t line, const char *s, uint32_t len)
 {
     uint32_t i;
     for (i = 0; i < len; i++)
-        oled_draw_char(i * 6, line, oled_upper(s[i]));
+        oled_draw_char(i * 6, line, s[i]);
     lkputs("oled: text \"");
     for (i = 0; i < len; i++)
-        lkputc(oled_upper(s[i]));
+        lkputc(s[i]);
     lkputs("\"\n");
 }
 
