@@ -1121,6 +1121,28 @@ echo "$out" | grep -q "ed: new file" || rc=1
 [ "$(echo "$out" | grep -c "second line")" -eq 3 ] || rc=1
 report "AU ed line editor" $rc
 
+echo "== scenario AV: pointer events (WM stage 1) =="
+# ptr.elf を起動し、UART にマウスのデバイスフレーム
+# (0x80, ボタン, dx, dy) を流す。ポインタは中央 (160, 120)
+# から始まるので、dx=10, dy=5 で move 170 125、ボタン 2 で
+# btn 2 170 125 が出るはず。フレームのバイトは 8 進で送る
+# (dash の printf でも効く \0ooo 形式)。
+# 注意: ボタンに 0x01 は使えない。QEMU -nographic の
+# mux が Ctrl-A (0x01) をエスケープとして次の 1 バイト
+# ごと飲み込むため (実機の UART では普通のバイト)
+{ sleep 3; printf 'run ptr.elf\n'; sleep 2; \
+  printf '\200\000\012\005'; sleep 2; \
+  printf '\200\002\000\000'; sleep 2; \
+  printf 'q\n'; sleep 1; \
+  printf 'exit\n'; sleep 1; } \
+    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-av.log 2>&1 || true
+out=$(strip_ticks < test-av.log)
+rc=0
+check_order "$out" "ptr: start" \
+    "ptr: move 170 125" "ptr: btn 2 170 125" "ptr: done" || rc=1
+report "AV pointer events" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

@@ -79,6 +79,12 @@ ed_prog_start:
     .incbin "ed.elf"
 ed_prog_end:
 
+    .globl ptr_prog_start
+    .globl ptr_prog_end
+ptr_prog_start:
+    .incbin "ptr.elf"
+ptr_prog_end:
+
     .globl seek_prog_start
     .globl seek_prog_end
 seek_prog_start:

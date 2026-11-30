@@ -28,6 +28,7 @@
 #include "gfx.h"
 #include "audio.h"
 #include "saver.h"   /* 入力活動の記録 (SYS_GETC の成功) */
+#include "input.h"   /* 入力の振り分けとポインタイベント (WM 段1) */
 #include "ssd1315.h" /* OLED 表示 (syscall 48 / 49) */
 #include "traplog.h" /* M シムのトラップ記録の drain (k210) */
 #include "panic.h"   /* カーネル例外で止まるときの画面表示 */
@@ -297,6 +298,7 @@ void trap_init(void)
 /* 53 は音声時計用に予約 (doc/syscalls.md) */
 #define SYS_CONSOLE_SET_OUT 54
 #define SYS_CONSOLE_READ 55
+#define SYS_INPUT_EVENT 57
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -2313,7 +2315,7 @@ static int do_syscall(uint64_t *frame)
                 frame[FRAME_A1] * (TIMER_HZ / 1000);
         }
         for (;;) {
-            int c = uart_try_getc();
+            int c = input_try_getc();
             if (c >= 0) {
                 charge_runner();  /* 待ちの間は数えない (旗が
                                    * 立っている間に精算する) */
@@ -3300,6 +3302,23 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
         } else {
             frame[FRAME_A0] = (uint64_t)n;
+        }
+        break;
+    }
+    case SYS_INPUT_EVENT: {
+        /* ポインタイベントの読み出し (doc/wm-design.md
+         * 段1)。a0 = int[4] {種類、x、y、ボタン}。
+         * 仕様は doc/syscalls.md の 57 番。どの走者から
+         * でも呼べる */
+        int ev[4];
+        if (!input_read_event(ev)) {
+            frame[FRAME_A0] = 0;
+        } else if (copy_to_user(frame[FRAME_A0],
+                                (const unsigned char *)ev,
+                                sizeof(ev)) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+        } else {
+            frame[FRAME_A0] = 1;
         }
         break;
     }

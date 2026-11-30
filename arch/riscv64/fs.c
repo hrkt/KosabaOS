@@ -58,6 +58,8 @@ extern unsigned char vtcon_prog_start[];
 extern unsigned char vtcon_prog_end[];
 extern unsigned char ed_prog_start[];
 extern unsigned char ed_prog_end[];
+extern unsigned char ptr_prog_start[];
+extern unsigned char ptr_prog_end[];
 extern unsigned char seek_prog_start[];
 extern unsigned char seek_prog_end[];
 extern unsigned char oled_prog_start[];
@@ -587,6 +589,8 @@ void fs_init(void)
            (uint64_t)(vtcon_prog_end - vtcon_prog_start));
     fs_add("ed.elf", ed_prog_start,
            (uint64_t)(ed_prog_end - ed_prog_start));
+    fs_add("ptr.elf", ptr_prog_start,
+           (uint64_t)(ptr_prog_end - ptr_prog_start));
     fs_add("seek.elf", seek_prog_start,
            (uint64_t)(seek_prog_end - seek_prog_start));
     fs_add("oled.elf", oled_prog_start,

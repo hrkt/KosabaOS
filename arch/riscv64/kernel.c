@@ -28,6 +28,7 @@
 #include "smp.h"
 #include "time.h"
 #include "saver.h"  /* 入力活動の記録とキー待ちの申告 */
+#include "input.h"  /* 入力の振り分け (デバイスフレームの横取り) */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"  /* ボード付属 LCD へのステータス表示 (k210 のみ) */
 
@@ -99,7 +100,7 @@ static char console_getc(void)
 {
     int c;
 
-    while ((c = uart_try_getc()) < 0) {
+    while ((c = input_try_getc()) < 0) {
         sched_poll();
     }
     /* 入力活動 (スクリーンセーバーの物差し。コンソールの
