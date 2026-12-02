@@ -1143,6 +1143,21 @@ check_order "$out" "ptr: start" \
     "ptr: move 170 125" "ptr: btn 2 170 125" "ptr: done" || rc=1
 report "AV pointer events" $rc
 
+echo "== scenario AW: oled_line syscall (screen layer stage 2) =="
+# oled.elf line が syscall 56 で 1 行だけ描く
+# (doc/screen-layer-design.md 段2)。virt では klog の
+# oled line 行とコンソールの "oled: line done" で判定する
+{ sleep 3; printf 'run oled.elf line 2 hello line\n'; sleep 3; \
+  printf 'dmesg\n'; sleep 2; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-aw.log 2>&1 || true
+out=$(strip_ticks < test-aw.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "oled: line done" 'oled: line 2 "hello line"' || rc=1
+report "AW oled_line syscall (oled.elf via dmesg)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
