@@ -15,4 +15,9 @@ int oled_text_multi(const char *s);
 /* syscall 49 (oled_clear): 消去して転送する。0 / -1 */
 int oled_clear_flush(void);
 
+/* syscall 56 (oled_line): 1 行 (ページ) だけを消して描き、
+ * そのページだけ転送する (doc/screen-layer-design.md 段2)。
+ * 戻り値: 0 / -1 (OLED が無い) / -2 (行が範囲外) */
+int oled_line(int row, const char *s);
+
 #endif

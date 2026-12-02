@@ -6,8 +6,11 @@
  * 両方) の間だけ全画面を取って (51)、LCD キューに溜まった
  * putc 出力を 55 で drain して文字グリッドに描く。
  * グリッドは 53 桁 x 30 行 (5x7 scale 1、1 字 6x8px)。
- * \n \r \b を処理し、ESC シーケンスは最終バイトまで
- * 読み飛ばす。満行でスクロールする。
+ *
+ * グリッド・カーソル・dirty・ストリーム解釈は画面層の核
+ * (screen.c、doc/screen-layer-design.md 段2) に移した。
+ * ここに残るのは LCD backend (dirty な行を gfx で描く、
+ * カーソルは下線) とセッションの見回りだけ。
  *
  * フォントは当面 gfx_text (46) のカーネル側 5x7 を使う
  * (clock.elf と同じ立場。libdashi のフォントマネージャが
@@ -18,6 +21,8 @@
  * "vtcon: drained <n>" を 1 行だけ出す (test.sh の AS)。
  * 実機での絵の確認は W5。
  */
+
+#include "screen.h"
 
 #define SYS_PUTC 1
 #define SYS_EXIT 3
@@ -86,98 +91,15 @@ static void put_dec(long v)
     }
 }
 
-static char grid[ROWS][COLS];
-static int dirty[ROWS];
-static int cur_row = 0;
-static int cur_col = 0;
-static int esc = 0;             /* ESC シーケンスの途中 */
+static scr_t scr;               /* 画面層の核 (グリッド一式) */
 static long drained = 0;        /* 今回の LCD 期間の読み出し数 */
 static int claimed = 0;         /* 全画面を取っているか */
 static int prev_row = 0;        /* カーソルがあった行 */
-static int prev_col = 0;
-
-static void mark_all_dirty(void)
-{
-    int r;
-    for (r = 0; r < ROWS; r++) {
-        dirty[r] = 1;
-    }
-}
-
-static void scroll_up(void)
-{
-    int r, c;
-    for (r = 0; r < ROWS - 1; r++) {
-        for (c = 0; c < COLS; c++) {
-            grid[r][c] = grid[r + 1][c];
-        }
-    }
-    for (c = 0; c < COLS; c++) {
-        grid[ROWS - 1][c] = ' ';
-    }
-    mark_all_dirty();
-}
-
-static void feed_char(char c)
-{
-    if (esc) {
-        /* ESC シーケンス: 最終バイト (0x40〜0x7E) まで読む */
-        if (c >= 0x40 && c <= 0x7E) {
-            esc = 0;
-        }
-        return;
-    }
-    if (c == 0x1B) {
-        esc = 1;
-        return;
-    }
-    if (c == '\n') {
-        cur_col = 0;
-        cur_row++;
-        if (cur_row >= ROWS) {
-            scroll_up();
-            cur_row = ROWS - 1;
-        }
-        dirty[cur_row] = 1;
-        return;
-    }
-    if (c == '\r') {
-        cur_col = 0;
-        return;
-    }
-    if (c == 0x08 || c == 0x7F) {
-        if (cur_col > 0) {
-            cur_col--;
-            grid[cur_row][cur_col] = ' ';
-            dirty[cur_row] = 1;
-        }
-        return;
-    }
-    if (c >= 0x20 && c < 0x7F) {
-        grid[cur_row][cur_col] = c;
-        dirty[cur_row] = 1;
-        cur_col++;
-        if (cur_col >= COLS) {
-            cur_col = 0;
-            cur_row++;
-            if (cur_row >= ROWS) {
-                scroll_up();
-                cur_row = ROWS - 1;
-            }
-        }
-        return;
-    }
-    /* その他の制御文字は捨てる */
-}
 
 static void draw_row(int r)
 {
     char line[COLS + 1];
-    int c;
-    for (c = 0; c < COLS; c++) {
-        line[c] = grid[r][c];
-    }
-    line[COLS] = '\0';
+    scr_line(&scr, r, line);
     /* 空白は字形を描かないので、行全体を地色で消してから描く */
     syscall3(SYS_GFX_RECT, 0 | ((long)(r * CELL_H) << 16),
              (long)(COLS * CELL_W) | ((long)CELL_H << 16), BG);
@@ -189,7 +111,8 @@ static void draw_cursor(void)
 {
     /* 下線ブロック (5x1) をカーソル位置に置く */
     syscall3(SYS_GFX_RECT,
-             (long)(cur_col * CELL_W) | ((long)(cur_row * CELL_H + 7) << 16),
+             (long)(scr.cur_col * CELL_W) |
+                 ((long)(scr.cur_row * CELL_H + 7) << 16),
              (long)5 | ((long)1 << 16), CUR);
 }
 
@@ -206,33 +129,27 @@ static void drain_and_draw(void)
         }
         drained += n;
         for (i = 0; i < n; i++) {
-            feed_char(buf[i]);
+            scr_putc(&scr, buf[i]);
         }
     }
     /* カーソルがいた行も描き直す (下線の残りを消すため) */
-    dirty[prev_row] = 1;
+    scr.dirty[prev_row] = 1;
     for (i = 0; i < ROWS; i++) {
-        if (dirty[i]) {
+        if (scr.dirty[i]) {
             draw_row(i);
-            dirty[i] = 0;
+            scr.dirty[i] = 0;
         }
     }
     draw_cursor();
-    prev_row = cur_row;
-    prev_col = cur_col;
+    prev_row = scr.cur_row;
 }
 
 __attribute__((section(".text.start")))
 void _start(void)
 {
-    int r, c;
     long mode;
 
-    for (r = 0; r < ROWS; r++) {
-        for (c = 0; c < COLS; c++) {
-            grid[r][c] = ' ';
-        }
-    }
+    scr_init(&scr, COLS, ROWS);
     puts_("vtcon: start\n");
     for (;;) {
         mode = syscall3(SYS_CONSOLE_SET_OUT, -1, 0, 0);
@@ -240,7 +157,7 @@ void _start(void)
             if (!claimed) {
                 if (syscall3(SYS_GFX_LAYOUT, 2, 0, 0) == 0) {
                     claimed = 1;
-                    mark_all_dirty();
+                    scr_mark_all(&scr);
                 }
             }
             if (claimed) {

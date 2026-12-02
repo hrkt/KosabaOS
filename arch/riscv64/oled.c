@@ -3,6 +3,7 @@
  *
  *   run oled <単語> [単語...]   引数を空白でつないで表示
  *   run oled clear              消去する
+ *   run oled line <行> <単語...> 1 行だけ描く (syscall 56)
  *
  * 折り返しはカーネル側 (ssd1315.c) が行う。文字は
  * そのまま出る (小文字も字形がある)。
@@ -17,6 +18,7 @@
 #define SYS_EXIT 3
 #define SYS_OLED_TEXT 48
 #define SYS_OLED_CLEAR 49
+#define SYS_OLED_LINE 56
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
@@ -66,6 +68,35 @@ void _start(int argc, char **argv)
     if (argc < 2) {
         puts_("usage: run oled <words...> | clear\n");
         exit_(2);
+    }
+
+    if (argc >= 3 && str_eq(argv[1], "line")) {
+        /* run oled line <行 0-7> <単語...>: 1 行だけ描く
+         * (syscall 56、doc/screen-layer-design.md 段2) */
+        long r;
+        if (argc < 4 || argv[2][0] < '0' || argv[2][0] > '7' ||
+            argv[2][1] != '\0') {
+            puts_("usage: run oled line <0-7> <words...>\n");
+            exit_(2);
+        }
+        for (i = 3; i < argc; i++) {
+            if (i > 3 && n < (int)sizeof(buf) - 1)
+                buf[n++] = ' ';
+            for (k = 0; argv[i][k] && n < (int)sizeof(buf) - 1; k++)
+                buf[n++] = argv[i][k];
+        }
+        buf[n] = '\0';
+        r = syscall3(SYS_OLED_LINE, argv[2][0] - '0', (long)buf, 0);
+        if (r == -2) {
+            puts_("usage: run oled line <0-7> <words...>\n");
+            exit_(2);
+        }
+        if (r != 0) {
+            puts_("oled: no display\n");
+            exit_(3);
+        }
+        puts_("oled: line done\n");
+        exit_(0);
     }
 
     if (argc == 2 && str_eq(argv[1], "clear")) {

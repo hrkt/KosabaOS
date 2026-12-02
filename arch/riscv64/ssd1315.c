@@ -77,6 +77,26 @@ static void oled_clear_fb(void)
         oled_fb[i] = 0;
 }
 
+/* 1 ページ (1 行) だけを転送する (syscall 56 用)。
+ * 全画面転送 (oled_flush) の 1/8 の量で済む */
+static int oled_flush_page(uint32_t page)
+{
+    uint8_t win[6];
+    uint8_t buf[129];
+    uint32_t i;
+
+    win[0] = 0x21; win[1] = 0; win[2] = 127;   /* 列 0〜127 */
+    win[3] = 0x22; win[4] = (uint8_t)page; win[5] = (uint8_t)page;
+    if (oled_send_cmds(win, sizeof(win)) != 0)
+        return -1;
+    buf[0] = 0x40;   /* データの制御バイト */
+    for (i = 0; i < 128; i++)
+        buf[i + 1] = oled_fb[page * 128 + i];
+    if (board_i2c_write(OLED_ADDR, buf, 129) != 0)
+        return -1;
+    return 0;
+}
+
 static int oled_init(void)
 {
     /* SSD1315 の初期化列 (SSD1306 と共通、128x64、チャージポンプ有効) */
@@ -342,6 +362,34 @@ static void oled_draw_line(uint32_t line, const char *s, uint32_t len)
     for (i = 0; i < len; i++)
         lkputc(s[i]);
     lkputs("\"\n");
+}
+
+/* syscall 56 (oled_line): 1 行だけを消して描き、その
+ * ページだけ転送する (doc/screen-layer-design.md 段2)。
+ * 差分更新の口。klog には oled: line <行> "<文字列>" を残す */
+int oled_line(int row, const char *s)
+{
+    uint32_t i, len = 0;
+
+    if (!oled_is_present)
+        return -1;
+    if (row < 0 || row >= OLED_MAX_LINES)
+        return -2;
+    while (s[len])
+        len++;
+    if (len > OLED_LINE_CHARS)
+        len = OLED_LINE_CHARS;
+    for (i = 0; i < 128; i++)
+        oled_fb[row * 128 + i] = 0;
+    for (i = 0; i < len; i++)
+        oled_draw_char(i * 6, (uint32_t)row, s[i]);
+    lkputs("oled: line ");
+    lkputc((char)('0' + row));
+    lkputs(" \"");
+    for (i = 0; i < len; i++)
+        lkputc(s[i]);
+    lkputs("\"\n");
+    return oled_flush_page((uint32_t)row);
 }
 
 int oled_text_multi(const char *s)

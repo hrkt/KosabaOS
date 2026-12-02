@@ -298,6 +298,7 @@ void trap_init(void)
 /* 53 は音声時計用に予約 (doc/syscalls.md) */
 #define SYS_CONSOLE_SET_OUT 54
 #define SYS_CONSOLE_READ 55
+#define SYS_OLED_LINE 56
 #define SYS_INPUT_EVENT 57
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
@@ -3338,6 +3339,20 @@ static int do_syscall(uint64_t *frame)
         /* OLED を消去して転送する。無いときは -1 */
         frame[FRAME_A0] = (uint64_t)oled_clear_flush();
         break;
+    case SYS_OLED_LINE: {
+        /* a0 = 行 (0〜7)、a1 = 文字列 (21 文字まで)。
+         * その行だけを描いて、そのページだけ転送する
+         * (doc/screen-layer-design.md 段2)。OLED が無ければ
+         * -1、行が範囲外なら -2、ポインタが範囲外なら -1 */
+        char buf[24];
+        long row = (long)frame[FRAME_A0];
+        if (copy_user_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = (uint64_t)oled_line((int)row, buf);
+        break;
+    }
     default:
         kputs("trap: unknown syscall ");
         put_dec(num);
