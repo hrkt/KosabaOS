@@ -54,6 +54,79 @@ FIFO 残量 (約 180µs) を超えた遅れだけを数える
 - (c) 長い syscall の内側に継ぎ目を入れ、区切りごとに
   audio_dma_step を回す (SD 読みの転送ループ等)
 
+#### 案B の実装メモ (2026-12-04、ブランチ feed-hart1-poll)
+
+段0 の実機数字 (FREE128 再生で late 4516 回・累計
+34.5 秒・step_gap_max 80ms) を受けて、まず案B を
+実装した。方式の最終選択は案A との実機 A/B 比較の後
+(このメモは実装の記録で、採用の決定ではない)。
+
+役割分担の切り方:
+
+- DMA 形態のストリームでは、open から close までの間
+  audio_dma_step の実行を hart1 が一手に担う。管理状態
+  (リング索引・ブロック状態・帳簿) は trap.c の static
+  のままで、hart1 が触る入口は audio_hart1_feed_poll()
+  1 つに閉じた。ボード層の DMA の口 (arm / done / stop)
+  は MMIO だけで状態を持たないので、hart1 から呼んでも
+  従来と変わらない
+- hart0 側の駆動口は担当中は step を呼ばない: タイマ
+  割り込みの audio_feed、write の ring_enqueue_dma の
+  待ち、trap_poll_priority の 3 か所。あわせて供給用の
+  100µs タイマ刻みも止める (timer_arm_value)。write の
+  待ちは「head の進みを待つ」動作と、書き込み後の
+  publish (smp_evict_cache → tail 前進) は従来どおり
+  hart0 が担う
+- 割り込みフィーダ形態 (DMA が使えない場合) は従来
+  どおり hart0 駆動のまま (分担の対象は DMA 形態だけ)
+
+協調と close の静止化:
+
+- 共有フラグは世代カウンタ方式: audio_feed_request
+  (hart0 → hart1、0 = 停止要求、それ以外 = 担当世代)
+  と audio_feed_acked (hart1 → hart0、0 = 停止済み)。
+  世代で受けるのは、停止待ちが間に合わなかった場合に
+  次の open の要求と取り違えないため
+- キャッシュの作法は既存の publish 規律の応用: hart0
+  は管理状態を初期化して追い出してから request を
+  立てる。hart1 は毎周の頭で smp_evict_cache() して
+  から要求と状態を読む (自分の書き戻しと相手の読み
+  直しを 1 回で兼ねる)。hart1 のポーリング周期は
+  追い出し 1 回分 (128KB の流し読み) で、ブロック長
+  (最短の無音 64 フレーム ≒ 1.5ms) に対して十分細かい
+- close は、request = 0 を publish し acked = 0 を
+  待ってから (上限 100ms、超えたら見切って進む)、
+  追い出して帳簿を読み直し、従来の drain を hart0 が
+  行う。drain の間、書き手は hart0 だけに戻る
+- 有効化は open 時のみ: DMA 形態 (ボード側の判定
+  board_audio_dma_active()) かつ hart1 が生きていて
+  事故印 (smp_hart1_fault) が無いこと。満たさなければ
+  従来の hart0 駆動に落ちる。再生中に hart1 が事故で
+  駐車した場合は、write の待ちがそれを見て供給を
+  hart0 へ取り戻す (駐車した hart1 と競合しない)
+
+ボード差分の扱い:
+
+- virt は BOARD_FEATURE_AUDIO=0 で供給自体が無く、
+  audio_hart1_feed_poll() は 0 を返すスタブになる。
+  有効化の判定は既存のボード口 board_audio_dma_active()
+  が担い、共通コードにボード都合は増やしていない
+
+残課題 (実機で確認する):
+
+- K210 の hart1 の S モードで time CSR が読めるか
+  (audio_dma_step が r_time を使う)。hart0 と同じ
+  ROM / M シムの環境を通るので読める前提で組んだが、
+  初回の実機再生で smp_hart1_fault が立たないことを
+  確認する。立った場合は fault フォールバックで
+  hart0 駆動に戻るので再生は止まらない
+- late / step_gap_max が baseline (late 4516 回・
+  step_gap_max 80ms) からどれだけ減るかは実機計測待ち。
+  案A と同じ条件 (muted で FREE128) で比べる
+- close の停止待ちタイムアウト (100ms) の経路は
+  実機でも未踏。hart1 が正常なら停止は 1 周分で返る
+  はずで、タイムアウトは異常時の保険
+
 ### 段2: 低遅延モード
 
 リング長・ブロック長・開始ゲートをストリームごとに

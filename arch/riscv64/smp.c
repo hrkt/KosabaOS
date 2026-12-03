@@ -56,18 +56,28 @@ void hart1_main(uint64_t hartid)
     board_hart1_mark(0xC3);  /* S の hart1_main に着いた */
     smp_hart1_alive = 1;
     for (;;) {
-        /* 再生係の仕事は DMA 化で引退した (2026-11-21、
-         * doc/audio-dma-design.md)。hart1 は生存印だけ */
-        /* 平常時: 生きている印に数え続ける。K210 では
-         * 数えた行を定期的に追い出して書き戻さないと、
-         * 相手の hart0 からはメモリ上の古い 0 しか
-         * 見えない */
+        /* 段1 案B (2026-12-04): audio の DMA 供給係を
+         * 引き受ける。再生係は DMA 化で一度引退した
+         * (2026-11-21) が、装填の管理だけは hart0 の
+         * SIE 落ちに巻き込まれない hart1 が向いている
+         * (doc/realtime-audio-design.md 段1)。
+         * 周の頭の追い出しが作法の要: 前の周の自分の
+         * 書き (管理状態・帳簿・応答フラグ) をメモリへ
+         * 出し、自分のキャッシュに残った古い行 (相手の
+         * 要求フラグ・tail) を捨てて読み直させる。
+         * K210 ではこれをしないと相手の更新が見えない */
+        smp_evict_cache();
+        if (audio_hart1_feed_poll()) {
+            smp_heartbeat++;
+            continue;
+        }
+        /* 平常時: 生きている印に数え続ける。数えた行は
+         * 次の周の頭の追い出しで書き戻される */
         {
             int i;
             for (i = 0; i < 1024; i++) {
                 smp_heartbeat++;
             }
-            smp_evict_cache();
         }
     }
 }
