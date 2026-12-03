@@ -44,6 +44,14 @@ void board_audio_dma_note_frames(uint64_t frames);
  * 分からない場合は 0 */
 uint64_t board_audio_actual_rate(void);
 
+/* 供給マネージャ専用の時計 (TIMER_HZ 単位)。マネージャは
+ * hart1 の S モードからも走るが、K210 では csrr time が
+ * 違法命令になり、M シムのエミュレーションは hart0 分しか
+ * ない。そこでボード側で「どの hart の S からでも読める
+ * カウンタ」を返す。値は r_time() と同じカウンタなので、
+ * hart0 側 (close の span 計算など) とそのまま突き合う */
+uint64_t board_audio_now(void);
+
 /* 閉じる。ドライバ側の記録 (K210 では i2s の要約行) は
  * ここでカーネルログへ出す */
 void board_audio_close(void);

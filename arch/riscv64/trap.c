@@ -1775,7 +1775,7 @@ static int audio_dma_closing;  /* close の drain 中 */
  *   late_us  = 超過分の合計 (µs)。DAC が飢えた時間の見積り
  *   late_max = 1 ブロックの最大の遅れ (µs、閾値引き前) */
 #define AUDIO_LATE_FIFO_US 180
-static uint64_t dma_block_due;     /* 張ったブロックの完了予定 (r_time) */
+static uint64_t dma_block_due;     /* 張ったブロックの完了予定 (board_audio_now) */
 static uint64_t audio_late_count;  /* 閾値を超えて遅れたブロック数 */
 static uint64_t audio_late_us;     /* 超過分の合計 (µs) */
 static uint64_t audio_late_max_us; /* 最大の遅れ (µs) */
@@ -1818,13 +1818,15 @@ static void dma_arm_set_due(uint64_t frames)
         dma_block_due = 0;
         return;
     }
-    dma_block_due = r_time() + frames * TIMER_HZ / rate;
+    /* マネージャの時計は board_audio_now (hart1 の S からも
+     * 読める口。csrr time は使わない、audio.h 参照) */
+    dma_block_due = board_audio_now() + frames * TIMER_HZ / rate;
 }
 
 /* ブロックの完了を観測した時に遅れを帳簿へ入れる */
 static void dma_note_late(void)
 {
-    uint64_t now = r_time();
+    uint64_t now = board_audio_now();
     uint64_t late_us;
     if (dma_block_due == 0 || now <= dma_block_due) {
         return;
@@ -1908,7 +1910,7 @@ static void audio_dma_step(void)
      * リングにデータがある時に限る (何も無い間の間隔は
      * 遅れにならない) */
     {
-        uint64_t now = r_time();
+        uint64_t now = board_audio_now();
         if (audio_step_last != 0 &&
             (dma_block_active || ring_used() >= 8)) {
             uint64_t gap_us =
@@ -1959,7 +1961,7 @@ static void audio_dma_step(void)
         dma_block_frames = frames;
         dma_arm_set_due(frames);
         if (audio_first_arm == 0) {
-            audio_first_arm = r_time();
+            audio_first_arm = board_audio_now();
         }
         dma_started = 1;
     } else if (dma_started && !audio_dma_closing) {
