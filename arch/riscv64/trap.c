@@ -1697,10 +1697,14 @@ static int audio_vol_shift = 1;  /* 音量シフト (syscall 50、既定は半�
  * 汲み手は 2 形態 (ストリームごとに open で選ぶ):
  *   - DMA 供給 (通常、doc/audio-dma-design.md): DMAC が
  *     リングを直接読む。管理 (ブロックの完了確認と次の
- *     装填) は hart0 が担い、タイマ割り込み (100µs) と
- *     syscall 文脈 (write の待ち・close の drain) から
- *     回す。CPU がサンプルを運ばないので、補充の窓に
- *     よる周期クリックが消えた (2026-11-21 実測)
+ *     装填) は、段1 案B (2026-12-04) からは hart1 の
+ *     供給係が一手に担う (hart0 の syscall 状態と独立に
+ *     回るので、長い SIE 落ち syscall を跨いでも装填が
+ *     遅れない)。hart1 が使えない場合は従来どおり hart0
+ *     がタイマ割り込み (100µs) と syscall 文脈 (write の
+ *     待ち・close の drain) から回す。CPU がサンプルを
+ *     運ばないので、補充の窓による周期クリックが消えた
+ *     (2026-11-21 実測)
  *   - 割り込みフィーダ (落としどころ): タイマ割り込みが
  *     100µs ごとに try_push で汲む。AUDIO_DMA_OFF の
  *     ビルドや DMA が使えない場合用
@@ -1725,6 +1729,15 @@ static volatile uint64_t audio_underruns;  /* 無音を流したフレーム数 
 static int audio_stream_live;      /* 1 フレームでも流れたら 1 */
 
 static int audio_dma_active;  /* このストリームは DMA が汲む */
+
+/* hart1 供給係 (段1 案B) との受け渡し。実体と作法は
+ * audio_dma_step の後の節に書いた。request は hart0 が
+ * 書き hart1 が読み、acked はその逆。gen と hart1 フラグ
+ * は hart0 だけが触る */
+static volatile uint64_t audio_feed_request; /* 0 = 停止要求 */
+static volatile uint64_t audio_feed_acked;   /* 0 = 停止済み */
+static uint64_t audio_feed_gen;              /* open のたびに増やす */
+static int audio_feed_hart1;  /* このストリームは hart1 が供給 */
 
 /* DMA 管理の状態。dma_head は DMA が読み終えた位置で、
  * ブロック完了のたびに audio_ring_head へ写す (head =
@@ -1762,7 +1775,7 @@ static int audio_dma_closing;  /* close の drain 中 */
  *   late_us  = 超過分の合計 (µs)。DAC が飢えた時間の見積り
  *   late_max = 1 ブロックの最大の遅れ (µs、閾値引き前) */
 #define AUDIO_LATE_FIFO_US 180
-static uint64_t dma_block_due;     /* 張ったブロックの完了予定 (r_time) */
+static uint64_t dma_block_due;     /* 張ったブロックの完了予定 (board_audio_now) */
 static uint64_t audio_late_count;  /* 閾値を超えて遅れたブロック数 */
 static uint64_t audio_late_us;     /* 超過分の合計 (µs) */
 static uint64_t audio_late_max_us; /* 最大の遅れ (µs) */
@@ -1805,13 +1818,15 @@ static void dma_arm_set_due(uint64_t frames)
         dma_block_due = 0;
         return;
     }
-    dma_block_due = r_time() + frames * TIMER_HZ / rate;
+    /* マネージャの時計は board_audio_now (hart1 の S からも
+     * 読める口。csrr time は使わない、audio.h 参照) */
+    dma_block_due = board_audio_now() + frames * TIMER_HZ / rate;
 }
 
 /* ブロックの完了を観測した時に遅れを帳簿へ入れる */
 static void dma_note_late(void)
 {
-    uint64_t now = r_time();
+    uint64_t now = board_audio_now();
     uint64_t late_us;
     if (dma_block_due == 0 || now <= dma_block_due) {
         return;
@@ -1839,7 +1854,9 @@ static uint64_t ring_used(void)
 static uint64_t timer_arm_value(void)
 {
     uint64_t feed = r_time() + AUDIO_FEED_TICKS;
-    if (audio_open_flag && feed < next_deadline) {
+    /* hart1 供給係の担当中は、供給のための 100µs 刻みは
+     * 要らない (hart0 は本刻みだけでよい) */
+    if (audio_open_flag && !audio_feed_hart1 && feed < next_deadline) {
         return feed;
     }
     return next_deadline;
@@ -1881,10 +1898,11 @@ static int ring_pop_frame(uint16_t *l, uint16_t *r)
 }
 
 /* DMA 管理: 完了したブロックの後始末と、次のブロックの
- * 装填。タイマ割り込み (audio_feed) と syscall 文脈
- * (write の待ち、close の drain) の両方から呼ばれる。
- * syscall 文脈では割り込みが走らない作りなので、二重に
- * 回ることはない */
+ * 装填。実行の担い手は 1 本に保つ: hart1 供給係の担当中
+ * は hart1 (audio_hart1_feed_poll) だけ、それ以外は
+ * hart0 のタイマ割り込み (audio_feed) と syscall 文脈
+ * (write の待ち、close の drain)。切り替えは open /
+ * close の静止点でだけ行うので、二重に回ることはない */
 static void audio_dma_step(void)
 {
     /* step 間隔の帳簿 (段0.5): 観測の担い手がどれだけ
@@ -1892,7 +1910,7 @@ static void audio_dma_step(void)
      * リングにデータがある時に限る (何も無い間の間隔は
      * 遅れにならない) */
     {
-        uint64_t now = r_time();
+        uint64_t now = board_audio_now();
         if (audio_step_last != 0 &&
             (dma_block_active || ring_used() >= 8)) {
             uint64_t gap_us =
@@ -1943,7 +1961,7 @@ static void audio_dma_step(void)
         dma_block_frames = frames;
         dma_arm_set_due(frames);
         if (audio_first_arm == 0) {
-            audio_first_arm = r_time();
+            audio_first_arm = board_audio_now();
         }
         dma_started = 1;
     } else if (dma_started && !audio_dma_closing) {
@@ -1959,6 +1977,88 @@ static void audio_dma_step(void)
     }
 }
 
+/* --- hart1 供給係 (段1 案B、doc/realtime-audio-design.md) --------
+ * DMA 形態では、open から close までの間、audio_dma_step
+ * の実行を hart1 が一手に担う。hart0 は syscall の実行中
+ * (SIE 落ち) に長い時間止まることがあり、その間にブロッ
+ * ク境界を跨ぐと次の装填が遅れて DAC が飢える (段0 の
+ * late 計装で実測)。hart1 は割り込みも syscall も受けな
+ * いので、hart0 の状態と独立に装填が回る。
+ *
+ * 協調は 2 本の共有フラグ (世代カウンタ) で行う:
+ *   audio_feed_request: hart0 → hart1。0 = 停止要求、
+ *     それ以外 = 担当してほしい世代 (open のたびに増える)
+ *   audio_feed_acked: hart1 → hart0。担当中の世代。
+ *     0 = 停止済み
+ * 世代で受けるのは、close の停止待ちが間に合わなかった
+ * 場合でも、次の open の要求を古い担当と取り違えない
+ * ため。
+ *
+ * キャッシュの作法 (K210 はハート間非コヒーレント):
+ *   - hart0 は管理状態を初期化して追い出してから、
+ *     request を書いて追い出す (hart1 が request を見た
+ *     時点で管理状態はメモリにある)
+ *   - hart1 は毎周の頭で追い出してから request と管理
+ *     状態を読む (自分の書き戻しと相手の読み直しを兼ねる。
+ *     smp.c の hart1_main が担う)
+ *   - 停止時: hart1 は最後の step の後に追い出してから
+ *     acked = 0 を書き、次の周の追い出しでメモリへ出る。
+ *     hart0 は acked == 0 を見てから追い出して、管理状態
+ *     と帳簿 (late 等、ボード側の stat_frames) を読み直す
+ *
+ * 有効化は open の時に限る: DMA 形態 (ボード側の判定
+ * board_audio_dma_active()) かつ hart1 が生きていて事故
+ * 印が無いこと。満たさなければ従来どおり hart0 が駆動
+ * する (フォールバック)。virt は BOARD_FEATURE_AUDIO=0
+ * で供給自体が無く、この分担は起きない。フラグ変数の
+ * 定義は管理状態の並び (audio_dma_active の直後) にある */
+
+/* hart1 側の入口 (smp.c の hart1_main から毎周呼ばれる)。
+ * 担当中なら 1 回分の判断と step を行い 1 を返す。担当
+ * でない/停止に応じた周は 0 を返す。キャッシュの追い
+ * 出しは呼び手 (hart1_main) が周の頭で担う (この関数が
+ * 書いた分は次の周の頭でメモリへ出る) ので、ここでは
+ * しない */
+int audio_hart1_feed_poll(void)
+{
+    uint64_t req = audio_feed_request;
+    if (req == 0) {
+        if (audio_feed_acked != 0) {
+            audio_feed_acked = 0;  /* 停止済みを返す */
+        }
+        return 0;
+    }
+    if (audio_feed_acked != req) {
+        audio_feed_acked = req;    /* この世代の担当開始 */
+    }
+    audio_dma_step();
+    return 1;
+}
+
+/* hart0 側: 供給係の停止を確認する (close の drain の前)。
+ * request = 0 を publish し、hart1 が acked = 0 を返す
+ * のを待つ。hart1 が事故で駐車している場合は待ちようが
+ * ないので即座に進む (管理状態は最後に publish された
+ * 分が正)。上限 (100ms) を超えたら見切って進む (close
+ * は必ず完了させる)。戻る時点で hart1 の最終更新は
+ * メモリに出ていて、自分のキャッシュは捨ててある */
+static void audio_feed_stop_hart1(void)
+{
+    uint64_t t0 = r_time();
+    audio_feed_request = 0;
+    smp_evict_cache();
+    while (audio_feed_acked != 0 && smp_hart1_fault == 0) {
+        if (r_time() - t0 > (uint64_t)TIMER_HZ / 10) {
+            kputs("audio: hart1 feeder stop timeout\n");
+            break;
+        }
+        sched_poll();
+        smp_evict_cache();
+    }
+    smp_evict_cache();  /* 帳簿の最終値を読み直せるように */
+    audio_feed_hart1 = 0;
+}
+
 /* フィーダ (タイマ割り込み文脈): FIFO に空きがある間、
  * リングから流す。リングが空で、既に流れ始めているなら
  * 無音を 1 フレームだけ流して DAC を飢えさせず、
@@ -1967,7 +2067,11 @@ static void audio_feed(void)
 {
     int i;
     if (audio_dma_active) {
-        audio_dma_step();
+        /* hart1 供給係の担当中は hart0 は step しない
+         * (管理状態の書き手は 1 本に保つ) */
+        if (!audio_feed_hart1) {
+            audio_dma_step();
+        }
         return;
     }
     for (i = 0; i < 32; i++) {
@@ -2047,8 +2151,27 @@ static void ring_enqueue_dma(const unsigned char *buf, uint64_t n)
     for (i = 0; i < n; i++) {
         while (((audio_tail_local - audio_ring_head) &
                 AUDIO_RING_MASK) >= AUDIO_RING_BYTES - 8) {
-            audio_dma_step();
-            sched_poll();
+            if (audio_feed_hart1) {
+                /* 供給は hart1 の担当。ここでは head の
+                 * 進みを待つだけ (step はしない)。head は
+                 * hart1 が書くので、自分のキャッシュを
+                 * 追い出して読み直す。hart1 が事故で駐車
+                 * していたら、二度と step されないので
+                 * 供給を hart0 へ取り戻す (駐車した hart1
+                 * と競合することはない) */
+                if (smp_hart1_fault != 0) {
+                    audio_feed_hart1 = 0;
+                    audio_feed_request = 0;
+                    smp_evict_cache();
+                    audio_dma_step();
+                } else {
+                    sched_poll();
+                    smp_evict_cache();
+                }
+            } else {
+                audio_dma_step();
+                sched_poll();
+            }
         }
         audio_ring[audio_tail_local] = buf[i];
         audio_tail_local = (audio_tail_local + 1) & AUDIO_RING_MASK;
@@ -2114,6 +2237,15 @@ static void ring_enqueue_packed(const unsigned char *buf, uint64_t chunk)
 
 #endif /* BOARD_FEATURE_AUDIO */
 
+#if !BOARD_FEATURE_AUDIO
+/* 音の実体の無いボード (virt) では供給係の仕事は無い。
+ * hart1 はハートビートだけを回す */
+int audio_hart1_feed_poll(void)
+{
+    return 0;
+}
+#endif
+
 /* 待ちのポーリングで回す周期仕事と、その優先の並び
  * (doc/realtime-design.md 原則1・原則5)。trap 文脈では
  * タイマ割り込みが入らないので、sleep や getc の待ちの
@@ -2141,7 +2273,8 @@ static void trap_poll_priority(void)
         switch (poll_profile[i]) {
         case POLL_WORK_AUDIO:
 #if BOARD_FEATURE_AUDIO
-            if (audio_open_flag) {
+            /* hart1 供給係の担当中は hart0 は step しない */
+            if (audio_open_flag && !audio_feed_hart1) {
                 audio_dma_step();
             }
 #endif
@@ -3015,6 +3148,25 @@ static int do_syscall(uint64_t *frame)
         dma_block_frames = 0;
         dma_started = 0;
         audio_dma_closing = 0;
+        /* 段1 案B: DMA 形態で hart1 が生きていれば、供給
+         * (audio_dma_step の実行) を hart1 へ任せる。
+         * 管理状態を追い出してから request を立てる
+         * (hart1 が request を見た時点で、初期化済みの
+         * 状態がメモリにあることを保証する)。条件を
+         * 満たさなければ従来どおり hart0 が駆動する */
+        audio_feed_hart1 = 0;
+        if (audio_dma_active) {
+            smp_evict_cache();
+            if (smp_hart1_alive && smp_hart1_fault == 0) {
+                audio_feed_gen++;
+                if (audio_feed_gen == 0) {
+                    audio_feed_gen = 1;
+                }
+                audio_feed_request = audio_feed_gen;
+                smp_evict_cache();
+                audio_feed_hart1 = 1;
+            }
+        }
         sbi_set_timer(timer_arm_value());
 #endif
         frame[FRAME_A0] = 0;
@@ -3101,6 +3253,13 @@ static int do_syscall(uint64_t *frame)
         /* リングに残っている分を全部流してから閉じる。
          * フレームに満たない半端な残りは従来どおり捨てる */
         if (audio_dma_active) {
+            /* hart1 供給係の担当中なら、先に停止を確認
+             * してから drain する (drain の間、管理状態の
+             * 書き手は hart0 だけに戻る。帳簿もこの時点
+             * で読み直してある) */
+            if (audio_feed_hart1) {
+                audio_feed_stop_hart1();
+            }
             /* DMA に食べ切らせる。無音ブロックが飛んで
              * いたら止めてよい (中身は 0)。上限 (2 秒) を
              * 超えたらチャンネルを止めて落とす (close は

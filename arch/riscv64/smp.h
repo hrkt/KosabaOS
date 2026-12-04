@@ -6,6 +6,11 @@
  * このファイルのメールボックスだけに触る。スケジューラ
  * や FS、klog には触らない (複数書き手の前提が無い)。
  * 報告はメールボックスに置き、hart0 が読んで出す。
+ *
+ * 段1 案B (2026-12-04、doc/realtime-audio-design.md)
+ * からは、audio の DMA 供給係も引き受ける。供給の管理
+ * 状態は trap.c の static のままで、hart1 が触るのは
+ * audio_hart1_feed_poll() (audio.h) の 1 口だけに閉じる
  */
 #ifndef SMP_H
 #define SMP_H
@@ -34,7 +39,9 @@ void smp_start(void);
 void smp_evict_cache(void);
 
 /* hart1 側の入口 (start.S の hart1_entry から呼ばれる)。
- * 生存印を立て、ハートビートを回し続ける */
+ * 生存印を立て、ハートビートを回し続ける。audio の供給
+ * 係の担当中は、毎周の頭でキャッシュを追い出してから
+ * audio_hart1_feed_poll() で装填の管理も回す */
 void hart1_main(uint64_t hartid);
 
 /* ボード層: hart1 を起こす。0 = 起きた (または起動を

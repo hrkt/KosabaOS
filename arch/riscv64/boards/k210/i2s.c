@@ -318,6 +318,14 @@ uint64_t board_audio_actual_rate(void)
     return i2s_actual_rate;
 }
 
+/* 供給マネージャ用の時計 (audio.h)。CLINT の mtime を
+ * MMIO で直接読む。M シムが csrr time のエミュレーション
+ * で返すのと同じカウンタで、hart1 の S からも読める */
+uint64_t board_audio_now(void)
+{
+    return REG64(0x0200BFF8ULL);
+}
+
 /* buf (1 ワード = 1 チャンネルサンプルの列) を words
  * ワード分、I2S へ流すブロック転送を張る */
 void board_audio_dma_arm(const uint32_t *buf, uint64_t words)
