@@ -100,7 +100,9 @@ static struct blkdev ramdisk_dev = {
     ramdisk_write,
 };
 
-struct blkdev *board_blkdev(void)
+/* virt の blkdev 選択は virtio_blk.c の board_blkdev が
+ * 持つ (virtio-blk があればそちら、無ければこの ramdisk) */
+struct blkdev *ramdisk_blkdev(void)
 {
     if (ramdisk_prepare() != 0) {
         return 0;

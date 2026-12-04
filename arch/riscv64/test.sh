@@ -1160,6 +1160,32 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "oled: line done" 'oled: line 2 "hello line"' || rc=1
 report "AW oled_line syscall (oled.elf via dmesg)" $rc
 
+echo "== scenario AY: virtio-blk persistence =="
+# virtio-blk (boards/virt/virtio_blk.c): ホスト側のイメージ
+# ファイルを /sd として見せ、書いたファイルが再起動を
+# またいで残ることを見る。ドライブを付けない他のシナリオ
+# では ramdisk に落ちる (従来どおり)。イメージはビルドが
+# 作った sd.img の写しを使う
+cp sd.img test-vblk.img
+{ sleep 3; printf 'write /sd/PERSIST.TXT vblk-persist-check\n'; sleep 2; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+      -drive file=test-vblk.img,format=raw,if=none,id=vblk0 \
+      -device virtio-blk-device,drive=vblk0 \
+    > test-ay1.log 2>&1 || true
+{ sleep 3; printf 'cat /sd/PERSIST.TXT\n'; sleep 2; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+      -drive file=test-vblk.img,format=raw,if=none,id=vblk0 \
+      -device virtio-blk-device,drive=vblk0 \
+    > test-ay2.log 2>&1 || true
+out1=$(strip_ticks < test-ay1.log)
+out2=$(strip_ticks < test-ay2.log)
+rc=0
+check_order "$out1" "virtio-blk:" "wrote /sd/PERSIST.TXT" || rc=1
+check_order "$out2" "virtio-blk:" "vblk-persist-check" || rc=1
+report "AY virtio-blk persistence (write, reboot, read back)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
