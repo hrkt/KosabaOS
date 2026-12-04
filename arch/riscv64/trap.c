@@ -9,7 +9,7 @@
  * (sbi_set_timer) に頼む: 指定した時刻になると、S モードへ
  * タイマ割り込みが届く。時刻の読み取りは time レジスタ (CSR)。
  *
- * 扱うもの: タイマ割り込み (100ms ごと。tick 表示と、ステップ 5
+ * 扱うもの: タイマ割り込み (100ms ごと。ステップ 5
  * のプリエンプティブなタスク切り替え)、ユーザーモードからの
  * システムコール (ステップ 4)、例外 (カーネルのものは原因を
  * 表示して停止、ユーザーのものはそのプログラムだけを終了)。
@@ -36,7 +36,8 @@
 
 #define TIMER_HZ        BOARD_TIMER_HZ  /* CLINT mtime の周波数 (ボード依存) */
 /* 割り込み自体は 100ms ごと (ステップ 5 のスケジューラの切り替え
- * 間隔)。tick の表示は 10 回に 1 回にして 1 秒に 1 行を保つ */
+ * 間隔)。10 回に 1 回、秒カウンタ ticks を進める (コンソールへの
+ * tick 表示は 2026-12-05 に引退した) */
 #define TIMER_INTERVAL  (TIMER_HZ / 10)
 static int tick_divider = 0;
 
@@ -156,25 +157,6 @@ static long sbi_set_timer(uint64_t when)
 
 #define put_hex kput_hex
 #define put_dec kput_dec
-
-/* tick の表示専用 (10 進)。tick は毎秒出るのでログには残さず、
- * コンソールにだけ出す (klog.c の方針) */
-static void con_dec(uint64_t x)
-{
-    char buf[20];
-    int n = 0;
-    if (x == 0) {
-        uart_putc('0');
-        return;
-    }
-    while (x > 0) {
-        buf[n++] = (char)('0' + (x % 10));
-        x /= 10;
-    }
-    while (n > 0) {
-        uart_putc(buf[--n]);
-    }
-}
 
 /* --- タイマ -------------------------------------------------------- */
 
@@ -3574,15 +3556,10 @@ void trap_handler(uint64_t *frame, int from_user)
         if (++tick_divider >= 10) {
             tick_divider = 0;
             ticks++;
-            /* tick はコンソールだけ (ログには残さない)。
-             * オーディオ再生中は印字を省く: 割り込み文脈で
-             * UART の送信待ちに入ると、その間 I2S FIFO へ
-             * 誰も供給できず音が欠ける (数え自体は続ける) */
-            if (!audio_is_open()) {
-                uart_puts("tick ");
-                con_dec(ticks);
-                uart_putc('\n');
-            }
+            /* コンソールへの tick 表示は 2026-12-05 に引退
+             * した (対話の合間に毎秒割り込んで邪魔だった
+             * ため)。ticks 自体は klog の [秒] 表示と時計
+             * 表示の土台なので、数えるのは続ける */
         }
         if (sched_active) {
             /* 切り替えの判断 (スケジューラ段1):
