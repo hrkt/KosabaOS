@@ -1,12 +1,12 @@
 #!/bin/sh
 # test.sh -- KosabaOS の動作確認をまとめて行うスクリプト
 #
-# ビルドしてから QEMU を 3 つのシナリオで起動し、出力を
+# ビルドしてから QEMU をシナリオごとに起動し、出力を
 # 期待する文字列の「順序どおりの出現」で検証する。
-# tick 行は割り込みのタイミングで割り込むので、検証前に
-# 取り除いて文字の流れだけを見る。
+# かつて毎秒出ていた tick 行は 2026-12-05 に引退した
+# (strip_ticks は NUL 除去の役目だけが残っている)。
 #
-#   シナリオ A: 起動 (ページング有効化、hello、tick)
+#   シナリオ A: 起動 (ページング有効化、hello、時刻の進行)
 #   シナリオ B: カーネルの echo と 'x' のページフォルトデモ
 #   シナリオ C: 'u' でユーザープログラム (挨拶、ユーザー側 echo、
 #               'q' で復帰、カーネル側 echo の再開)
@@ -87,24 +87,26 @@ report() {
     fi
 }
 
-# tick の割り込み表示を取り除く
+# NUL バイトを取り除く (かつては tick の割り込み表示も
+# ここで除いていたが、表示自体が 2026-12-05 に引退した)
 strip_ticks() {
-    tr -d '\000' | sed -E 's/tick [0-9]+//g'
+    tr -d '\000'
 }
 
 echo "== scenario A: boot =="
-# 起動直後は Nish の入力待ち (割り込み不可の getc) で tick が
-# 止まるので、exit でカーネルコンソールに落ちてから tick を見る
-{ sleep 3; printf 'exit\n'; sleep 3; } \
-    | timeout 9 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+# タイマとスケジューラが生きて時刻が進む証跡は、数秒
+# 待ってからジョブを走らせ、その終了の klog 記録
+# (job: done) の [秒] スタンプが [2] 以降になっている
+# ことで見る (かつてはコンソールの tick 表示で見ていた)
+{ sleep 3; printf 'run nap.elf 1 &\n'; sleep 3; printf 'dmesg\n'; sleep 2; printf 'exit\n'; sleep 1; } \
+    | timeout 14 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
     > test-a.log 2>&1 || true
-raw=$(cat test-a.log)
 out=$(strip_ticks < test-a.log)
-case "$raw" in *"tick 1"*) tick_ok=0 ;; *) tick_ok=1 ;; esac
+if grep -qaE '\[[2-9][0-9]*\]' test-a.log; then tick_ok=0; else tick_ok=1; fi
 check_order "$out" "vm: Sv39 paging on" "hello from KosabaOS (S-mode)"
 order_ok=$?
 [ "$tick_ok" -eq 0 ] && [ "$order_ok" -eq 0 ]
-report "A boot + paging + tick" $?
+report "A boot + paging + time advances" $?
 
 echo "== scenario B: kernel echo + page fault demo =="
 { sleep 4; printf 'exit\n'; sleep 2; printf 'abc'; sleep 2; printf 'x'; sleep 3; } \
