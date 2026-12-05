@@ -21,6 +21,10 @@
 #   KOSABA_STATE  pidfile とシリアルログの置き場 (既定 ~/.kosaba-qemu)
 #   KOSABA_TELNET 1 で chardev を telnet モードにする (既定は raw、
 #                 つまりシリアルのバイト列そのまま)
+#   KOSABA_SD     /sd として見せるイメージファイル (virtio-blk。
+#                 既定は $KOSABA_STATE/sd.img で、無ければ空の
+#                 FAT イメージを作る。none で無効: その場合は
+#                 カーネル内蔵の RAM イメージが /sd になる)
 
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -54,6 +58,27 @@ running_pid() {
     return 1
 }
 
+SD_PATH=${KOSABA_SD:-"$STATE/sd.img"}
+
+# /sd 用の QEMU 引数を出す (イメージが無ければ作る)。
+# 引数は空白区切りの文字列で返し、呼び出し側で分割する
+sd_args() {
+    if [ "$SD_PATH" = "none" ]; then
+        return 0
+    fi
+    if [ ! -f "$SD_PATH" ]; then
+        mk="$SCRIPT_DIR/make_sd_image.py"
+        if [ -f "$mk" ]; then
+            echo "sd イメージを作る: $SD_PATH" >&2
+            python3 "$mk" "$SD_PATH" >&2 || return 1
+        else
+            echo "sd イメージが無く make_sd_image.py も無いので、/sd は RAM イメージで起動する" >&2
+            return 0
+        fi
+    fi
+    echo "-drive file=$SD_PATH,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0"
+}
+
 cmd_start() {
     if p=$(running_pid); then
         echo "already running (pid $p)"
@@ -74,10 +99,13 @@ cmd_start() {
     mkdir -p "$STATE"
     telnet_opt=""
     if [ "${KOSABA_TELNET:-0}" = "1" ]; then telnet_opt=",telnet=on"; fi
+    drive_args=$(sd_args) || return 1
+    # $drive_args は意図的に分割して QEMU へ渡す
     "$qemu" -machine virt -bios default -kernel "$kernel" -m 128M \
         -display none -monitor none \
         -chardev "socket,id=ser0,host=$bind,port=$PORT,server=on,wait=off$telnet_opt,logfile=$SERLOG" \
         -serial chardev:ser0 \
+        $drive_args \
         -daemonize -pidfile "$PIDFILE"
     sleep 1
     if p=$(running_pid); then
@@ -111,6 +139,11 @@ cmd_status() {
     fi
     echo "console: $bind:$PORT"
     echo "serial log: $SERLOG"
+    if [ "$SD_PATH" = "none" ]; then
+        echo "sd: none (RAM イメージ)"
+    else
+        echo "sd: $SD_PATH"
+    fi
 }
 
 cmd_attach() {
