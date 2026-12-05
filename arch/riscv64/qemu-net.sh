@@ -174,6 +174,7 @@ if tty:
     tt.setraw(INFD)
 
 out = sys.stdout.buffer
+prev = 0
 try:
     while True:
         r, _, _ = select.select([s, INFD], [], [], 0.2)
@@ -184,7 +185,16 @@ try:
                 data = b""
             if not data:
                 break
-            out.write(data)
+            # ゲストの改行は LF だけ。端末は raw モードで
+            # ONLCR が効かないので CR を補い、表示が段々に
+            # ならないようにする (CR が既にある場合は素通し)
+            conv = bytearray()
+            for b in data:
+                if b == 10 and prev != 13:
+                    conv += b"\r"
+                conv.append(b)
+                prev = b
+            out.write(bytes(conv))
             out.flush()
         if INFD in r:
             data = os.read(INFD, 1024)
