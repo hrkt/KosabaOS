@@ -9,7 +9,9 @@
  * を 1 つゆっくり漂わせる (残像対策なので静止させない)。
  * キーが押されたら、そのキーはカーネル側の入力活動に
  * 記録され (セーバー状態が解ける)、このプログラムは
- * 終了してシェルに制御が戻る。
+ * 終了してシェルに制御が戻る。キーは自分のものでは
+ * ないので、console_ungetc (58) で入力へ押し戻して
+ * から終わる。シェルはその文字から読み始める。
  */
 
 #define SYS_PUTC 1
@@ -18,6 +20,7 @@
 #define SYS_GFX_CLEAR 44
 #define SYS_GFX_RECT 45
 #define SYS_GFX_LAYOUT 51
+#define SYS_CONSOLE_UNGETC 58
 
 #define COL(r, g, b) \
     ((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
@@ -98,9 +101,12 @@ void _start(int argc, char **argv)
             bx = nx;
             by = ny;
         }
-        /* 250ms ごとにキーを見る。キーが来たら起きる */
+        /* 250ms ごとにキーを見る。キーが来たら起きる。
+         * そのキーはシェル宛てなので、入力へ押し戻して
+         * から終わる (セーバーは起こすだけ) */
         c = syscall3(SYS_GETC, 0, 250, 0);
         if (c >= 0) {
+            syscall3(SYS_CONSOLE_UNGETC, c, 0, 0);
             exit_(0);
         }
         step++;
