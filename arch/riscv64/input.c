@@ -80,8 +80,25 @@ static void frame_complete(void)
     }
 }
 
+/* 押し戻された文字 (1 つだけ)。-1 = 空 */
+static int ungetc_slot = -1;
+
+int input_ungetc(int c)
+{
+    if (ungetc_slot >= 0) {
+        return -1;
+    }
+    ungetc_slot = c;
+    return 0;
+}
+
 int input_try_getc(void)
 {
+    if (ungetc_slot >= 0) {
+        int c = ungetc_slot;
+        ungetc_slot = -1;
+        return c;
+    }
     for (;;) {
         int c = uart_try_getc();
         if (c < 0)

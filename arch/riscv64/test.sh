@@ -746,8 +746,10 @@ echo "== scenario AD: screensaver (user program) =="
 #   セッション 1: Nish の入力待ちで無入力を続けると
 #     シェルが saver.elf を起こし ("saver: start")、
 #     dmesg に "saver: on" → "saver: off" の順で残る。
-#     復帰のキーは saver.elf が消費するので、捨てキーを
-#     1 つ送ってから dmesg を打つ
+#     復帰のキーは saver.elf が console_ungetc (58) で
+#     押し戻すので、dmesg そのものを復帰入力として
+#     送る (先頭の d が飲まれずに実行されれば、
+#     dmesg の出力に "saver: off" が現れる)
 #   セッション 2: bg ジョブが走っている間は合図が出ない
 #     (dmesg を実行中に読んで、"saver: on" が 1 件も
 #     無いことを数える)
@@ -757,7 +759,6 @@ if ! (cd ../.. && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
     report "AD screensaver (user program, dmesg order)" 1
 else
     { sleep 3; sleep 10; \
-      printf 'x'; sleep 2; \
       printf 'dmesg\n'; sleep 2; \
       printf 'exit\n'; sleep 1; } \
         | timeout 26 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \

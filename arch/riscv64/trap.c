@@ -282,6 +282,7 @@ void trap_init(void)
 #define SYS_CONSOLE_READ 55
 #define SYS_OLED_LINE 56
 #define SYS_INPUT_EVENT 57
+#define SYS_CONSOLE_UNGETC 58
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -3444,6 +3445,20 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
         } else {
             frame[FRAME_A0] = (uint64_t)n;
+        }
+        break;
+    }
+    case SYS_CONSOLE_UNGETC: {
+        /* 読んだ文字をコンソールの入力へ 1 文字だけ
+         * 押し戻す。仕様は doc/syscalls.md の 58 番。
+         * コンソールの持ち主だけが呼べる (読める者だけが
+         * 返せる)。次の getc が押し戻された文字を最初に
+         * 受け取る */
+        if (cur_runner != console_owner) {
+            frame[FRAME_A0] = (uint64_t)-1;
+        } else {
+            frame[FRAME_A0] = (uint64_t)input_ungetc(
+                (int)(frame[FRAME_A0] & 0xFF));
         }
         break;
     }
