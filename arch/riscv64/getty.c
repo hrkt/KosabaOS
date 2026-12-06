@@ -6,7 +6,10 @@
  *      LCD 側の端末 vtcon.elf) をジョブとして起こす (決定 5)。
  *      あわせて、SD に /sd/VTFRONT があればセッションの出力
  *      先を最初から「両方」にして、液晶を前面として Nish を
- *      起こす (VT 週末版 W3)。行き先が両方ならシリアルも
+ *      起こす (VT 週末版 W3)。SD に /sd/OLEDCON があれば
+ *      vtcon の代わりに oledcon.elf を起こし、同じく行き先を
+ *      「両方」にして OLED を前面とする (キューを drain する
+ *      常駐は 1 つだけ、という約束のため)。行き先が両方ならシリアルも
  *      保守路として生き続ける。マーカーが無ければ従来どおり
  *      シリアルだけで、切替は Nish の vt builtin で行う
  *   2. シェル Nish を前面で exec し、終わるまで見届ける
@@ -65,13 +68,31 @@ __attribute__((section(".text.start")))
 void _start(void)
 {
     int faults = 0;
+    int oled_front = 0;
 
     puts_("getty: start\n");
-    /* スタートアップ (決定 5)。時計と LCD 側の端末エミュレータ */
-    syscall3(SYS_JOB_RUN, (long)"clock.elf", (long)"clock.elf", 0);
-    syscall3(SYS_JOB_RUN, (long)"vtcon.elf", (long)"vtcon.elf", 0);
-    /* W3: マーカーがあれば液晶を前面にしてから Nish を起こす */
+    /* コンソールのキューを drain する常駐は 1 つだけ。
+     * /sd/OLEDCON があれば OLED 側 (oledcon.elf) を、
+     * 無ければ LCD 側 (vtcon.elf) を起こす */
     {
+        long fd = syscall3(SYS_OPEN, (long)"/sd/OLEDCON", 0, 0);
+        if (fd >= 0) {
+            syscall3(SYS_CLOSE, fd, 0, 0);
+            oled_front = 1;
+        }
+    }
+    /* スタートアップ (決定 5)。時計とコンソールクライアント */
+    syscall3(SYS_JOB_RUN, (long)"clock.elf", (long)"clock.elf", 0);
+    if (oled_front) {
+        syscall3(SYS_JOB_RUN, (long)"oledcon.elf",
+                 (long)"oledcon.elf", 0);
+        syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
+        puts_("getty: oled front (/sd/OLEDCON)\n");
+    } else {
+        syscall3(SYS_JOB_RUN, (long)"vtcon.elf",
+                 (long)"vtcon.elf", 0);
+        /* W3: マーカーがあれば液晶を前面にしてから
+         * Nish を起こす */
         long fd = syscall3(SYS_OPEN, (long)"/sd/VTFRONT", 0, 0);
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);

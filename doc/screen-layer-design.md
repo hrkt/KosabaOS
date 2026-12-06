@@ -53,6 +53,23 @@
   RP2040 ファームが矢印キーを ESC シーケンスで送ることが
   前提 (ファーム側の追加が要る)
 
+## OLED コンソール (oledcon.elf、2026-12-06)
+
+段3 (エディタ) とは別に、核の「ストリーム解釈のクライ
+アント」として OLED 版の vtcon を作った。狙いは基板2 +
+SSD1315 + RP2040 キーボードの構成で、ユーザープログラム
+(例: tako の BASIC) の入出力を OLED (21 桁 x 8 行) で
+受けること。
+
+- oledcon.elf: 行き先 (54) がキューを含む間、console_read
+  (55) で drain して核へ流し、dirty な行を oled_line (56)
+  で描く。カーソルは空白セルに '_' を埋め込む形
+- 常駐の仲裁: キューを drain するのは 1 つだけ。getty は
+  /sd/OLEDCON があれば vtcon の代わりに oledcon を起こし、
+  行き先を両方 (2) にする (VTFRONT と同じ型)
+- 検証は test.sh シナリオ AZ (virt では drained 数が観測の
+  口)。絵の確認は実機
+
 ## 段2 の設計 (2026-12-03)
 
 - **核は screen.h / screen.c** (arch/riscv64)。ユーザープログラム
