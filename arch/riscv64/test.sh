@@ -1187,6 +1187,31 @@ check_order "$out1" "virtio-blk:" "wrote /sd/PERSIST.TXT" || rc=1
 check_order "$out2" "virtio-blk:" "vblk-persist-check" || rc=1
 report "AY virtio-blk persistence (write, reboot, read back)" $rc
 
+echo "== scenario AZ: oledcon drains the queue (OLED front) =="
+# /sd/OLEDCON があると、getty が vtcon の代わりに
+# oledcon.elf を起こして行き先を両方 (2) にする (AT の
+# OLED 版)。virt では OLED の絵が見えないので、serial に
+# 戻ったときの "oledcon: drained <n>" (n > 0) を観測の
+# 口にする。あわせて、OLED 前面の起動では vtcon が
+# 起きないこと (drain する常駐は 1 つだけ) を数える:
+# "vtcon: start" はマーカー作成前の初回起動の 1 回だけ
+{ sleep 3; printf 'write /sd/OLEDCON x\n'; sleep 1; \
+  printf 'exit\n'; sleep 2; \
+  printf 's'; sleep 3; \
+  printf 'echo az-oled-check\n'; sleep 2; \
+  printf 'vt serial\n'; sleep 1; \
+  printf 'exit\n'; sleep 1; } \
+    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-az.log 2>&1 || true
+out=$(strip_ticks < test-az.log)
+rc=0
+[ "$(echo "$out" | grep -c "getty: oled front")" -eq 1 ] || rc=1
+echo "$out" | grep -q "oledcon: start" || rc=1
+[ "$(echo "$out" | grep -c "vtcon: start")" -eq 1 ] || rc=1
+echo "$out" | grep -q "az-oled-check" || rc=1
+echo "$out" | grep -Eq "oledcon: drained [1-9][0-9]*" || rc=1
+report "AZ oledcon drains the queue (OLED front)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

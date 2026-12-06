@@ -56,6 +56,8 @@ extern unsigned char getty_prog_start[];
 extern unsigned char getty_prog_end[];
 extern unsigned char vtcon_prog_start[];
 extern unsigned char vtcon_prog_end[];
+extern unsigned char oledcon_prog_start[];
+extern unsigned char oledcon_prog_end[];
 extern unsigned char ed_prog_start[];
 extern unsigned char ed_prog_end[];
 extern unsigned char ptr_prog_start[];
@@ -587,6 +589,8 @@ void fs_init(void)
            (uint64_t)(getty_prog_end - getty_prog_start));
     fs_add("vtcon.elf", vtcon_prog_start,
            (uint64_t)(vtcon_prog_end - vtcon_prog_start));
+    fs_add("oledcon.elf", oledcon_prog_start,
+           (uint64_t)(oledcon_prog_end - oledcon_prog_start));
     fs_add("ed.elf", ed_prog_start,
            (uint64_t)(ed_prog_end - ed_prog_start));
     fs_add("ptr.elf", ptr_prog_start,

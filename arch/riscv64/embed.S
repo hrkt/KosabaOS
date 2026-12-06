@@ -73,6 +73,12 @@ vtcon_prog_start:
     .incbin "vtcon.elf"
 vtcon_prog_end:
 
+    .globl oledcon_prog_start
+    .globl oledcon_prog_end
+oledcon_prog_start:
+    .incbin "oledcon.elf"
+oledcon_prog_end:
+
     .globl ed_prog_start
     .globl ed_prog_end
 ed_prog_start:
