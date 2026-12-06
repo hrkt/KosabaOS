@@ -1,0 +1,98 @@
+# KosabaOS virt suite (trial) -- arch/riscv64/test.sh を
+# GitHub Actions で回す試行 (2026-12-06)。IwaC の test.yml
+# (試行→併走→本線交代) と同じ進め方で、まずは試行のみ。
+# 本線の置き換えはしない (手元 + test-farm が従来どおり正)。
+#
+# 手元と同じ顔ぶれをそろえる:
+#   - ランナーは ubuntu-24.04 に固定。QEMU は apt の
+#     qemu-system-misc = 8.2.2 で、手元のバンドルと同版
+#   - RISC-V gcc は xPack 15.2.0-1 (手元・farm と同版)。
+#     build.sh / test.sh は「リポジトリの 1 つ外の tools/
+#     riscv-gcc」を探す作りなので、チェックアウトの隣に
+#     tools を作ってシンボリックリンクを張り、手元と同じ
+#     相対配置を再現する (build.sh / test.sh は無変更)
+#   - LC_ALL=C は test.sh の glob の並び順のため必須
+#   - 素材が無いシナリオ (U / AC / AL / AW / AX) は
+#     test.sh 側で SKIP になる。実機シナリオ
+#     (test-k210.py) は対象外 (Hatoba + 実機の担当)
+# ツールチェーンの tarball は約 433MB あるので、
+# 展開済みディレクトリをキャッシュする。
+name: KosabaOS virt suite (trial)
+
+on:
+  push:
+    branches: [ci-actions]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: apt-get update
+        run: sudo apt-get update
+
+      - name: QEMU を入れる
+        run: sudo apt-get install -y qemu-system-misc
+
+      - name: QEMU の確認
+        run: |
+          ls -la /usr/bin/qemu-system-riscv64
+          qemu-system-riscv64 --version
+
+      - name: RISC-V ツールチェーンのキャッシュ
+        id: tc-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/xpack-riscv-none-elf-gcc-15.2.0-1
+          key: xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64
+
+      - name: RISC-V ツールチェーンを落とす (キャッシュが無いとき)
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tools
+          curl -L -o ~/tools/xpack.tar.gz \
+            https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
+          tar -xzf ~/tools/xpack.tar.gz -C ~/tools
+          rm ~/tools/xpack.tar.gz
+
+      - name: 隣の tools の配置を再現する
+        run: |
+          mkdir -p ../tools
+          ln -sfn ~/tools/xpack-riscv-none-elf-gcc-15.2.0-1 \
+            ../tools/riscv-gcc
+          ../tools/riscv-gcc/bin/riscv-none-elf-gcc --version
+
+      - name: ビルドする (virt)
+        run: ./build.sh
+
+      - name: test.sh を実行する
+        # 失敗したとき、ログインなしではステップのログ本文が
+        # 読めない (注釈だけが公開 API で見える)。そこで
+        # 出力を tee で残し、FAIL 行を ::error:: の注釈として
+        # 出し直す (IwaC の test.yml と同じ工夫)
+        run: |
+          set +e
+          cd arch/riscv64
+          LC_ALL=C sh ./test.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep "^FAIL" "$RUNNER_TEMP/test.log" | head -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            echo "---- test.log の末尾 30 行 ----"
+            tail -30 "$RUNNER_TEMP/test.log"
+          fi
+          exit $rc
+
+      - name: シナリオログを保存する (失敗時)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenario-logs
+          path: |
+            arch/riscv64/test-*.log
+            arch/riscv64/build-test.log
+          if-no-files-found: ignore
