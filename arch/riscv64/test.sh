@@ -16,6 +16,15 @@
 #
 # 使い方: ./test.sh    (このディレクトリで実行)
 # 終了コード: すべて PASS なら 0、どこか FAIL なら 1
+#
+# 部分実行 (設計は doc/test-selection.md):
+#   ./test.sh --list            シナリオの一覧を出す
+#   ./test.sh --only <語>...    コード一致か見出しに一致する
+#                               シナリオだけ実行する
+# 引数なしは従来どおり全部実行する
+if [ "${1:-}" = "--list" ] || [ "${1:-}" = "--only" ]; then
+    exec python3 "$(dirname "$0")/test-select.py" "$@"
+fi
 
 set -u
 cd "$(dirname "$0")"

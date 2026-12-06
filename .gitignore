@@ -14,5 +14,6 @@ test.wav
 /arch/riscv64/st44.mp3
 arch/riscv64/build-test-ad.log
 arch/riscv64/test-*.log
+arch/riscv64/.test-select-run.sh
 __pycache__/
 test-vblk.img
