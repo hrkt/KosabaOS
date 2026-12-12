@@ -28,6 +28,9 @@ extern unsigned char sd_image_end[];
 
 __asm__(
     ".section .rodata\n"
+    /* 写しを作るとき 8 バイト単位でコピーしたいので、
+     * 開始住所を 8 の倍数に揃えておく (.balign 8) */
+    ".balign 8\n"
     ".globl sd_image_start\n"
     "sd_image_start:\n"
     ".incbin \"sd.img\"\n"
@@ -36,7 +39,9 @@ __asm__(
     ".text\n");
 
 #define RAMDISK_CAP (8 * 1024 * 1024)
-static unsigned char store[RAMDISK_CAP];
+/* コピー先も 8 の倍数に揃える (aligned 属性)。
+ * これで両端とも 8 バイト単位の ld/sd で写せる */
+static unsigned char store[RAMDISK_CAP] __attribute__((aligned(8)));
 static uint64_t store_size;
 static int store_ready;
 
@@ -51,8 +56,23 @@ static int ramdisk_prepare(void)
     if (size > RAMDISK_CAP) {
         return -1;
     }
-    for (i = 0; i < size; i++) {
-        store[i] = sd_image_start[i];
+    /* 8MiB の写し作りは起動直後に走るので、1 バイトずつだと
+     * エミュレータ上では起動時間の大半を占めてしまう
+     * (Wasm デモで実測: 約 133M cycles)。両端とも 8 の倍数に
+     * 揃えてある (上の .balign と aligned 属性) ので、
+     * 本体は 8 バイト単位 (uint64_t の読み書き = ld/sd) で
+     * 写し、8 で割り切れない末尾だけバイト単位で写す */
+    {
+        uint64_t *dst = (uint64_t *)store;
+        const uint64_t *src = (const uint64_t *)sd_image_start;
+        uint64_t words = size / 8;
+
+        for (i = 0; i < words; i++) {
+            dst[i] = src[i];
+        }
+        for (i = words * 8; i < size; i++) {
+            store[i] = sd_image_start[i];
+        }
     }
     store_size = size;
     store_ready = 1;
