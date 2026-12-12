@@ -28,6 +28,9 @@ extern unsigned char sd_image_end[];
 
 __asm__(
     ".section .rodata\n"
+    /* 写しを作るとき 8 バイト単位でコピーしたいので、
+     * 開始住所を 8 の倍数に揃えておく (.balign 8) */
+    ".balign 8\n"
     ".globl sd_image_start\n"
     "sd_image_start:\n"
     ".incbin \"sd.img\"\n"
@@ -36,7 +39,14 @@ __asm__(
     ".text\n");
 
 #define RAMDISK_CAP (8 * 1024 * 1024)
-static unsigned char store[RAMDISK_CAP];
+/* コピー先も 8 の倍数に揃える (aligned 属性)。
+ * これで両端とも 8 バイト単位の ld/sd で写せる。
+ * section 属性で .bss.store に置き、起動時の BSS ゼロ埋め
+ * 対象から外す (kernel.ld 参照)。写しは下の
+ * ramdisk_prepare がイメージで全域を上書きしてからしか
+ * 読まれないので、ゼロ初期化は要らない */
+static unsigned char store[RAMDISK_CAP]
+    __attribute__((aligned(8), section(".bss.store")));
 static uint64_t store_size;
 static int store_ready;
 
@@ -51,8 +61,47 @@ static int ramdisk_prepare(void)
     if (size > RAMDISK_CAP) {
         return -1;
     }
-    for (i = 0; i < size; i++) {
-        store[i] = sd_image_start[i];
+    /* 8MiB の写し作りは起動直後に走るので、写し方が
+     * エミュレータ上の起動時間を直接決める (Wasm デモで
+     * 実測: 1 バイトずつで約 133M cycles、8 バイト単位で
+     * 約 17M cycles)。カーネルは最適化なし (-O0) で
+     * ビルドされるため、単純なワードループでも 1 回ごとに
+     * 添字計算と判定の命令が付いて回る (この関数だけ
+     * optimize 属性で最適化すると memcpy 呼び出しに化け、
+     * カーネルに memcpy が無いためリンクできないことを
+     * 確認済み)。そこで本体は
+     * 1 回の繰り返しで 64 バイト (8 ワード) 写す形に
+     * 手で広げ (アンロール)、繰り返しの回数自体を減らす。
+     * 両端とも 8 の倍数に揃えてある (上の .balign と
+     * aligned 属性) ので ld/sd がそのまま使える。
+     * 64 で割り切れない分はワード単位、最後の端数は
+     * バイト単位で写す */
+    {
+        uint64_t *dst = (uint64_t *)store;
+        const uint64_t *src = (const uint64_t *)sd_image_start;
+        uint64_t words = size / 8;
+        uint64_t octs = words / 8;  /* 64 バイトのかたまりの数 */
+
+        for (i = 0; i < octs; i++) {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = src[3];
+            dst[4] = src[4];
+            dst[5] = src[5];
+            dst[6] = src[6];
+            dst[7] = src[7];
+            dst += 8;
+            src += 8;
+        }
+        for (i = octs * 8; i < words; i++) {
+            dst[0] = src[0];
+            dst++;
+            src++;
+        }
+        for (i = words * 8; i < size; i++) {
+            store[i] = sd_image_start[i];
+        }
     }
     store_size = size;
     store_ready = 1;
