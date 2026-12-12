@@ -1212,6 +1212,31 @@ echo "$out" | grep -q "az-oled-check" || rc=1
 echo "$out" | grep -Eq "oledcon: drained [1-9][0-9]*" || rc=1
 report "AZ oledcon drains the queue (OLED front)" $rc
 
+echo "== scenario BA: standard fd + dup2/fd_kind (stderr stage 1) =="
+# fdtest.elf が標準 fd (0/1/2) の初期値と種類、write(2) の
+# コンソール出力、open の 3 番からの割り当て、dup2 で fd 1 を
+# ファイルへ向ける形 (write(1) と putc がファイルへ、write(2)
+# はコンソールに残る)、exec した子への fd 0/1/2 の引き継ぎ、
+# fd 0 をファイルへ向けた getc、エラー系をプログラム側で
+# 判定する (詳細は fdtest.c、doc/stderr-design.md 段1)。
+# 最後に read(0) で "ping" を受け取るので、起動後に送る。
+# マーカーの順序と "fdtest FAIL" の不在で判定する
+{ sleep 3; printf 'run fdtest.elf\n'; sleep 3; \
+  printf 'ping\n'; sleep 3; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-ba.log 2>&1 || true
+out=$(strip_ticks < test-ba.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "fdtest stderr ok" "fdtest redirect ok" \
+    "fdtest child stderr" "fdtest stdin: ping" \
+    "fdtest ok" "[kernel] back from user program" || rc=1
+case "$out" in
+    *"fdtest FAIL"*) echo "  unexpected: fdtest FAIL"; rc=1 ;;
+esac
+report "BA standard fd + dup2/fd_kind (stderr stage 1)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
