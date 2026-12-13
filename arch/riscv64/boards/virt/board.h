@@ -35,6 +35,12 @@
  * ボード都合の割り当てが無いため)。 */
 #define BOARD_FEATURE_VM_HOOK 0
 
+/* ホストブリッジ (doc/host-bridge-design.md) のプローブを
+ * するか。virt の未割り当て帯 0x10009000 に置く約束で、
+ * 本物の QEMU では不在 (プローブ読みが access fault)、
+ * Wasm デモのエミュレータでは在る。判定は bridge.c。 */
+#define BOARD_FEATURE_HOST_BRIDGE 1
+
 /* vm.c の TLB フラッシュ: 現行仕様の sfence.vma */
 #define BOARD_SFENCE_VMA() __asm__ volatile("sfence.vma zero, zero")
 

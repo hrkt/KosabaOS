@@ -34,6 +34,7 @@
 #include "traplog.h" /* M シムのトラップ記録の drain (k210) */
 #include "panic.h"   /* カーネル例外で止まるときの画面表示 */
 #include "smp.h"     /* hart1 再生係との受け渡し (SMP 段2) */
+#include "bridge.h"  /* ホストブリッジ (syscall 59、Wasm デモ連携) */
 
 #define TIMER_HZ        BOARD_TIMER_HZ  /* CLINT mtime の周波数 (ボード依存) */
 /* 割り込み自体は 100ms ごと (ステップ 5 のスケジューラの切り替え
@@ -239,6 +240,8 @@ void trap_init(void)
 
 #define FRAME_A1 9
 #define FRAME_A2 10
+#define FRAME_A3 11  /* host_bridge (59) が a3 / a4 まで使う */
+#define FRAME_A4 12
 
 #define SYS_PUTC 1
 #define SYS_GETC 2
@@ -288,6 +291,7 @@ void trap_init(void)
 #define SYS_OLED_LINE 56
 #define SYS_INPUT_EVENT 57
 #define SYS_CONSOLE_UNGETC 58
+#define SYS_HOST_BRIDGE 59
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -2479,6 +2483,148 @@ static int do_console_read(uint64_t *frame, int is_read)
     }
 }
 
+/* ホストブリッジの交換 (syscall 59、doc/host-bridge-design.md
+ * 段1)。仕様は doc/syscalls.md の 59 番とホストブリッジの節。
+ *
+ * 形はブロッキング交換 + 譲り: リクエストを送ったら応答が
+ * 全部届くまで待つが、待ちの間は getc / sleep_ms と同じ
+ * 作法で他の走者に番を回し (文脈は ecall の位置で保存して
+ * 再開時に syscall をやり直す)、誰も走れなければ
+ * trap_poll_priority と sched_poll を回しながら待つ。
+ * カーネル全体は止まらない。
+ *
+ * やり直しに耐えるため、交換の途中状態はこの静的構造体に
+ * 持つ。同時に使えるのは 1 走者だけで、使用中の他走者は
+ * -3。持ち主が途中で死んだ場合もタイムアウトで状態は
+ * 解ける (その間は -3 が返る)。
+ *
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 (frame の a0 に
+ * 結果)。do_console_read と同じ約束。 */
+#define BRIDGE_REQ_MAX 1024
+#define BRIDGE_RESP_MAX (128 * 1024)
+static struct {
+    int busy;            /* 交換中か */
+    int owner;           /* 持ち主の走者番号 */
+    uint64_t deadline;   /* r_time() の期限 */
+    uint64_t resp_va;    /* 応答バッファ (ユーザーの VA) */
+    uint64_t resp_cap;   /* バッファの大きさ */
+    uint64_t resp_stored; /* バッファへ書いた分 */
+} bridge_xfer;
+
+static int do_host_bridge(uint64_t *frame)
+{
+    if (!bridge_present()) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    if (bridge_xfer.busy && bridge_xfer.owner != cur_runner) {
+        frame[FRAME_A0] = (uint64_t)-3;
+        return 0;
+    }
+    if (!bridge_xfer.busy) {
+        /* 交換の開始: 引数を確かめてリクエストを送る。
+         * 応答バッファの範囲も待つ前に全部確かめる
+         * (届いてから書けない、を避ける) */
+        uint64_t req_va = frame[FRAME_A0];
+        uint64_t req_len = frame[FRAME_A1];
+        uint64_t resp_va = frame[FRAME_A2];
+        uint64_t resp_cap = frame[FRAME_A3];
+        uint64_t timeout_ms = frame[FRAME_A4];
+        unsigned char req[BRIDGE_REQ_MAX];
+        uint64_t i;
+        if (req_len == 0 || req_len > BRIDGE_REQ_MAX ||
+            resp_cap == 0 || resp_cap > BRIDGE_RESP_MAX ||
+            !user_range_ok(req_va, req_len) ||
+            !user_range_ok(resp_va, resp_cap) ||
+            copy_from_user(req, req_va, req_len) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        if (timeout_ms == 0) {
+            timeout_ms = 15000;
+        }
+        if (timeout_ms > 60000) {
+            timeout_ms = 60000;
+        }
+        bridge_reset();
+        for (i = 0; i < req_len; i++) {
+            bridge_send_byte(req[i]);
+        }
+        bridge_xfer.busy = 1;
+        bridge_xfer.owner = cur_runner;
+        bridge_xfer.deadline = r_time() +
+            timeout_ms * (TIMER_HZ / 1000);
+        bridge_xfer.resp_va = resp_va;
+        bridge_xfer.resp_cap = resp_cap;
+        bridge_xfer.resp_stored = 0;
+        charge_runner();  /* 待ちに入る前に走っていた分を精算 */
+    }
+    for (;;) {
+        /* 届いた分を応答バッファへ運ぶ。バッファが満杯に
+         * なったら残りは読み捨てる (切り捨ての約束) */
+        while (bridge_resp_ready()) {
+            unsigned char buf[256];
+            uint64_t n = 0;
+            while (n < sizeof(buf) && bridge_resp_ready()) {
+                buf[n++] = bridge_recv_byte();
+            }
+            if (bridge_xfer.resp_stored < bridge_xfer.resp_cap) {
+                uint64_t room = bridge_xfer.resp_cap -
+                                bridge_xfer.resp_stored;
+                uint64_t take = n < room ? n : room;
+                if (copy_to_user(bridge_xfer.resp_va +
+                                     bridge_xfer.resp_stored,
+                                 buf, take) != 0) {
+                    bridge_reset();
+                    bridge_xfer.busy = 0;
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    return 0;
+                }
+                bridge_xfer.resp_stored += take;
+            }
+        }
+        if (bridge_resp_done()) {
+            /* ホストが全部入れ終わり、FIFO も空 (上の
+             * 運び出しで空になっている) */
+            bridge_xfer.busy = 0;
+            frame[FRAME_A0] = bridge_xfer.resp_stored;
+            return 0;
+        }
+        if (r_time() >= bridge_xfer.deadline) {
+            bridge_reset();
+            bridge_xfer.busy = 0;
+            frame[FRAME_A0] = (uint64_t)-2;
+            return 0;
+        }
+        /* まだ届かない: 実行可能な他の走者に番を回す。
+         * 自分の文脈は ecall の位置で保存し、戻ってきたら
+         * syscall をやり直して続きを待つ */
+        {
+            int k, n, target = -1;
+            for (k = 0; k < JOB_MAX; k++) {
+                n = (cur_runner + k) % JOB_MAX + 1;
+                if (n != cur_runner && runner_runnable(n)) {
+                    target = n;
+                    break;
+                }
+            }
+            if (target < 0 && cur_runner != 0 &&
+                runner_runnable(0)) {
+                target = 0;
+            }
+            if (target >= 0) {
+                save_runner(frame, r_sepc());
+                restore_runner(frame, target);
+                return 1;
+            }
+        }
+        /* 誰も走れない: 装填とスケジューラを回しながら待つ
+         * (do_console_read の待ちと同じ形) */
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
 static int do_syscall(uint64_t *frame)
 {
     uint64_t num = frame[FRAME_A7];
@@ -3788,6 +3934,16 @@ static int do_syscall(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)oled_line((int)row, buf);
         break;
     }
+    case SYS_HOST_BRIDGE: {
+        /* ホストブリッジの交換 (doc/host-bridge-design.md
+         * 段1)。仕様は doc/syscalls.md の 59 番。待ちで
+         * 走者を切り替えたら、sepc は保存済みの ecall
+         * 位置のまま戻る (再開時にやり直す) */
+        if (do_host_bridge(frame)) {
+            return 1;  /* 走者切り替え済み */
+        }
+        break;
+    }
     default:
         kputs("trap: unknown syscall ");
         put_dec(num);
@@ -3894,6 +4050,19 @@ void trap_handler(uint64_t *frame, int from_user)
     }
 
     /* ここから例外 */
+
+    /* ホストブリッジのプローブ読みが access fault になった
+     * 場合 (本物の QEMU virt でデバイス不在)。不在と記録し、
+     * 読み命令の次へ戻して起動を続ける (bridge.c)。
+     * 命令長は先頭半ワードの下位 2 ビットで分かる
+     * (11 でなければ圧縮命令で 2 バイト) */
+    if (!from_user && bridge_probe_fault(code, r_stval())) {
+        uint64_t sepc = r_sepc();
+        uint16_t insn = *(volatile uint16_t *)sepc;
+        w_sepc(sepc + ((insn & 3) != 3 ? 2 : 4));
+        return;
+    }
+
     if (from_user && code == 8) {
         /* ユーザーモードからの ecall = システムコール */
         do_syscall(frame);

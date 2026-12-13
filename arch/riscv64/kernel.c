@@ -29,6 +29,7 @@
 #include "time.h"
 #include "saver.h"  /* 入力活動の記録とキー待ちの申告 */
 #include "input.h"  /* 入力の振り分け (デバイスフレームの横取り) */
+#include "bridge.h" /* ホストブリッジのプローブ (Wasm デモ連携) */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"  /* ボード付属 LCD へのステータス表示 (k210 のみ) */
 
@@ -240,6 +241,9 @@ void kmain(void)
     kput_dec(page_free_count());
     kputc('\n');
     vm_init();    /* Sv39 ページングを有効にする (ステップ 3) */
+    bridge_probe(); /* ホストブリッジの有無 (doc/host-bridge-design.md。
+                     * プローブ読みのフォルトを trap_handler が
+                     * 受け止めるので、スケジューラ開始前に行う) */
     smp_start();  /* hart1 を起こす (SMP 段1)。ページ表が
                    * 有効になってからでないと渡せない */
     sched_start();  /* 時計タスクの常駐開始 (スケジューラ段2)。

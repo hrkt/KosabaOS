@@ -2064,6 +2064,38 @@ out=$(strip_ticks < test-bc.log)
 [ "$(echo "$out" | grep -c "redir-err")" -eq 7 ] || rc=1
 report "BC Nish redirection > >> 2> < (stderr stage 2)" $rc
 
+echo "== scenario BD: host bridge absent on QEMU (uux) =="
+# ホストブリッジ (syscall 59、doc/host-bridge-design.md 段1)
+# は Wasm デモのエミュレータにだけ在るデバイス。本物の
+# QEMU では起動時プローブが access fault を受け止めて
+# 不在と記録し、uux はその旨を出して正常に終わること、
+# カーネルが落ちないことを見る
+drive test-bd.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run uux.elf wiki KosabaOS\n
+wait uux: host bridge not available
+wait nish>
+send run uux.elf\n
+wait usage: uux
+wait nish>
+send echo bd-done\n
+wait bd-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bd.log)
+rc=0
+check_order "$out" "bridge: host bridge absent" \
+    "Nish, the KosabaOS shell" \
+    "uux: host bridge not available" \
+    "usage: uux" \
+    "bd-done" "[kernel] back from user program" || rc=1
+report "BD host bridge absent on QEMU (uux, stage 1)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

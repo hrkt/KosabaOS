@@ -114,6 +114,12 @@ mmaptest_prog_start:
     .incbin "mmaptest.elf"
 mmaptest_prog_end:
 
+    .globl uux_prog_start
+    .globl uux_prog_end
+uux_prog_start:
+    .incbin "uux.elf"
+uux_prog_end:
+
     .globl oled_prog_start
     .globl oled_prog_end
 oled_prog_start:
