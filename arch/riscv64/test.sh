@@ -93,14 +93,50 @@ strip_ticks() {
     tr -d '\000'
 }
 
+# シナリオ駆動: ステップ列 (wait/sync/send/sleep/quiet/
+# sendfile) を標準入力で受け、test-drive.py が QEMU を
+# イベント駆動する。出力にマーカーが現れたら次を送り、
+# 最後のステップの後は出力の静止を少し待って QEMU を
+# 止める。かつての「sleep で間を取って流し、timeout まで
+# 回す」形と違い、待ちは実処理の分だけになる。判定は
+# 従来どおり各シナリオの check_order 等がログに対して行う。
+# 各シナリオ冒頭の sync 2 行は常駐ジョブ (clock/vtcon) の
+# 起動完了待ち。プロンプトはその前に出るため、そのまま
+# 打つと入力が競合したり窓の配置やジョブ番号がずれる。
+# 使い方: drive <ログ> <上限秒> [QEMU 追加引数...] <<'EOF'
+#           sync clock: start
+#           sync vtcon: start
+#           send \n
+#           wait nish>
+#           send ls\n
+#           ...
+#         EOF
+drive() {
+    _log=$1; _tmo=$2; shift 2
+    python3 test-drive.py --log "$_log" --timeout "$_tmo" \
+        --qemu "$QEMU" "$@" || true
+}
+
 echo "== scenario A: boot =="
 # タイマとスケジューラが生きて時刻が進む証跡は、数秒
 # 待ってからジョブを走らせ、その終了の klog 記録
 # (job: done) の [秒] スタンプが [2] 以降になっている
 # ことで見る (かつてはコンソールの tick 表示で見ていた)
-{ sleep 3; printf 'run nap.elf 1 &\n'; sleep 3; printf 'dmesg\n'; sleep 2; printf 'exit\n'; sleep 1; } \
-    | timeout 14 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-a.log 2>&1 || true
+drive test-a.log 14 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run nap.elf 1 &\n
+# 時刻の印 [2] 以降が残るまで実時間で待つ
+wait nish>
+sleep 4
+send dmesg\n
+wait job: done nap.elf
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-a.log)
 if grep -qaE '\[[2-9][0-9]*\]' test-a.log; then tick_ok=0; else tick_ok=1; fi
 check_order "$out" "vm: Sv39 paging on" "hello from KosabaOS (S-mode)"
@@ -109,9 +145,18 @@ order_ok=$?
 report "A boot + paging + time advances" $?
 
 echo "== scenario B: kernel echo + page fault demo =="
-{ sleep 4; printf 'exit\n'; sleep 2; printf 'abc'; sleep 2; printf 'x'; sleep 3; } \
-    | timeout 14 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-b.log 2>&1 || true
+drive test-b.log 14 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send abc
+wait abc
+send x
+wait stval=0x0000000060000000
+EOF
 out=$(strip_ticks < test-b.log)
 check_order "$out" "hello from KosabaOS (S-mode)" "abc" \
     "vm: touching unmapped address 0x60000000" \
@@ -119,9 +164,22 @@ check_order "$out" "hello from KosabaOS (S-mode)" "abc" \
 report "B echo + fault demo" $?
 
 echo "== scenario C: user program =="
-{ sleep 4; printf 'exit\n'; sleep 2; printf 'u'; sleep 3; printf 'z'; sleep 2; printf 'q'; sleep 2; printf 'w'; sleep 2; } \
-    | timeout 14 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-c.log 2>&1 || true
+drive test-c.log 14 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send u
+wait data probe: 8 x
+send z
+quiet 0.3
+send q
+wait [kernel] back from user program
+send w
+quiet 0.3
+EOF
 out=$(strip_ticks < test-c.log)
 check_order "$out" "hello from KosabaOS (S-mode)" \
     "[kernel] starting uprog.elf" "hello from user mode!" \
@@ -130,9 +188,16 @@ check_order "$out" "hello from KosabaOS (S-mode)" \
 report "C user mode round trip" $?
 
 echo "== scenario D: multitasking demo =="
-{ sleep 4; printf 'exit\n'; sleep 2; printf 'm'; sleep 16; } \
-    | timeout 22 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-d.log 2>&1 || true
+drive test-d.log 22 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send m
+wait [proc] all tasks done
+EOF
 out=$(strip_ticks < test-d.log)
 check_order "$out" "[proc] cooperative" "ABABAB" \
     "[proc] preemptive" "AAAAAAAA" "BBBBBBBB" \
@@ -140,19 +205,38 @@ check_order "$out" "[proc] cooperative" "ABABAB" \
 report "D cooperative + preemptive multitasking" $?
 
 echo "== scenario E: filesystem listing =="
-{ sleep 4; printf 'exit\n'; sleep 2; printf 'l'; sleep 2; } \
-    | timeout 8 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-e.log 2>&1 || true
+drive test-e.log 8 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send l
+wait uprog.elf
+EOF
 out=$(strip_ticks < test-e.log)
 check_order "$out" "[fs] files:" "hello.txt" "uprog.elf"
 report "E filesystem listing" $?
 
 echo "== scenario F: shell =="
-{ sleep 3; printf 'ls\n'; sleep 2; \
-  printf 'cat hello.txt\n'; sleep 2; printf 'run uprog.elf\n'; sleep 3; \
-  printf 'q'; sleep 2; printf 'exit\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-f.log 2>&1 || true
+drive test-f.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send ls\n
+wait nish>
+send cat hello.txt\n
+wait Hello from the KosabaOS RAM filesystem.
+wait nish>
+send run uprog.elf\n
+wait hello from user mode!
+send q
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-f.log)
 check_order "$out" "Nish, the KosabaOS shell" "nish> " "nish.elf" \
     "Hello from the KosabaOS RAM filesystem." "hello from user mode!" \
@@ -160,11 +244,23 @@ check_order "$out" "Nish, the KosabaOS shell" "nish> " "nish.elf" \
 report "F shell (ls / cat / run / exit)" $?
 
 echo "== scenario G: shell write =="
-{ sleep 3; printf 'write memo.txt hello-write-test\n'; sleep 2; \
-  printf 'ls\n'; sleep 2; printf 'cat memo.txt\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 18 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-g.log 2>&1 || true
+drive test-g.log 18 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send write memo.txt hello-write-test\n
+wait wrote memo.txt
+wait nish>
+send ls\n
+wait memo.txt
+wait nish>
+send cat memo.txt\n
+wait hello-write-test
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-g.log)
 check_order "$out" "Nish, the KosabaOS shell" "wrote memo.txt" "memo.txt" \
     "hello-write-test" "[kernel] back from user program"
@@ -173,54 +269,108 @@ report "G shell write (create / write / cat)" $?
 echo "== scenario H: Nish line editing + history =="
 # DEL は \177 と書く (POSIX printf の 8 進形)。\x7f は dash の
 # printf が解釈せず文字列のまま送るため、起動シェルで結果が変わる
-{ sleep 3; printf 'lx\177s\n'; sleep 2; \
-  printf 'cat hello.txt\n'; sleep 2; printf '\033[A\n'; sleep 2; \
-  printf 'lxs\033[D\177\n'; sleep 2; printf 'exit\n'; sleep 1; } \
-    | timeout 18 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-h.log 2>&1 || true
+drive test-h.log 18 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send lx\177s\n
+wait nish.elf
+wait nish>
+send cat hello.txt\n
+wait Hello from the KosabaOS RAM filesystem.
+wait nish>
+send \033[A\n
+wait Hello from the KosabaOS RAM filesystem.
+wait nish>
+send lxs\033[D\177\n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-h.log)
 cats=$(printf '%s' "$out" | grep -o 'Hello from the KosabaOS RAM filesystem\.' | wc -l)
 if [ "$cats" -ge 2 ] && printf '%s' "$out" | grep -q 'nish.elf'; then rc=0; else rc=1; fi
 report "H line editing (BS / arrows) + history recall" $rc
 
 echo "== scenario I: shell run failure =="
-{ sleep 3; printf 'run nosuch.elf\n'; sleep 2; \
-  printf 'run hello.txt\n'; sleep 2; printf 'ls\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 18 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-i.log 2>&1 || true
+drive test-i.log 18 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run nosuch.elf\n
+wait run: cannot start
+wait nish>
+send run hello.txt\n
+wait run: cannot start
+wait nish>
+send ls\n
+wait nish.elf
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-i.log)
 check_order "$out" "Nish, the KosabaOS shell" "run: cannot start" \
     "run: cannot start" "nish.elf" "[kernel] back from user program"
 report "I shell run failure (missing / not an ELF)" $?
 
 echo "== scenario J: exec with arguments =="
-{ sleep 3; printf 'run uprog.elf aa bb cc\n'; sleep 2; \
-  printf 'q'; sleep 2; printf 'exit\n'; sleep 2; } \
-    | timeout 18 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-j.log 2>&1 || true
+drive test-j.log 18 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run uprog.elf aa bb cc\n
+wait args: aa bb cc
+send q
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-j.log)
 check_order "$out" "Nish, the KosabaOS shell" "hello from user mode!" \
     "args: aa bb cc" "[kernel] back from user program"
 report "J exec args (run uprog.elf aa bb cc)" $?
 
 echo "== scenario K: exit status =="
-{ sleep 3; printf 'run uprog.elf\n'; sleep 2; \
-  printf 'e'; sleep 2; printf 'exit\n'; sleep 2; } \
-    | timeout 18 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-k.log 2>&1 || true
+drive test-k.log 18 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run uprog.elf\n
+wait hello from user mode!
+send e
+wait run: exit status 7
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-k.log)
 check_order "$out" "Nish, the KosabaOS shell" "hello from user mode!" \
     "run: exit status 7" "[kernel] back from user program"
 report "K exit status (uprog exits with 7 via 'e')" $?
 
 echo "== scenario L: SD card (FAT32 on ramdisk) =="
-{ sleep 3; printf 'cat /sd/HELLO.TXT\n'; sleep 3; \
-  printf 'cat /sd/SUB/INNER.TXT\n'; sleep 2; \
-  printf 'cat /sd/NOPE.TXT\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-l.log 2>&1 || true
+drive test-l.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send cat /sd/HELLO.TXT\n
+wait SD-END-MARKER
+wait nish>
+send cat /sd/SUB/INNER.TXT\n
+wait SD-INNER-MARKER
+wait nish>
+send cat /sd/NOPE.TXT\n
+wait cat: no such file
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-l.log)
 check_order "$out" "Nish, the KosabaOS shell" "SD line 0000" \
     "SD-END-MARKER" "SD-INNER-MARKER" "cat: no such file" \
@@ -228,25 +378,41 @@ check_order "$out" "Nish, the KosabaOS shell" "SD line 0000" \
 report "L SD card (FAT32: root file, subdir file, missing file)" $?
 
 echo "== scenario M: fs stage 2 (64 files + rm) =="
-{ sleep 3; \
+{ printf '%s\n' 'sync clock: start' 'sync vtcon: start' \
+      'send \n' 'wait nish>'; \
   for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17; do \
-    printf "write f$i.txt x\n"; sleep 0.4; \
+    printf 'send write f%s.txt x\\n\n' "$i"; printf '%s\n' 'wait nish>'; \
   done; \
-  printf 'ls\n'; sleep 2; \
-  printf 'rm f01.txt\n'; sleep 1; \
-  printf 'cat f01.txt\n'; sleep 1; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 40 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-m.log 2>&1 || true
+  cat <<'EOF'
+send ls\n
+wait f17.txt
+wait nish>
+send rm f01.txt\n
+wait removed f01.txt
+wait nish>
+send cat f01.txt\n
+wait cat: no such file
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+} | drive test-m.log 40
 out=$(strip_ticks < test-m.log)
 check_order "$out" "Nish, the KosabaOS shell" "f17.txt" \
     "removed f01.txt" "cat: no such file" "[kernel] back from user program"
 report "M fs stage 2 (create 17 files, rm, cat fails)" $?
 
 echo "== scenario N: page allocator demo =="
-{ sleep 3; printf 'exit\n'; sleep 2; printf 'p'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-n.log 2>&1 || true
+drive test-n.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send p
+wait (back to start)
+EOF
 out=$(strip_ticks < test-n.log)
 check_order "$out" "[kernel] back from user program" \
     "page: pool total 24064, free 24064" \
@@ -254,24 +420,57 @@ check_order "$out" "[kernel] back from user program" \
 report "N page allocator (alloc / free / reuse, no leak)" $?
 
 echo "== scenario O: fs stage 4 (directories + cwd) =="
-{ sleep 3; printf 'mkdir work\n'; sleep 1; \
-  printf 'write work/memo.txt dir-test\n'; sleep 1; \
-  printf 'ls work\n'; sleep 1; \
-  printf 'cd work\n'; sleep 1; \
-  printf 'pwd\n'; sleep 1; \
-  printf 'cat memo.txt\n'; sleep 1; \
-  printf 'cat ../hello.txt\n'; sleep 1; \
-  printf 'cd ..\n'; sleep 1; \
-  printf 'ls\n'; sleep 1; \
-  printf 'ls /sd\n'; sleep 2; \
-  printf 'ls /sd/SUB\n'; sleep 1; \
-  printf 'rmdir work\n'; sleep 1; \
-  printf 'rm work/memo.txt\n'; sleep 1; \
-  printf 'rmdir work\n'; sleep 1; \
-  printf 'cd work\n'; sleep 1; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 35 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-o.log 2>&1 || true
+drive test-o.log 35 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send mkdir work\n
+wait created work
+wait nish>
+send write work/memo.txt dir-test\n
+wait wrote work/memo.txt
+wait nish>
+send ls work\n
+wait memo.txt
+wait nish>
+send cd work\n
+wait nish>
+send pwd\n
+wait /work
+wait nish>
+send cat memo.txt\n
+wait dir-test
+wait nish>
+send cat ../hello.txt\n
+wait Hello from the KosabaOS RAM filesystem.
+wait nish>
+send cd ..\n
+wait nish>
+send ls\n
+wait work/
+wait nish>
+send ls /sd\n
+wait SUB/
+wait nish>
+send ls /sd/SUB\n
+wait INNER.TXT
+wait nish>
+send rmdir work\n
+wait rmdir: cannot remove
+wait nish>
+send rm work/memo.txt\n
+wait removed work/memo.txt
+wait nish>
+send rmdir work\n
+wait removed work
+wait nish>
+send cd work\n
+wait cd: no such directory
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-o.log)
 check_order "$out" "Nish, the KosabaOS shell" "created work" \
     "wrote work/memo.txt" "memo.txt" "/work" "dir-test" \
@@ -288,11 +487,20 @@ echo "== scenario P: exec multilevel (chain) =="
 # スタックは再帰で初期分を超えて使い、fault 伸長も見る。
 # deep 25 は sanity 上限 (16) で exec が -1 になり、底には
 # 届かないこと ("deep bottom" が出ないことも確認する)
-{ sleep 3; printf 'run chain.elf 3\n'; sleep 3; \
-  printf 'run chain.elf deep 25\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-p.log 2>&1 || true
+drive test-p.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run chain.elf 3\n
+wait run: exit status 6
+wait nish>
+send run chain.elf deep 25\n
+wait run: exit status 9
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-p.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -314,12 +522,23 @@ echo "== scenario Q: kernel log (dmesg) =="
 # 「run: exit status 9 よりあとに、もう一度その行が出る」
 # ことで読み返しを確認する (check_order は順序どおりの
 # 出現を見るので、2 回目の出現に当たる)
-{ sleep 3; printf 'dmesg\n'; sleep 2; \
-  printf 'run chain.elf deep 25\n'; sleep 3; \
-  printf 'dmesg\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-q.log 2>&1 || true
+drive test-q.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send dmesg\n
+wait page: pool total 24064, free 24064
+wait nish>
+send run chain.elf deep 25\n
+wait run: exit status 9
+wait nish>
+send dmesg\n
+wait exec: denied, depth limit: chain.elf
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-q.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -338,10 +557,17 @@ echo "== scenario R: uptime syscall =="
 # に収まる、ことをプログラム側で判定して "uptime ok" と
 # 出す。QEMU の時間は揺れるので絶対値の一致は見ず、
 # マーカーの順序と "uptime FAIL" の不在で判定する
-{ sleep 3; printf 'run uptime.elf\n'; sleep 4; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-r.log 2>&1 || true
+drive test-r.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run uptime.elf\n
+wait uptime ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-r.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -358,11 +584,23 @@ echo "== scenario S: wall clock (Goldfish RTC) =="
 # ホストの現在時刻と大きくずれていないこと、2 回読むと
 # 進んでいること、設定は read-only で断られることを見る
 host_epoch=$(date -u +%s)
-{ sleep 3; printf 'exit\n'; sleep 2; printf 't'; sleep 1; \
-  printf '\n'; sleep 3; printf 't'; sleep 1; \
-  printf '2031-02-03 04:05:06\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-s.log 2>&1 || true
+drive test-s.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send t
+quiet 0.3
+send \n
+wait time: kept
+sleep 1.2
+send t
+quiet 0.3
+send 2031-02-03 04:05:06\n
+wait time: cannot set on this board
+EOF
 out=$(strip_ticks < test-s.log)
 rc=0
 # epoch の抽出は check_order より先 (check_order は out を
@@ -411,12 +649,23 @@ for i in range(1000):
         h ^= b
         h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
 print("%016x" % h)')
-{ sleep 3; printf 'run atest.elf\n'; sleep 3; \
-  printf 'run fptest.elf\n'; sleep 2; \
-  printf 'dmesg\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 22 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-t.log 2>&1 || true
+drive test-t.log 22 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run atest.elf\n
+wait atest: done
+wait nish>
+send run fptest.elf\n
+wait fptest: done
+wait nish>
+send dmesg\n
+wait audio: close rate=44100
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-t.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -441,11 +690,19 @@ echo "== scenario U: ikesu join test (optional) =="
 if [ "$ikesu_have" -eq 0 ]; then
     echo "SKIP: U ikesu join test (materials not found: IKESU_DIR=$IKESU_DIR)"
 else
-    { sleep 3; printf 'run ikesu.elf player.wasm test.mp3\n'; sleep 60; \
-      printf 'dmesg\n'; sleep 3; \
-      printf 'exit\n'; sleep 2; } \
-        | timeout 85 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-        > test-u.log 2>&1 || true
+    drive test-u.log 85 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run ikesu.elf player.wasm test.mp3\n
+wait nish>
+send dmesg\n
+wait audio: close rate=44100 channels=1 samples=170496
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
     out=$(strip_ticks < test-u.log)
     check_order "$out" "Nish, the KosabaOS shell" \
         "audio: close rate=44100 channels=1 samples=170496 fnv=8aa3e97dbcb30c11"
@@ -460,16 +717,35 @@ echo "== scenario V: SD write (FAT32 write on ramdisk) =="
 # 一覧に新しいファイルが見えることもあわせて見る。
 # イメージの中身そのものの検証 (バイト一致・鎖の整合) は
 # ホスト側の check_sd_image.py が担う (ここは配線の確認)
-{ sleep 3; printf 'write /sd/WTEST.TXT sd-write-check\n'; sleep 2; \
-  printf 'cat /sd/WTEST.TXT\n'; sleep 2; \
-  printf 'write /sd/SUB/W2.TXT inner-write\n'; sleep 2; \
-  printf 'cat /sd/SUB/W2.TXT\n'; sleep 2; \
-  printf 'ls /sd\n'; sleep 2; \
-  printf 'rm /sd/WTEST.TXT\n'; sleep 2; \
-  printf 'cat /sd/WTEST.TXT\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-v.log 2>&1 || true
+drive test-v.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send write /sd/WTEST.TXT sd-write-check\n
+wait wrote /sd/WTEST.TXT
+wait nish>
+send cat /sd/WTEST.TXT\n
+wait sd-write-check
+wait nish>
+send write /sd/SUB/W2.TXT inner-write\n
+wait wrote /sd/SUB/W2.TXT
+wait nish>
+send cat /sd/SUB/W2.TXT\n
+wait inner-write
+wait nish>
+send ls /sd\n
+wait WTEST.TXT
+wait nish>
+send rm /sd/WTEST.TXT\n
+wait removed /sd/WTEST.TXT
+wait nish>
+send cat /sd/WTEST.TXT\n
+wait cat: no such file
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-v.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "wrote /sd/WTEST.TXT" "sd-write-check" \
@@ -486,15 +762,32 @@ echo "== scenario AA: SD rmdir =="
 # 消せば rmdir が通り、その後は中身に届かないことを見る。
 # イメージの整合そのものはホスト側 (ハーネス +
 # check_sd_image.py) が担い、ここは配線の確認
-{ sleep 3; printf 'mkdir /sd/RDTEST\n'; sleep 2; \
-  printf 'write /sd/RDTEST/F.TXT in-dir\n'; sleep 2; \
-  printf 'rmdir /sd/RDTEST\n'; sleep 2; \
-  printf 'rm /sd/RDTEST/F.TXT\n'; sleep 2; \
-  printf 'rmdir /sd/RDTEST\n'; sleep 2; \
-  printf 'cat /sd/RDTEST/F.TXT\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-aa.log 2>&1 || true
+drive test-aa.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send mkdir /sd/RDTEST\n
+wait created /sd/RDTEST
+wait nish>
+send write /sd/RDTEST/F.TXT in-dir\n
+wait wrote /sd/RDTEST/F.TXT
+wait nish>
+send rmdir /sd/RDTEST\n
+wait rmdir: cannot remove
+wait nish>
+send rm /sd/RDTEST/F.TXT\n
+wait removed /sd/RDTEST/F.TXT
+wait nish>
+send rmdir /sd/RDTEST\n
+wait removed /sd/RDTEST
+wait nish>
+send cat /sd/RDTEST/F.TXT\n
+wait cat: no such file
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-aa.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "created /sd/RDTEST" "wrote /sd/RDTEST/F.TXT" \
@@ -511,13 +804,26 @@ echo "== scenario W: clock task (scheduler stage 1+2) =="
 # (wakes) が増えることと、dmesg の "clock: wake" 記録
 # (2 回分以上) で見る。段2 より前は、この待ちの間は
 # タイマ割り込みが戻らず tick も止まっていた
-{ sleep 3; printf 'ps\n'; sleep 1; \
-  sleep 5; \
-  printf 'ps\n'; sleep 1; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-w.log 2>&1 || true
+drive test-w.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+# task 3 が一度起きて wakes= が付くまで待つ
+wait nish>
+sleep 2.5
+send ps\n
+wait task 3:
+wait nish>
+sleep 5
+send ps\n
+wait task 3:
+wait nish>
+send dmesg\n
+wait clock: wake
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-w.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -544,21 +850,69 @@ echo "== scenario X: job control (bg jobs) =="
 # 初めて入力が効く。ジョブ 1 と 2 は getty が起動時に
 # 起こす常駐 (clock.elf と vtcon.elf) が使うので、
 # 利用者のジョブは 3 番から始まる
-{ sleep 3; printf 'run slow.elf 12 &\n'; sleep 1; \
-  printf 'echo during\n'; sleep 1; printf 'jobs\n'; sleep 1; \
-  printf 'fg\n'; sleep 3; \
-  printf 'run slow.elf 2 5 &\n'; sleep 2; \
-  printf 'echo poke\n'; sleep 1; printf 'echo tick\n'; sleep 1; \
-  printf 'jobs\n'; sleep 1; \
-  printf 'run crash.elf &\n'; sleep 2; \
-  printf 'echo alive\n'; sleep 1; printf 'fg\n'; sleep 1; \
-  printf 'run uprog.elf &\n'; sleep 2; printf 'jobs\n'; sleep 1; \
-  printf 'fg\n'; sleep 1; printf 'z'; sleep 1; printf 'q'; sleep 2; \
-  printf 'run slow.elf 30 &\n'; sleep 1; printf 'kill 3\n'; sleep 1; \
-  printf 'jobs\n'; sleep 1; printf 'kill 3\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 40 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-x.log 2>&1 || true
+drive test-x.log 40 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run slow.elf 12 &\n
+wait job 3: slow.elf started
+wait slow 1/12
+send echo during\n
+wait during
+wait slow 2/12
+send jobs\n
+wait job 3: slow.elf running
+wait nish>
+send fg\n
+wait slow done
+wait nish>
+send run slow.elf 2 5 &\n
+wait job 3: slow.elf started
+wait nish>
+sleep 1.5
+send echo poke\n
+wait job 3: slow.elf done status=5
+wait nish>
+send jobs\n
+wait job 1: clock.elf sleeping
+wait nish>
+send run crash.elf &\n
+wait job 3: crash.elf started
+wait nish>
+send echo alive\n
+wait alive
+wait nish>
+send fg\n
+wait fg: program faulted
+wait nish>
+send run uprog.elf &\n
+wait hello from user mode!
+sleep 0.5
+send jobs\n
+wait job 3: uprog.elf stopped
+wait nish>
+send fg\n
+quiet 0.3
+send z
+quiet 0.3
+send q
+wait nish>
+send run slow.elf 30 &\n
+wait job 3: slow.elf started
+wait slow 1/30
+send kill 3\n
+wait killed job 3
+wait nish>
+send jobs\n
+wait job 1: clock.elf sleeping
+wait nish>
+send kill 3\n
+wait kill: no such job
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-x.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "job 3: slow.elf started" "during" \
@@ -579,16 +933,31 @@ echo "== scenario AB: SD exec =="
 # 絶対パスでの実行と終了ステータスの伝播 (シナリオ K の
 # SD 版)、cwd を /sd に移しての相対名での実行、ELF でない
 # ファイルが "cannot start" で断られることを見る
-{ sleep 3; printf 'run /sd/UPROG.ELF\n'; sleep 2; \
-  printf 'e'; sleep 2; \
-  printf 'cd /sd\n'; sleep 1; \
-  printf 'run UPROG.ELF\n'; sleep 2; \
-  printf 'e'; sleep 2; \
-  printf 'cd /\n'; sleep 1; \
-  printf 'run /sd/HELLO.TXT\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ab.log 2>&1 || true
+drive test-ab.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run /sd/UPROG.ELF\n
+wait hello from user mode!
+send e
+wait run: exit status 7
+wait nish>
+send cd /sd\n
+wait nish>
+send run UPROG.ELF\n
+wait hello from user mode!
+send e
+wait run: exit status 7
+wait nish>
+send cd /\n
+wait nish>
+send run /sd/HELLO.TXT\n
+wait run: cannot start
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ab.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "hello from user mode!" "run: exit status 7" \
@@ -602,13 +971,27 @@ echo "== scenario Y: gfx syscalls (drawing, stage A) =="
 # virt では実描画が無いので、照合は dmesg に残る gfx の
 # 要約行 (両環境で同じ形) で行う。実機のピクセル確認は
 # 目視の担当 (test-k210.py K18 でシリアル側だけ見る)
-{ sleep 3; printf 'run gdemo.elf\n'; sleep 3; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'kill 1\n'; sleep 1; \
-  printf 'run gdemo.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 26 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-y.log 2>&1 || true
+drive test-y.log 26 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run gdemo.elf\n
+wait gdemo: done
+wait nish>
+send dmesg\n
+wait gfx: line r=0
+wait nish>
+send kill 1\n
+wait killed job 1
+wait nish>
+send run gdemo.elf\n
+wait gdemo: screen 320x240 win 318x226
+wait gdemo: done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-y.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "gdemo: screen 320x240 win 318x202" "gdemo: done" \
@@ -632,14 +1015,32 @@ echo "== scenario Z: gfx windows (stage B) =="
 # フォーカスが移り (focus r=4)、終わると done → 窓が回収
 # され (close r=4)、フォーカスが前面へ戻る (focus r=0)。
 # 照合は dmesg の gfx 要約行。ピクセルの見た目は目視の担当
-{ sleep 3; printf 'run gjob.elf 12 &\n'; sleep 1; \
-  printf 'run gjob.elf 12 &\n'; sleep 1; \
-  printf 'echo during\n'; sleep 1; printf 'jobs\n'; sleep 1; \
-  printf 'fg\n'; sleep 6; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-z.log 2>&1 || true
+drive test-z.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run gjob.elf 12 &\n
+wait job 3: gjob.elf started
+wait nish>
+send run gjob.elf 12 &\n
+wait job 4: gjob.elf started
+wait nish>
+send echo during\n
+wait during
+wait nish>
+send jobs\n
+wait job 4: gjob.elf running
+# fg の focus 記録が rect の記録より後になるよう少し走らせる
+wait gjob 4/12
+send fg\n
+wait nish>
+send dmesg\n
+wait gfx: focus r=0
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-z.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "job 3: gjob.elf started" "job 4: gjob.elf started" "during" \
@@ -693,17 +1094,47 @@ print(len(data) // 2, "%016x" % h)')
         ac_st44=1
         ac_timeout=75
     fi
-    { sleep 3; printf 'run nami /sd/TEST.WAV\n'; sleep 4; \
-      printf 'dmesg\n'; sleep 2; \
-      if [ "$ac_st44" -eq 1 ]; then printf 'run nami /sd/ST44.MP3\n'; sleep 15; printf 'dmesg\n'; sleep 2; fi; \
-      printf 'run nami /sd/NOPE.WAV\n'; sleep 2; \
-      printf 'run nami /sd/HELLO.TXT\n'; sleep 2; \
-      printf 'write /sd/FAKE.MP3 ID3-notreal\n'; sleep 2; \
-      printf 'run nami /sd/FAKE.MP3\n'; sleep 2; \
-      printf 'run nami\n'; sleep 2; \
-      printf 'exit\n'; sleep 2; } \
-        | timeout $ac_timeout "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-        > test-ac.log 2>&1 || true
+    { cat <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run nami /sd/TEST.WAV\n
+wait nami: done
+wait nish>
+send dmesg\n
+wait audio: close rate=44100 channels=1
+wait nish>
+EOF
+  if [ "$ac_st44" -eq 1 ]; then cat <<'EOF'
+send run nami /sd/ST44.MP3\n
+wait nami: done
+wait nish>
+send dmesg\n
+wait audio: close rate=44100 channels=2
+wait nish>
+EOF
+  fi
+  cat <<'EOF'
+send run nami /sd/NOPE.WAV\n
+wait run: exit status 1
+wait nish>
+send run nami /sd/HELLO.TXT\n
+wait run: exit status 4
+wait nish>
+send write /sd/FAKE.MP3 ID3-notreal\n
+wait wrote /sd/FAKE.MP3
+wait nish>
+send run nami /sd/FAKE.MP3\n
+wait run: exit status 4
+wait nish>
+send run nami\n
+wait run: exit status 2
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+} | drive test-ac.log $ac_timeout
     out=$(strip_ticks < test-ac.log)
     if [ "$ac_st44" -eq 1 ]; then
         check_order "$out" "Nish, the KosabaOS shell" \
@@ -758,22 +1189,39 @@ if ! (cd ../.. && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
     echo "FAIL: build for AD (see build-test-ad.log)"
     report "AD screensaver (user program, dmesg order)" 1
 else
-    { sleep 3; sleep 10; \
-      printf 'dmesg\n'; sleep 2; \
-      printf 'exit\n'; sleep 1; } \
-        | timeout 26 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-        > test-ad1.log 2>&1 || true
+    drive test-ad1.log 26 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+wait saver: start
+send dmesg\n
+wait saver: off
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
     out=$(strip_ticks < test-ad1.log)
     rc=0
     check_order "$out" "Nish, the KosabaOS shell" \
         "saver: start" "saver: on" "saver: off" || rc=1
-    { sleep 3; printf 'run slow.elf 80 &\n'; sleep 1; \
-      sleep 13; \
-      printf 'dmesg\n'; sleep 2; \
-      printf 'fg\n'; sleep 16; \
-      printf 'exit\n'; sleep 1; } \
-        | timeout 48 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-        > test-ad2.log 2>&1 || true
+    drive test-ad2.log 48 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run slow.elf 80 &\n
+wait job 3: slow.elf started
+wait nish>
+sleep 13
+send dmesg\n
+wait nish>
+send fg\n
+wait slow done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
     out=$(strip_ticks < test-ad2.log)
     n_on=$(printf '%s' "$out" | grep -ac 'saver: on' || true)
     check_order "$out" "job 3: slow.elf started" "slow done" || rc=1
@@ -793,10 +1241,17 @@ echo "== scenario AE: perf counters =="
 # 種類には -1、をプログラム側で判定して "perf ok" と出す
 # (詳細は perf.c)。カウンタはマシン全体の通算なので
 # 絶対値は見ず、マーカーの順序と "perf FAIL" の不在で判定
-{ sleep 3; printf 'run perf.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ae.log 2>&1 || true
+drive test-ae.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run perf.elf\n
+wait perf ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ae.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -815,10 +1270,17 @@ echo "== scenario AF: seek + positioned write =="
 # は -1 で位置不変) をプログラム側で判定して "seek ok" と
 # 出す (詳細は seek.c)。マーカーの順序と "seek FAIL" の
 # 不在で判定する
-{ sleep 3; printf 'run seek.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-af.log 2>&1 || true
+drive test-af.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run seek.elf\n
+wait seek ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-af.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -835,11 +1297,20 @@ echo "== scenario AG: ima status display =="
 # AF は fs-seek ブランチが使っているので、こちらは AG)。
 # virt では実描画が無いので、ima が出す行と dmesg の
 # gfx text ログ (描いた文字列と scale) で判定する
-{ sleep 3; printf 'run ima.elf fs-seek | seek merge\n'; sleep 3; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ag.log 2>&1 || true
+drive test-ag.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run ima.elf fs-seek | seek merge\n
+wait ima: done
+wait nish>
+send dmesg\n
+wait "SEEK MERGE" scale=4
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ag.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -853,10 +1324,17 @@ echo "== scenario AH: oled boot display =="
 # virt の I2C はダミー (常に成功) なので、klog の
 # oled 行を dmesg で判定する。実機でモジュールが無い
 # ときは "oled: no ack" になる (そちらは K27 の領分外)
-{ sleep 3; printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ah.log 2>&1 || true
+drive test-ah.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send dmesg\n
+wait oled: text "OLED OK"
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ah.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -867,11 +1345,20 @@ echo "== scenario AI: oled_text syscall =="
 # oled.elf が syscall 48 で文字列を OLED に出す
 # (doc/oled-design.md)。virt では klog の oled text 行と
 # コンソールの "oled: done" で判定する
-{ sleep 3; printf 'run oled.elf hello | new display\n'; sleep 3; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ai.log 2>&1 || true
+drive test-ai.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run oled.elf hello | new display\n
+wait oled: done
+wait nish>
+send dmesg\n
+wait oled: text "new display"
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ai.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -885,10 +1372,17 @@ echo "== scenario AJ: misaligned access =="
 # シナリオで、マージ後に間に来るのでこちらは AJ)。
 # virt (QEMU) は misaligned を許容するので素通りが正解。
 # K210 では M シムのエミュレーションが効く (実機は K28)
-{ sleep 3; printf 'run misalign.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-aj.log 2>&1 || true
+drive test-aj.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run misalign.elf\n
+wait misalign ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-aj.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -901,11 +1395,20 @@ echo "== scenario AK: unemulatable trap (forwarding) =="
 # プログラムだけで、Nish が生きて次のプログラムを実行
 # できることを確認する ("SURVIVED" が出たら通り抜けて
 # いて失敗。詳細は doc/trap-recovery-design.md)
-{ sleep 3; printf 'run badinsn.elf\n'; sleep 3; \
-  printf 'run misalign.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ak.log 2>&1 || true
+drive test-ak.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run badinsn.elf\n
+wait user program fault
+wait nish>
+send run misalign.elf\n
+wait misalign ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ak.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -928,11 +1431,20 @@ if [ "$recv_have" -eq 1 ]; then
     # stdio mux は Ctrl-A (0x01) をエスケープとして食べて
     # しまい、プロトコルの SOH が届かない (実機の UART には
     # 無い、QEMU 側だけの都合)。-serial stdio を素で使う
-    { sleep 3; printf 'run recv.elf TEST.BIN\n'; sleep 2; \
-      cat test-al-stream.bin; sleep 3; \
-      printf 'ls /sd\n'; sleep 2; } \
-        | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -display none -serial stdio -monitor none \
-        > test-al.log 2>&1 || true
+    drive test-al.log 20 -display none -serial stdio -monitor none <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run recv.elf TEST.BIN\n
+wait RECV1 READY
+sendfile test-al-stream.bin
+wait RECV1 DONE
+wait nish>
+send ls /sd\n
+wait TEST.BIN
+wait nish>
+EOF
     out=$(strip_ticks < test-al.log)
     rc=0
     check_order "$out" "RECV1 READY" \
@@ -948,9 +1460,19 @@ echo "== scenario AM: hart1 heartbeat (SMP stage 1) =="
 # が増え続けることを ps で見る (doc/smp-design.md 段1)。
 # 他のシナリオは従来どおり -smp 1 (hart が無い場合は
 # "not started" の 1 行だけで起動が続くことも含む)
-{ sleep 3; printf 'ps\n'; sleep 2; printf 'ps\n'; sleep 1; } \
-    | timeout 20 "$QEMU" -machine virt -smp 2 -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-am.log 2>&1 || true
+drive test-am.log 20 -smp 2 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send ps\n
+wait hart1: alive=1 beat=
+wait nish>
+sleep 1.5
+send ps\n
+wait hart1: alive=1 beat=
+wait nish>
+EOF
 out=$(strip_ticks < test-am.log)
 rc=0
 echo "$out" | grep -q "smp: hart1 start requested" || rc=1
@@ -963,10 +1485,23 @@ echo "== scenario AN: task/runner cpu accounting (ps) =="
 # ps (SYS_TASKS) の行に cpu= が付き、走者の行 (run N) が
 # 名前・状態つきで出ること。値はタイミング依存なので
 # 形だけを見る (doc/top-design.md 段1)
-{ sleep 3; printf 'run slow.elf 20 &\n'; sleep 2; \
-  printf 'ps\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-an.log 2>&1 || true
+drive test-an.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run slow.elf 20 &\n
+wait job 3: slow.elf started
+wait slow 1/20
+sleep 2
+send ps\n
+wait run 3: slow.elf running
+wait nish>
+sleep 0.7
+send ps\n
+wait run 3: slow.elf running
+wait nish>
+EOF
 out=$(strip_ticks < test-an.log)
 rc=0
 echo "$out" | grep -Eq "task 3: (sleeping|ready) wakes=[0-9]+ cpu=[0-9]+" || rc=1
@@ -979,12 +1514,26 @@ echo "== scenario AO: sleep_ms + getc timeout (top stage 2) =="
 # なること。bg では ps に sleeping と出ること。keywait
 # .elf が入力なしで getc タイムアウトを数えること
 # (doc/top-design.md 段2)
-{ sleep 3; printf 'run nap.elf 4 &\n'; sleep 1.3; \
-  printf 'ps\n'; sleep 2; \
-  printf 'run nap.elf 1\n'; sleep 2; \
-  printf 'run keywait.elf 2\n'; sleep 3; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ao.log 2>&1 || true
+drive test-ao.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run nap.elf 4 &\n
+wait job 3: nap.elf started
+wait nish>
+sleep 0.8
+send ps\n
+wait nap.elf sleeping
+wait nish>
+wait nap: elapsed
+send run nap.elf 1\n
+wait nap done
+wait nish>
+send run keywait.elf 2\n
+wait keywait done
+wait nish>
+EOF
 out=$(strip_ticks < test-ao.log)
 rc=0
 echo "$out" | grep -Eq "run 3: nap\.elf sleeping cpu=[0-9]+" || rc=1
@@ -999,11 +1548,23 @@ echo "== scenario AP: top.elf monitor (stage 3) =="
 # top.elf が SYS_TASKS を回数分描き直し、各行に %CPU を
 # 付けて終わること。裏で slow.elf を走らせ、run 行に
 # % が付くことも見る (doc/top-design.md 段3)
-{ sleep 3; printf 'run slow.elf 30 &\n'; sleep 1; \
-  printf 'run top.elf 3\n'; sleep 7; \
-  printf 'echo top-done\n'; sleep 1; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ap.log 2>&1 || true
+drive test-ap.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run slow.elf 30 &\n
+wait job 3: slow.elf started
+wait nish>
+send run top.elf 3\n
+wait top - up
+wait top - up
+wait top - up
+wait nish>
+send echo top-done\n
+wait top-done
+wait nish>
+EOF
 out=$(strip_ticks < test-ap.log)
 rc=0
 frames=$(echo "$out" | grep -c "top - up")
@@ -1017,15 +1578,33 @@ echo "== scenario AQ: audio volume (syscall 50 / vol.elf) =="
 # 音量シフトの照会・設定が vol.elf 経由ででき、値が
 # プログラムをまたいでカーネルに残ること。不正な引数は
 # 使い方 + ステータス 2 (doc/audio-driver-design.md 追補)
-{ sleep 3; printf 'run vol.elf\n'; sleep 1; \
-  printf 'run vol.elf 3\n'; sleep 1; \
-  printf 'run vol.elf\n'; sleep 1; \
-  printf 'run vol.elf mute\n'; sleep 1; \
-  printf 'run vol.elf\n'; sleep 1; \
-  printf 'run vol.elf 1\n'; sleep 1; \
-  printf 'run vol.elf 9\n'; sleep 1; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-aq.log 2>&1 || true
+drive test-aq.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run vol.elf\n
+wait vol: shift=1 (1/2)
+wait nish>
+send run vol.elf 3\n
+wait vol: shift=3 (1/8)
+wait nish>
+send run vol.elf\n
+wait vol: shift=3 (1/8)
+wait nish>
+send run vol.elf mute\n
+wait vol: shift=5 (mute)
+wait nish>
+send run vol.elf\n
+wait vol: shift=5 (mute)
+wait nish>
+send run vol.elf 1\n
+wait vol: shift=1 (1/2)
+wait nish>
+send run vol.elf 9\n
+wait run: exit status 2
+wait nish>
+EOF
 out=$(strip_ticks < test-aq.log)
 rc=0
 echo "$out" | grep -q "vol: shift=1 (1/2)" || rc=1
@@ -1041,13 +1620,26 @@ echo "== scenario AR: console output destination (syscall 54) =="
 # 55 の drain でしか回収できないので、ここでは「シリアルに
 # 出ないこと」と「戻した後に出ること」だけを見る (vtcon.elf
 # が来たら drain 側も足す)
-{ sleep 3; printf 'vt lcd\n'; sleep 1; \
-  printf 'echo lcd-hidden\n'; sleep 1; \
-  printf 'vt serial\n'; sleep 1; \
-  printf 'echo serial-shown\n'; sleep 1; \
-  printf 'vt\n'; sleep 1; printf 'exit\n'; sleep 1; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ar.log 2>&1 || true
+drive test-ar.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send vt lcd\n
+quiet 0.3
+send echo lcd-hidden\n
+quiet 0.3
+send vt serial\n
+quiet 0.3
+send echo serial-shown\n
+wait serial-shown
+wait nish>
+send vt\n
+wait vt: serial
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ar.log)
 rc=0
 echo "$out" | grep -q "lcd-hidden" && rc=1
@@ -1060,13 +1652,23 @@ echo "== scenario AS: vtcon drains the LCD queue (vtcon.elf) =="
 # キューへ入った出力を drain すること。virt では LCD の絵が
 # 見えないので、serial に戻ったときの "vtcon: drained <n>"
 # (n > 0) を観測の口にする。絵そのものの確認は実機 (W5)
-{ sleep 3; printf 'jobs\n'; sleep 1; \
-  printf 'vt lcd\n'; sleep 1; \
-  printf 'echo vtcon-check\n'; sleep 2; \
-  printf 'vt serial\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-as.log 2>&1 || true
+drive test-as.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send jobs\n
+wait vtcon.elf
+wait nish>
+send vt lcd\n
+quiet 0.3
+send echo vtcon-check\n
+sleep 1.5
+send vt serial\n
+wait vtcon: drained
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-as.log)
 rc=0
 echo "$out" | grep -q "vtcon: start" || rc=1
@@ -1081,14 +1683,27 @@ echo "== scenario AT: getty brings the session up lcd-front (W3) =="
 # コンソールへ → 's' で getty 再起動。シリアルにも出続ける
 # こと (保守路) と、LCD 側へも届くこと (vtcon の drained)
 # と、lcd front の印字が再起動時の 1 回だけなことを見る
-{ sleep 3; printf 'write /sd/VTFRONT x\n'; sleep 1; \
-  printf 'exit\n'; sleep 2; \
-  printf 's'; sleep 3; \
-  printf 'echo at-front-check\n'; sleep 2; \
-  printf 'vt serial\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-at.log 2>&1 || true
+drive test-at.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send write /sd/VTFRONT x\n
+wait wrote /sd/VTFRONT
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send s
+wait getty: lcd front
+wait vtcon: start
+send echo at-front-check\n
+wait at-front-check
+wait nish>
+send vt serial\n
+wait vtcon: drained
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-at.log)
 rc=0
 [ "$(echo "$out" | grep -c "getty: lcd front")" -eq 1 ] || rc=1
@@ -1101,22 +1716,42 @@ echo "== scenario AU: ed line editor (W4) =="
 # cat で中身を見る。再度開いて 1d で 1 行目を消して保存し、
 # cat で残りだけになることを回数で見る (入力エコー + cat の
 # 出現回数: hello ed は 2 回、second line は 3 回のはず)
-{ sleep 3; printf 'run ed.elf /sd/EDTEST.TXT\n'; sleep 1; \
-  printf 'a\n'; sleep 1; \
-  printf 'hello ed\n'; sleep 1; \
-  printf 'second line\n'; sleep 1; \
-  printf '.\n'; sleep 1; \
-  printf 'w\n'; sleep 1; \
-  printf 'q\n'; sleep 1; \
-  printf 'cat /sd/EDTEST.TXT\n'; sleep 1; \
-  printf 'run ed.elf /sd/EDTEST.TXT\n'; sleep 1; \
-  printf '1d\n'; sleep 1; \
-  printf 'w\n'; sleep 1; \
-  printf 'q\n'; sleep 1; \
-  printf 'cat /sd/EDTEST.TXT\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 30 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-au.log 2>&1 || true
+drive test-au.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run ed.elf /sd/EDTEST.TXT\n
+wait ed: new file
+send a\n
+quiet 0.2
+send hello ed\n
+wait hello ed
+send second line\n
+wait second line
+send .\n
+quiet 0.2
+send w\n
+quiet 0.2
+send q\n
+wait nish>
+send cat /sd/EDTEST.TXT\n
+wait second line
+wait nish>
+send run ed.elf /sd/EDTEST.TXT\n
+quiet 0.3
+send 1d\n
+quiet 0.2
+send w\n
+quiet 0.2
+send q\n
+wait nish>
+send cat /sd/EDTEST.TXT\n
+wait second line
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-au.log)
 rc=0
 echo "$out" | grep -q "ed: new file" || rc=1
@@ -1133,13 +1768,23 @@ echo "== scenario AV: pointer events (WM stage 1) =="
 # 注意: ボタンに 0x01 は使えない。QEMU -nographic の
 # mux が Ctrl-A (0x01) をエスケープとして次の 1 バイト
 # ごと飲み込むため (実機の UART では普通のバイト)
-{ sleep 3; printf 'run ptr.elf\n'; sleep 2; \
-  printf '\200\000\012\005'; sleep 2; \
-  printf '\200\002\000\000'; sleep 2; \
-  printf 'q\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-av.log 2>&1 || true
+drive test-av.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run ptr.elf\n
+wait ptr: start
+send \200\000\012\005
+wait ptr: move 170 125
+send \200\002\000\000
+wait ptr: btn 2 170 125
+send q\n
+wait ptr: done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-av.log)
 rc=0
 check_order "$out" "ptr: start" \
@@ -1150,11 +1795,20 @@ echo "== scenario AW: oled_line syscall (screen layer stage 2) =="
 # oled.elf line が syscall 56 で 1 行だけ描く
 # (doc/screen-layer-design.md 段2)。virt では klog の
 # oled line 行とコンソールの "oled: line done" で判定する
-{ sleep 3; printf 'run oled.elf line 2 hello line\n'; sleep 3; \
-  printf 'dmesg\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-aw.log 2>&1 || true
+drive test-aw.log 15 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run oled.elf line 2 hello line\n
+wait oled: line done
+wait nish>
+send dmesg\n
+wait oled: line 2 "hello line"
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-aw.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -1168,18 +1822,28 @@ echo "== scenario AY: virtio-blk persistence =="
 # では ramdisk に落ちる (従来どおり)。イメージはビルドが
 # 作った sd.img の写しを使う
 cp sd.img test-vblk.img
-{ sleep 3; printf 'write /sd/PERSIST.TXT vblk-persist-check\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-      -drive file=test-vblk.img,format=raw,if=none,id=vblk0 \
-      -device virtio-blk-device,drive=vblk0 \
-    > test-ay1.log 2>&1 || true
-{ sleep 3; printf 'cat /sd/PERSIST.TXT\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 15 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-      -drive file=test-vblk.img,format=raw,if=none,id=vblk0 \
-      -device virtio-blk-device,drive=vblk0 \
-    > test-ay2.log 2>&1 || true
+drive test-ay1.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send write /sd/PERSIST.TXT vblk-persist-check\n
+wait wrote /sd/PERSIST.TXT
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+drive test-ay2.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send cat /sd/PERSIST.TXT\n
+wait vblk-persist-check
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out1=$(strip_ticks < test-ay1.log)
 out2=$(strip_ticks < test-ay2.log)
 rc=0
@@ -1195,14 +1859,27 @@ echo "== scenario AZ: oledcon drains the queue (OLED front) =="
 # 口にする。あわせて、OLED 前面の起動では vtcon が
 # 起きないこと (drain する常駐は 1 つだけ) を数える:
 # "vtcon: start" はマーカー作成前の初回起動の 1 回だけ
-{ sleep 3; printf 'write /sd/OLEDCON x\n'; sleep 1; \
-  printf 'exit\n'; sleep 2; \
-  printf 's'; sleep 3; \
-  printf 'echo az-oled-check\n'; sleep 2; \
-  printf 'vt serial\n'; sleep 1; \
-  printf 'exit\n'; sleep 1; } \
-    | timeout 25 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-az.log 2>&1 || true
+drive test-az.log 25 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send write /sd/OLEDCON x\n
+wait wrote /sd/OLEDCON
+wait nish>
+send exit\n
+wait [kernel] back from user program
+send s
+wait getty: oled front
+wait oledcon: start
+send echo az-oled-check\n
+wait az-oled-check
+wait nish>
+send vt serial\n
+wait oledcon: drained
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-az.log)
 rc=0
 [ "$(echo "$out" | grep -c "getty: oled front")" -eq 1 ] || rc=1
@@ -1221,11 +1898,19 @@ echo "== scenario BA: standard fd + dup2/fd_kind (stderr stage 1) =="
 # 判定する (詳細は fdtest.c、doc/stderr-design.md 段1)。
 # 最後に read(0) で "ping" を受け取るので、起動後に送る。
 # マーカーの順序と "fdtest FAIL" の不在で判定する
-{ sleep 3; printf 'run fdtest.elf\n'; sleep 3; \
-  printf 'ping\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-ba.log 2>&1 || true
+drive test-ba.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run fdtest.elf\n
+wait fdtest child stderr
+send ping\n
+wait fdtest ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-ba.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -1247,10 +1932,17 @@ echo "== scenario BB: anonymous mmap/munmap (heap stage 1) =="
 # プログラム側で判定する (詳細は mmaptest.c、
 # doc/heap-design.md 段1)。マーカーの順序と
 # "mmaptest FAIL" の不在で判定する
-{ sleep 3; printf 'run mmaptest.elf\n'; sleep 3; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-bb.log 2>&1 || true
+drive test-bb.log 20 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run mmaptest.elf\n
+wait mmaptest ok
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-bb.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
@@ -1274,28 +1966,68 @@ echo "== scenario BC: Nish redirection (stderr stage 2) =="
 # redir-out は cat の読み戻しとリダイレクト無しの分だけ、
 # redir-err はコンソールに残った分と cat の読み戻しだけ。
 # 打ち込んだコマンド行自体にはどちらの文字列も含まれない
-{ sleep 3; \
-  printf 'run redirtest.elf > bc-out.txt\n'; sleep 2; \
-  printf 'cat bc-out.txt\n'; sleep 2; \
-  printf 'run redirtest.elf 2> bc-err.txt\n'; sleep 2; \
-  printf 'cat bc-err.txt\n'; sleep 2; \
-  printf 'run redirtest.elf >> bc-out.txt\n'; sleep 2; \
-  printf 'cat bc-out.txt\n'; sleep 2; \
-  printf 'write bc-in.txt hello-stdin\n'; sleep 2; \
-  printf 'run redirtest.elf in < bc-in.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > bc-both.txt 2> bc-both-err.txt\n'; sleep 2; \
-  printf 'cat bc-both.txt\n'; sleep 2; \
-  printf 'cat bc-both-err.txt\n'; sleep 2; \
-  printf 'run redirtest.elf >bc-att.txt\n'; sleep 2; \
-  printf 'cat bc-att.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > bc-bg.txt &\n'; sleep 3; \
-  printf 'cat bc-bg.txt\n'; sleep 2; \
-  printf 'run redirtest.elf < bc-none.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > /no-dir/bc.txt\n'; sleep 2; \
-  printf 'echo bc-done\n'; sleep 2; \
-  printf 'exit\n'; sleep 2; } \
-    | timeout 60 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-bc.log 2>&1 || true
+drive test-bc.log 60 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run redirtest.elf > bc-out.txt\n
+wait redir-err
+wait nish>
+send cat bc-out.txt\n
+wait redir-out
+wait nish>
+send run redirtest.elf 2> bc-err.txt\n
+wait redir-out
+wait nish>
+send cat bc-err.txt\n
+wait redir-err
+wait nish>
+send run redirtest.elf >> bc-out.txt\n
+wait redir-err
+wait nish>
+send cat bc-out.txt\n
+wait redir-out
+wait redir-out
+wait nish>
+send write bc-in.txt hello-stdin\n
+wait wrote bc-in.txt
+wait nish>
+send run redirtest.elf in < bc-in.txt\n
+wait redir-in: hello-stdin
+wait nish>
+send run redirtest.elf > bc-both.txt 2> bc-both-err.txt\n
+wait nish>
+send cat bc-both.txt\n
+wait redir-out
+wait nish>
+send cat bc-both-err.txt\n
+wait redir-err
+wait nish>
+send run redirtest.elf >bc-att.txt\n
+wait redir-err
+wait nish>
+send cat bc-att.txt\n
+wait redir-out
+wait nish>
+send run redirtest.elf > bc-bg.txt &\n
+wait redir-err
+quiet 0.3
+send cat bc-bg.txt\n
+wait redir-out
+wait nish>
+send run redirtest.elf < bc-none.txt\n
+wait run: cannot open bc-none.txt
+wait nish>
+send run redirtest.elf > /no-dir/bc.txt\n
+wait run: cannot open /no-dir/bc.txt
+wait nish>
+send echo bc-done\n
+wait bc-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
 out=$(strip_ticks < test-bc.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
