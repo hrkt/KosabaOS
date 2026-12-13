@@ -122,8 +122,14 @@ strip_ticks() {
 #         EOF
 drive() {
     _log=$1; _tmo=$2; shift 2
+    # 古いログが残っていると、駆動に失敗しても前回の
+    # 内容で判定が通ってしまうため、先に消す
+    rm -f "$_log"
+    # QEMU 追加引数 (-smp 2 等) は -- の後ろに置く。
+    # 無いと test-drive.py の argparse が未知の
+    # オプションとして弾く
     python3 test-drive.py --log "$_log" --timeout "$_tmo" \
-        --qemu "$QEMU" "$@" || true
+        --qemu "$QEMU" -- "$@" || true
 }
 
 echo "== scenario A: boot =="
