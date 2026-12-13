@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 #include "fat.h"
+#include "mem.h"
 #include "blkdev.h"
 #include "klog.h"
 #include "time.h"
@@ -231,7 +232,7 @@ static uint64_t chain_read(uint32_t first_cluster, uint64_t pos,
     }
     while (done < n) {
         uint64_t in_cluster = (pos + done) % cluster_bytes;
-        uint64_t lba, in_sector, chunk, j;
+        uint64_t lba, in_sector, chunk;
 
         if (cluster < 2 || cluster >= 0x0FFFFFF8) {
             break;  /* 鎖の終わり */
@@ -254,9 +255,7 @@ static uint64_t chain_read(uint32_t first_cluster, uint64_t pos,
             if (read_sector(lba, bounce) != 0) {
                 break;
             }
-            for (j = 0; j < chunk; j++) {
-                dst[done + j] = bounce[in_sector + j];
-            }
+            memcpy(dst + done, bounce + in_sector, chunk);
         }
         done += chunk;
         if ((pos + done) % cluster_bytes == 0 && done < n) {
@@ -692,7 +691,7 @@ static uint64_t chain_write_bytes(uint32_t first_cluster, uint64_t pos,
     }
     while (done < n) {
         uint64_t in_cluster = (pos + done) % cluster_bytes;
-        uint64_t lba, in_sector, chunk, j;
+        uint64_t lba, in_sector, chunk;
 
         if (cluster < 2 || cluster >= 0x0FFFFFF8) {
             break;  /* 鎖の終わり */
@@ -714,9 +713,7 @@ static uint64_t chain_write_bytes(uint32_t first_cluster, uint64_t pos,
             if (read_sector(lba, bounce) != 0) {
                 break;
             }
-            for (j = 0; j < chunk; j++) {
-                bounce[in_sector + j] = src[done + j];
-            }
+            memcpy(bounce + in_sector, src + done, chunk);
             if (write_sector(lba, bounce) != 0) {
                 break;
             }
@@ -905,11 +902,8 @@ static int find_free_slot(uint32_t dir_cluster, uint64_t *off_out)
 static int zero_cluster(uint32_t cluster)
 {
     uint32_t s;
-    int i;
 
-    for (i = 0; i < SECTOR; i++) {
-        bounce[i] = 0;
-    }
+    memset(bounce, 0, SECTOR);
     for (s = 0; s < sec_per_cluster; s++) {
         if (write_sector(cluster_lba(cluster) + s, bounce) != 0) {
             return -1;

@@ -33,6 +33,7 @@
 
 #include <stdint.h>
 #include "vm.h"
+#include "mem.h"
 #include "page.h"
 #include "uart.h"
 #include "klog.h"
@@ -66,14 +67,11 @@ static int pt_pool_used = 0;
 static uint64_t *pt_new_table(void)
 {
     uint64_t *t;
-    int i;
     if (pt_pool_used >= PT_POOL_TABLES) {
         return 0;
     }
     t = pt_pool[pt_pool_used++];
-    for (i = 0; i < 512; i++) {
-        t[i] = 0;
-    }
+    memset(t, 0, 512 * sizeof(uint64_t));
     return t;
 }
 

@@ -28,6 +28,7 @@
 
 #include <stdint.h>
 #include "elf.h"
+#include "mem.h"
 #include "klog.h"
 #include "vm.h"
 #include "page.h"
@@ -162,7 +163,7 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
             uint64_t pa = vm_pages_va_to_pa(up, va);
             uint64_t chunk = p.p_filesz - done;
             uint64_t room = 4096 - (va & 4095);
-            uint64_t got, k;
+            uint64_t got;
             if (pa == 0) {
                 kputs("[elf] segment page missing\n");
                 return 0;
@@ -178,9 +179,7 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
                 kputs("[elf] truncated segment\n");
                 return 0;
             }
-            for (k = 0; k < got; k++) {
-                *(unsigned char *)(pa + k) = buf[k];
-            }
+            memcpy((unsigned char *)pa, buf, got);
             done += got;
         }
     }

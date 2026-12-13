@@ -34,6 +34,7 @@
 
 #include <stdint.h>
 #include "board.h"
+#include "mem.h"
 #include "uart.h"
 #include "klog.h"
 #include "traplog.h"
@@ -130,11 +131,8 @@ static void build_boot_table(void)
 {
     const uint64_t RW = PTE_V | PTE_R | PTE_W | PTE_A | PTE_D;
     const uint64_t RWX = RW | PTE_X;
-    int i;
-    for (i = 0; i < 512; i++) {
-        boot_root[i] = 0;
-        boot_l1[i] = 0;
-    }
+    memset(boot_root, 0, sizeof(boot_root));
+    memset(boot_l1, 0, sizeof(boot_l1));
     boot_root[0] = LEAF(0x00000000ULL, RW);
     boot_root[1] = PTR((uint64_t)boot_l1);
     boot_root[2] = LEAF(0x80000000ULL, RWX);
