@@ -16,6 +16,15 @@
 #
 # 使い方: ./test.sh    (このディレクトリで実行)
 # 終了コード: すべて PASS なら 0、どこか FAIL なら 1
+#
+# 部分実行 (設計は doc/test-selection.md):
+#   ./test.sh --list            シナリオの一覧を出す
+#   ./test.sh --only <語>...    コード一致か見出しに一致する
+#                               シナリオだけ実行する
+# 引数なしは従来どおり全部実行する
+if [ "${1:-}" = "--list" ] || [ "${1:-}" = "--only" ]; then
+    exec python3 "$(dirname "$0")/test-select.py" "$@"
+fi
 
 set -u
 cd "$(dirname "$0")"
@@ -113,8 +122,14 @@ strip_ticks() {
 #         EOF
 drive() {
     _log=$1; _tmo=$2; shift 2
+    # 古いログが残っていると、駆動に失敗しても前回の
+    # 内容で判定が通ってしまうため、先に消す
+    rm -f "$_log"
+    # QEMU 追加引数 (-smp 2 等) は -- の後ろに置く。
+    # 無いと test-drive.py の argparse が未知の
+    # オプションとして弾く
     python3 test-drive.py --log "$_log" --timeout "$_tmo" \
-        --qemu "$QEMU" "$@" || true
+        --qemu "$QEMU" -- "$@" || true
 }
 
 echo "== scenario A: boot =="
