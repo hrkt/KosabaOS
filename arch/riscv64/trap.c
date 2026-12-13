@@ -257,6 +257,8 @@ void trap_init(void)
 #define SYS_CHDIR 15
 #define SYS_GETCWD 16
 #define SYS_LSEEK 17
+#define SYS_DUP2 18
+#define SYS_FD_KIND 19
 #define SYS_JOB_RUN 20
 #define SYS_JOB_LIST 21
 #define SYS_JOB_WAIT 22
@@ -402,27 +404,84 @@ static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
 
 /* --- ファイルディスクリプタ (ステップ 6) ------------------------------
  * fd テーブルは exec の段ごとに持つ (exec 多段化、doc/
- * exec-multilevel.md)。子は空のテーブルで始まり、親のテーブルは
- * 親の段にそのまま残るので、子が終わっても親が開いたファイルは
- * 生きている。fd_table は「今の段」のテーブルを指すポインタで、
- * exec と子の終了 (resume_parent) のたびに切り替わる。 */
+ * exec-multilevel.md)。子は fd 0/1/2 (標準入力・標準出力・
+ * 標準エラー) を親から引き継ぎ、3 以降は空のテーブルで
+ * 始まる。親のテーブルは親の段にそのまま残るので、子が
+ * 終わっても親が開いたファイルは生きている。fd_table は
+ * 「今の段」のテーブルを指すポインタで、exec と子の終了
+ * (resume_parent) のたびに切り替わる。
+ * 標準 fd の約束は doc/syscalls.md の「標準 fd (0/1/2) と
+ * stderr」の節 (設計は doc/stderr-design.md 段1)。 */
 
+/* MAX_FD は 8 のまま。0/1/2 の予約でファイル用は実質 5 本に
+ * なるが、wc 程度のプログラムには足りる。足りなくなったら
+ * ここを増やす (テーブルは段ごとに持つので BSS がその分
+ * 増えるだけ) */
 #define MAX_FD 8
+
+/* fd の行き先の種類。値は fd_kind syscall (19) の戻り値
+ * そのものなので、変えると ABI が壊れる */
+#define FD_KIND_FILE 0         /* ファイル (RAM FS / SD) */
+#define FD_KIND_CONSOLE_IN 1   /* コンソール入力 (標準入力の初期値) */
+#define FD_KIND_CONSOLE_OUT 2  /* コンソール出力 (標準出力・標準エラーの初期値) */
+
 struct fd_entry {
-    struct fs_file *file;  /* RAM FS のファイル (is_sd でないとき) */
-    struct fat_file fat;   /* SD 側のファイル (is_sd のとき) */
+    struct fs_file *file;  /* RAM FS のファイル (kind がファイルで is_sd でないとき) */
+    struct fat_file fat;   /* SD 側のファイル (kind がファイルで is_sd のとき) */
     uint64_t pos;
     int used;
-    int writable;  /* 1 = create で開いた書き込み用 */
+    int writable;  /* 1 = create で開いた書き込み用 (コンソール出力も 1) */
     int is_sd;     /* 1 = /sd の向こう (FAT) のファイル */
+    int kind;      /* FD_KIND_* (行き先の種類) */
 };
 
 static struct fd_entry fd_tables[VM_LEVELS][MAX_FD];  /* exec の段 + ジョブの段 */
 static struct fd_entry *fd_table;  /* trap_init で fd_tables[0] を指す */
 
+/* 標準 fd の初期値を仕込む: 0 = コンソール入力、
+ * 1 = コンソール出力、2 = コンソール出力 */
+static void fd_set_std(struct fd_entry *t)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        t[i].file = 0;
+        t[i].pos = 0;
+        t[i].used = 1;
+        t[i].is_sd = 0;
+        t[i].kind = (i == 0) ? FD_KIND_CONSOLE_IN
+                             : FD_KIND_CONSOLE_OUT;
+        t[i].writable = (i != 0);
+    }
+}
+
 static void fd_table_init(void)
 {
     fd_table = fd_tables[0];
+    fd_set_std(fd_table);  /* 根のプログラムの標準 fd */
+}
+
+/* fd エントリの複製 (dup2 と exec/job_run の引き継ぎ用)。
+ * エントリのコピーなので読み書き位置は共有されず、それぞれ
+ * 独立に進む。SD の書き込み用ファイルでは、目録への
+ * 書き戻し (fat_close_write) の担当を複製先へ移す:
+ * 複製元の dirty を落として、二重確定を防ぐ
+ * (doc/syscalls.md の標準 fd の節) */
+static void fd_copy_entry(struct fd_entry *dst, struct fd_entry *src)
+{
+    *dst = *src;
+    if (src->kind == FD_KIND_FILE && src->is_sd && src->writable) {
+        src->fat.dirty = 0;  /* 書き戻しは複製先だけが行う */
+    }
+}
+
+/* 子のテーブルへ親の標準 fd (0/1/2) を引き継ぐ。
+ * 呼び出し前に clear_fds で子の表を初期化しておくこと */
+static void fd_inherit_std(struct fd_entry *dst, struct fd_entry *src)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        fd_copy_entry(&dst[i], &src[i]);
+    }
 }
 
 /* パスが固定マウント /sd の配下かどうか (doc/sd-design.md) */
@@ -551,12 +610,16 @@ static void flush_sd_fds(struct fd_entry *t)
 {
     int i;
     for (i = 0; i < MAX_FD; i++) {
-        if (t[i].used && t[i].is_sd && t[i].writable) {
+        if (t[i].used && t[i].kind == FD_KIND_FILE &&
+            t[i].is_sd && t[i].writable) {
             fat_close_write(&t[i].fat);
         }
     }
 }
 
+/* テーブルを使い回す前の初期化: 前の持ち主の SD 書き込みを
+ * 締め、全 fd を閉じ、標準 fd の初期値を仕込む。exec /
+ * job_run の子はこの後で親の標準 fd を引き継いで上書きする */
 static void clear_fds(struct fd_entry *t)
 {
     int i;
@@ -564,6 +627,7 @@ static void clear_fds(struct fd_entry *t)
     for (i = 0; i < MAX_FD; i++) {
         t[i].used = 0;
     }
+    fd_set_std(t);
 }
 
 /* --- exec の積み重ね (ステップ 6 → exec 多段化) -----------------------
@@ -758,10 +822,12 @@ static int do_exec(uint64_t *frame)
     exec_charge_push(name);  /* 親の CPU を精算し、子の名前と
                               * CPU を新しい段に用意する */
     exec_depth++;
-    /* 子は空の fd テーブルで始める。親のテーブルは親の段に
-     * 残るので、子の終了後に親の fd がそのまま使える */
+    /* 子は fd 0/1/2 を親から引き継ぎ、3 以降は空で始める。
+     * 親のテーブルは親の段に残るので、子の終了後に親の fd が
+     * そのまま使える (標準 fd の引き継ぎは stderr 設計 段1) */
     fd_table = fd_tables[exec_depth];
     clear_fds(fd_table);
+    fd_inherit_std(fd_table, fd_tables[exec_depth - 1]);
     vm_apply_pages(exec_depth);  /* 子の台帳をページ表へ反映 */
 
     /* 引数は子のスタック末尾に置く (台帳経由の書き込みなので
@@ -883,6 +949,20 @@ static void lcd_con_put(char c)
     }
     lcd_con_ring[lcd_con_head] = c;
     lcd_con_head = next;
+}
+
+/* コンソール出力 1 文字。セッションの行き先
+ * (session_out_mode) で UART / LCD キューへ振り分ける。
+ * putc syscall と、コンソール出力 fd への write の共通経路。
+ * カーネル自身の kputs はここを通らない (UART 固定) */
+static void console_putc(char c)
+{
+    if (session_out_mode != 1) {
+        uart_putc(c);
+    }
+    if (session_out_mode != 0) {
+        lcd_con_put(c);
+    }
 }
 
 /* 前面の持ち主が SYS_GETC の待ちの中にいるか
@@ -1449,7 +1529,9 @@ static void do_job_run(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             return;
         }
-        clear_fds(fd_tables[level]);  /* ジョブは空の表で始める */
+        clear_fds(fd_tables[level]);  /* ジョブの表を初期化し、 */
+        fd_inherit_std(fd_tables[level], fd_table);
+        /* 標準 fd (0/1/2) は前面の今の段から引き継ぐ */
         for (i = 0; i < 32; i++) {
             j->frame[i] = 0;
         }
@@ -2278,21 +2360,147 @@ static void kput_hex16(uint64_t x)
     }
 }
 
+/* コンソール入力の読み (getc syscall と、コンソール入力 fd
+ * への read の共通経路。仕様は doc/syscalls.md の 2 番と
+ * 5 番)。is_read = 0 は getc: a1 = タイムアウト (ミリ秒、
+ * 0 = 無限)、戻り値は文字か -1 (タイムアウト)。
+ * is_read = 1 は read: a1 = バッファ、a2 = 最大バイト数
+ * (1 以上、範囲確認済みを呼び出し側が保証)。最初の 1 文字
+ * が届くまで待ち、届いた時点で手元にある分を最大バイト数
+ * までまとめて返し、戻り値はバイト数。タイムアウトは無い。
+ * どちらもコンソール仲裁 (doc/jobs-design.md) に従い、
+ * 持ち主でないジョブは入力待ちで停止する。
+ * 戻り値: 1 = 走者を切り替えた (sepc は処理済み)、
+ * 0 = 完了した (frame の a0 に結果が入っている) */
+static int do_console_read(uint64_t *frame, int is_read)
+{
+    /* コンソール仲裁: 文字は持ち主にだけ配る。ジョブが
+     * 無ければ従来とまったく同じ待ちになる (ポーリングの
+     * 流儀はそのまま) */
+    if (cur_runner != console_owner) {
+        /* bg ジョブの読み: 入力待ちで停止する。文脈は
+         * ecall の位置で保存するので、持ち主になって
+         * 再開されたときに読みがやり直される */
+        int next;
+        save_runner(frame, r_sepc());
+        jobs[cur_runner - 1].state = JOB_STOPPED;
+        if (runner_runnable(console_owner)) {
+            next = console_owner;
+        } else {
+            next = pick_next_runner();
+        }
+        restore_runner(frame, next);
+        return 1;
+    }
+    charge_runner();  /* 待ちに入る前に走っていた分を精算 */
+    fg_getc_wait = 1;
+    /* タイムアウト (getc の a1 ミリ秒、0 = 無限) は持ち主の
+     * 待ちにだけ付ける。期限は fg_save に持ち、ジョブへ
+     * 番が移って戻ってきても数え直さない。read には
+     * タイムアウトが無い */
+    if (!is_read && frame[FRAME_A1] != 0 && fg_save.getc_until == 0) {
+        fg_save.getc_until = r_time() +
+            frame[FRAME_A1] * (TIMER_HZ / 1000);
+    }
+    for (;;) {
+        int c = input_try_getc();
+        if (c >= 0) {
+            charge_runner();  /* 待ちの間は数えない (旗が
+                               * 立っている間に精算する) */
+            fg_getc_wait = 0;
+            fg_save.getc_until = 0;
+            /* 入力活動 (スクリーンセーバーの物差し。
+             * セーバーが入っていれば、ここで終わって
+             * 画面が戻ってから文字が配られる) */
+            saver_note_activity();
+            if (!is_read) {
+                frame[FRAME_A0] = (uint64_t)(unsigned char)c;
+            } else {
+                /* read: 1 文字目を置き、手元にある分を
+                 * 最大バイト数まで待たずに集める */
+                unsigned char buf[256];
+                uint64_t max = frame[FRAME_A2];
+                uint64_t n = 0;
+                buf[n++] = (unsigned char)c;
+                while (n < max && n < sizeof(buf)) {
+                    int c2 = input_try_getc();
+                    if (c2 < 0) {
+                        break;
+                    }
+                    buf[n++] = (unsigned char)c2;
+                }
+                if (copy_to_user(frame[FRAME_A1], buf, n) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                } else {
+                    frame[FRAME_A0] = n;
+                }
+            }
+            return 0;
+        }
+        if (!is_read && fg_save.getc_until != 0 &&
+            r_time() >= fg_save.getc_until) {
+            charge_runner();  /* 待ちの間は数えない */
+            fg_getc_wait = 0;
+            fg_save.getc_until = 0;
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        /* 文字が無い間は、実行可能なジョブに番を回す。
+         * 自分の文脈は ecall の位置で保存しておき、
+         * 戻ってきたら読みを再実行する */
+        {
+            int k, n, target = 0;
+            for (k = 0; k < JOB_MAX; k++) {
+                n = (cur_runner + k) % JOB_MAX + 1;
+                if (n != cur_runner && runner_runnable(n)) {
+                    target = n;
+                    break;
+                }
+            }
+            if (target != 0) {
+                save_runner(frame, r_sepc());
+                restore_runner(frame, target);
+                return 1;
+            }
+        }
+        /* ジョブが無い / 誰も走れない: 待ちの間も
+         * スケジューラを回し、寝ているタスク (時計) が
+         * 起きられるようにする (スケジューラ段2)。ここは
+         * トラップ文脈で割り込みが入らない間なので、
+         * タイマ割り込みはこの待ちを助けてくれない。
+         * 代わりにポーリングの合間に sched_poll() で
+         * 番を回す (割り込み状態に触る yield() は
+         * ここでは使えない)。装填も同じ合間に回す
+         * (realtime-design 原則1、trap_poll_priority) */
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
 static int do_syscall(uint64_t *frame)
 {
     uint64_t num = frame[FRAME_A7];
 
     switch (num) {
     case SYS_PUTC: {
-        /* セッションの出力の行き先で振り分ける
-         * (VT 週末版 W1、doc/syscalls.md 54 番)。
-         * カーネル自身の出力はここを通らない */
+        /* write(1) の 1 文字版と等価 (doc/syscalls.md の
+         * 標準 fd の節)。fd 1 がコンソール出力 (初期値)
+         * ならセッションの行き先で振り分け、ファイルへ
+         * 向けられていればそのファイルへ書く。閉じている・
+         * 読む向きなら文字を捨てる。戻り値は常に 0
+         * (従来どおり)。カーネル自身の出力はここを
+         * 通らない */
         char c = (char)frame[FRAME_A0];
-        if (session_out_mode != 1) {
-            uart_putc(c);
-        }
-        if (session_out_mode != 0) {
-            lcd_con_put(c);
+        struct fd_entry *e = &fd_table[1];
+        if (e->used && e->kind == FD_KIND_CONSOLE_OUT) {
+            console_putc(c);
+        } else if (e->used && e->kind == FD_KIND_FILE &&
+                   e->writable) {
+            unsigned char ch = (unsigned char)c;
+            uint64_t w = e->is_sd
+                ? fat_write_at(&e->fat, e->pos, &ch, 1)
+                : fs_write_at(e->file, e->pos, &ch, 1);
+            e->pos += w;
         }
         frame[FRAME_A0] = 0;
         break;
@@ -2403,84 +2611,30 @@ static int do_syscall(uint64_t *frame)
         }
     }
     case SYS_GETC: {
-        /* コンソール仲裁 (doc/jobs-design.md): 文字は持ち主
-         * にだけ配る。ジョブが無ければ従来とまったく同じ
-         * 待ちになる (ポーリングの流儀はそのまま) */
-        if (cur_runner != console_owner) {
-            /* bg ジョブの getc: 入力待ちで停止する。文脈は
-             * ecall の位置で保存するので、持ち主になって
-             * 再開されたときに getc がやり直される */
-            int next;
-            save_runner(frame, r_sepc());
-            jobs[cur_runner - 1].state = JOB_STOPPED;
-            if (runner_runnable(console_owner)) {
-                next = console_owner;
+        /* read(0) の 1 文字版と等価 (doc/syscalls.md の
+         * 標準 fd の節)。fd 0 の行き先で振り分ける:
+         * コンソール入力なら従来の待ち、ファイルなら
+         * 位置から 1 バイト (終端は -1)、閉じている・
+         * 書く向きなら -1 */
+        struct fd_entry *e = &fd_table[0];
+        if (e->used && e->kind == FD_KIND_CONSOLE_IN) {
+            if (do_console_read(frame, 0)) {
+                return 1;  /* 走者切り替え済み */
+            }
+        } else if (e->used && e->kind == FD_KIND_FILE &&
+                   !e->writable) {
+            unsigned char ch;
+            uint64_t got = e->is_sd
+                ? fat_read_at(&e->fat, e->pos, &ch, 1)
+                : fs_read_at(e->file, e->pos, &ch, 1);
+            if (got == 0) {
+                frame[FRAME_A0] = (uint64_t)-1;  /* 終端 */
             } else {
-                next = pick_next_runner();
+                e->pos += got;
+                frame[FRAME_A0] = (uint64_t)ch;
             }
-            restore_runner(frame, next);
-            return 1;
-        }
-        charge_runner();  /* 待ちに入る前に走っていた分を精算 */
-        fg_getc_wait = 1;
-        /* タイムアウト (a1 ミリ秒、0 = 無限) は持ち主の
-         * 待ちにだけ付ける。期限は fg_save に持ち、ジョブへ
-         * 番が移って戻ってきても数え直さない */
-        if (frame[FRAME_A1] != 0 && fg_save.getc_until == 0) {
-            fg_save.getc_until = r_time() +
-                frame[FRAME_A1] * (TIMER_HZ / 1000);
-        }
-        for (;;) {
-            int c = input_try_getc();
-            if (c >= 0) {
-                charge_runner();  /* 待ちの間は数えない (旗が
-                                   * 立っている間に精算する) */
-                fg_getc_wait = 0;
-                fg_save.getc_until = 0;
-                /* 入力活動 (スクリーンセーバーの物差し。
-                 * セーバーが入っていれば、ここで終わって
-                 * 画面が戻ってから文字が配られる) */
-                saver_note_activity();
-                frame[FRAME_A0] = (uint64_t)(unsigned char)c;
-                break;
-            }
-            if (fg_save.getc_until != 0 &&
-                r_time() >= fg_save.getc_until) {
-                charge_runner();  /* 待ちの間は数えない */
-                fg_getc_wait = 0;
-                fg_save.getc_until = 0;
-                frame[FRAME_A0] = (uint64_t)-1;
-                break;
-            }
-            /* 文字が無い間は、実行可能なジョブに番を回す。
-             * 自分の文脈は ecall の位置で保存しておき、
-             * 戻ってきたら getc を再実行する */
-            {
-                int k, n, target = 0;
-                for (k = 0; k < JOB_MAX; k++) {
-                    n = (cur_runner + k) % JOB_MAX + 1;
-                    if (n != cur_runner && runner_runnable(n)) {
-                        target = n;
-                        break;
-                    }
-                }
-                if (target != 0) {
-                    save_runner(frame, r_sepc());
-                    restore_runner(frame, target);
-                    return 1;
-                }
-            }
-            /* ジョブが無い / 誰も走れない: 待ちの間も
-             * スケジューラを回し、寝ているタスク (時計) が
-             * 起きられるようにする (スケジューラ段2)。ここは
-             * トラップ文脈で割り込みが入らない間なので、
-             * タイマ割り込みはこの待ちを助けてくれない。
-             * 代わりにポーリングの合間に sched_poll() で
-             * 番を回す (割り込み状態に触る yield() は
-             * ここでは使えない)。装填も同じ合間に回す
-             * (realtime-design 原則1、trap_poll_priority) */
-            trap_poll_priority();
-            sched_poll();
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;
         }
         break;
     }
@@ -2537,7 +2691,8 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
         }
-        for (i = 0; i < MAX_FD; i++) {
+        /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
+        for (i = 3; i < MAX_FD; i++) {
             if (!fd_table[i].used) {
                 fd_table[i].file = f;
                 fd_table[i].fat = fat;
@@ -2545,6 +2700,7 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].used = 1;
                 fd_table[i].writable = 0;
                 fd_table[i].is_sd = is_sd;
+                fd_table[i].kind = FD_KIND_FILE;
                 frame[FRAME_A0] = (uint64_t)i;
                 break;
             }
@@ -2559,7 +2715,30 @@ static int do_syscall(uint64_t *frame)
         uint64_t max = frame[FRAME_A2];
         unsigned char buf[256];
         uint64_t remain, n, done = 0;
-        if (fd >= MAX_FD || !fd_table[fd].used || fd_table[fd].writable) {
+        if (fd >= MAX_FD || !fd_table[fd].used ||
+            fd_table[fd].kind == FD_KIND_CONSOLE_OUT) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_CONSOLE_IN) {
+            /* コンソール入力: getc と同じ待ちで読む
+             * (do_console_read)。最大バイト数 0 は
+             * 待たずに 0。バッファの範囲は待つ前に
+             * 確かめる (文字を消費してから失敗しない) */
+            if (max == 0) {
+                frame[FRAME_A0] = 0;
+                break;
+            }
+            if (!user_range_ok(frame[FRAME_A1], max)) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            if (do_console_read(frame, 1)) {
+                return 1;  /* 走者切り替え済み */
+            }
+            break;
+        }
+        if (fd_table[fd].writable) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -2606,7 +2785,8 @@ static int do_syscall(uint64_t *frame)
              * 書き戻しまで済ませる (書き込み対応 段2/3)。
              * 失敗したら -1 を返す */
             int r = 0;
-            if (fd_table[fd].is_sd && fd_table[fd].writable) {
+            if (fd_table[fd].kind == FD_KIND_FILE &&
+                fd_table[fd].is_sd && fd_table[fd].writable) {
                 r = fat_close_write(&fd_table[fd].fat);
             }
             fd_table[fd].used = 0;
@@ -2940,7 +3120,8 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
         }
-        for (i = 0; i < MAX_FD; i++) {
+        /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
+        for (i = 3; i < MAX_FD; i++) {
             if (!fd_table[i].used) {
                 fd_table[i].file = f;
                 fd_table[i].fat = fat;
@@ -2948,6 +3129,7 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].used = 1;
                 fd_table[i].writable = 1;
                 fd_table[i].is_sd = is_sd;
+                fd_table[i].kind = FD_KIND_FILE;
                 frame[FRAME_A0] = (uint64_t)i;
                 break;
             }
@@ -2962,7 +3144,37 @@ static int do_syscall(uint64_t *frame)
         uint64_t len = frame[FRAME_A2];
         unsigned char buf[256];
         uint64_t done = 0;
-        if (fd >= MAX_FD || !fd_table[fd].used || !fd_table[fd].writable) {
+        if (fd >= MAX_FD || !fd_table[fd].used ||
+            fd_table[fd].kind == FD_KIND_CONSOLE_IN) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_CONSOLE_OUT) {
+            /* コンソール出力: 全バイトを putc と同じ経路へ
+             * 出す。ユーザーメモリから小分けに運ぶ */
+            while (done < len) {
+                uint64_t chunk = len - done;
+                uint64_t k;
+                if (chunk > sizeof(buf)) {
+                    chunk = sizeof(buf);
+                }
+                if (copy_from_user(buf, frame[FRAME_A1] + done,
+                                   chunk) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    done = (uint64_t)-1;
+                    break;
+                }
+                for (k = 0; k < chunk; k++) {
+                    console_putc((char)buf[k]);
+                }
+                done += chunk;
+            }
+            if (done != (uint64_t)-1) {
+                frame[FRAME_A0] = done;
+            }
+            break;
+        }
+        if (!fd_table[fd].writable) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -3008,7 +3220,9 @@ static int do_syscall(uint64_t *frame)
         int64_t off = (int64_t)frame[FRAME_A1];
         int64_t base, np;
 
-        if (fd >= MAX_FD || !fd_table[fd].used) {
+        if (fd >= MAX_FD || !fd_table[fd].used ||
+            fd_table[fd].kind != FD_KIND_FILE) {
+            /* コンソールの fd に位置は無い */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -3031,6 +3245,45 @@ static int do_syscall(uint64_t *frame)
         }
         fd_table[fd].pos = (uint64_t)np;
         frame[FRAME_A0] = (uint64_t)np;
+        break;
+    }
+    case SYS_DUP2: {
+        /* dup2 (18): 先の fd の行き先を元の fd と同じに
+         * する。エントリのコピーなので位置は共有されない。
+         * 仕様は doc/syscalls.md の 18 番と標準 fd の節 */
+        uint64_t oldfd = frame[FRAME_A0];
+        uint64_t newfd = frame[FRAME_A1];
+        if (oldfd >= MAX_FD || newfd >= MAX_FD ||
+            !fd_table[oldfd].used) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (oldfd == newfd) {
+            frame[FRAME_A0] = newfd;  /* そのまま */
+            break;
+        }
+        /* 先に SD の書き込み用ファイルが入っていたら、
+         * 差し替え前に目録への書き戻しを済ませる
+         * (close と同じ締め) */
+        if (fd_table[newfd].used &&
+            fd_table[newfd].kind == FD_KIND_FILE &&
+            fd_table[newfd].is_sd && fd_table[newfd].writable) {
+            fat_close_write(&fd_table[newfd].fat);
+        }
+        fd_copy_entry(&fd_table[newfd], &fd_table[oldfd]);
+        frame[FRAME_A0] = newfd;
+        break;
+    }
+    case SYS_FD_KIND: {
+        /* fd_kind (19): 行き先の種類 (0 = ファイル、
+         * 1 = コンソール入力、2 = コンソール出力) を返す。
+         * 閉じている fd・範囲外は -1 */
+        uint64_t fd = frame[FRAME_A0];
+        if (fd >= MAX_FD || !fd_table[fd].used) {
+            frame[FRAME_A0] = (uint64_t)-1;
+        } else {
+            frame[FRAME_A0] = (uint64_t)fd_table[fd].kind;
+        }
         break;
     }
     case SYS_KLOG_READ: {
