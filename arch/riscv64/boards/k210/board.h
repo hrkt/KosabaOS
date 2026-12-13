@@ -62,6 +62,17 @@
 /* スタック領域の仮想アドレス末尾 (virt と違い、こちらは従来どおり) */
 #define BOARD_STACK_TOP_VA   0x40600000UL
 
+/* 匿名 mmap 専用領域 (doc/heap-design.md 段1)。スタックの上に
+ * 置く。VA の枠は 4MB で、物理ページは mmap のたびにプール
+ * (名目 5MB を静的データやスタックと分け合う) から連続確保する */
+#define BOARD_MMAP_VA        0x40600000UL
+#define BOARD_MMAP_SIZE      (4ULL * 1024 * 1024)
+
+/* vm.c の下段ページテーブルプールの枚数 (1 枚で VA 2MB 分)。
+ * コード 1 + データ 1 + スタック 1 + mmap 2 = 5 枚が要るので、
+ * 余裕を見て 8 枚 (SRAM の都合で virt より絞る) */
+#define BOARD_PT_POOL_TABLES 8
+
 /* ページアロケータ (page.c) のプール範囲。カーネルの後ろ
  * 0x80100000 から汎用 SRAM の末尾 0x80600000 まで (5MB)。
  * 旧来の親子 2 セット (各 2.5MB) を解体してプール化した。

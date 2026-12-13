@@ -1237,6 +1237,32 @@ case "$out" in
 esac
 report "BA standard fd + dup2/fd_kind (stderr stage 1)" $rc
 
+echo "== scenario BB: anonymous mmap/munmap (heap stage 1) =="
+# mmaptest.elf が匿名 mmap の確保と読み書き、ゼロ埋め、
+# munmap 後の VA 再利用 (first-fit)、エラー系 (長さ 0・
+# shared 指定・未知の flags・領域超過・開始アドレスでない
+# munmap・長さ違い)、段あたり 16 件の上限、mmap 領域の
+# バッファを syscall に渡す形、exec した子との独立
+# (子は空の表で始まり親の模様が見えず、親の模様は残る) を
+# プログラム側で判定する (詳細は mmaptest.c、
+# doc/heap-design.md 段1)。マーカーの順序と
+# "mmaptest FAIL" の不在で判定する
+{ sleep 3; printf 'run mmaptest.elf\n'; sleep 3; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-bb.log 2>&1 || true
+out=$(strip_ticks < test-bb.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "mmaptest alloc ok" "mmaptest reuse ok" \
+    "mmaptest errors ok" "mmaptest limit ok" \
+    "mmaptest buf ok" "mmaptest child ok" \
+    "mmaptest ok" "[kernel] back from user program" || rc=1
+case "$out" in
+    *"mmaptest FAIL"*) echo "  unexpected: mmaptest FAIL"; rc=1 ;;
+esac
+report "BB anonymous mmap/munmap (heap stage 1)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

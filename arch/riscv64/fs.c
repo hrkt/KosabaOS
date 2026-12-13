@@ -70,6 +70,8 @@ extern unsigned char seek_prog_start[];
 extern unsigned char seek_prog_end[];
 extern unsigned char fdtest_prog_start[];
 extern unsigned char fdtest_prog_end[];
+extern unsigned char mmaptest_prog_start[];
+extern unsigned char mmaptest_prog_end[];
 extern unsigned char oled_prog_start[];
 extern unsigned char oled_prog_end[];
 extern unsigned char vol_prog_start[];
@@ -601,6 +603,8 @@ void fs_init(void)
            (uint64_t)(seek_prog_end - seek_prog_start));
     fs_add("fdtest.elf", fdtest_prog_start,
            (uint64_t)(fdtest_prog_end - fdtest_prog_start));
+    fs_add("mmaptest.elf", mmaptest_prog_start,
+           (uint64_t)(mmaptest_prog_end - mmaptest_prog_start));
     fs_add("oled.elf", oled_prog_start,
            (uint64_t)(oled_prog_end - oled_prog_start));
     fs_add("vol.elf", vol_prog_start,

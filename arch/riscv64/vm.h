@@ -33,11 +33,26 @@ void vm_fault_demo(void);
 #define USER_DATA_VA       0x40200000UL  /* データ領域の仮想アドレス */
 #define USER_STACK_TOP_VA  BOARD_STACK_TOP_VA  /* スタック領域の末尾 (ボード依存) */
 #define USER_STACK_VA      (USER_STACK_TOP_VA - BOARD_STACK_SIZE)
+/* 匿名 mmap 専用領域 (スタックの上、doc/heap-design.md 段1)。
+ * ヒープ供給の口はこれ一本で、libc の malloc はここで取った
+ * 塊の上で回る。読み書きのみ・実行不可 */
+#define USER_MMAP_VA       BOARD_MMAP_VA
+#define USER_MMAP_SIZE     BOARD_MMAP_SIZE
 
 /* 領域ごとの最大ページ数 (領域の大きさはボード依存) */
 #define USER_CODE_PAGES    (BOARD_CODE_SIZE / 4096)
 #define USER_DATA_PAGES    (BOARD_DATA_SIZE / 4096)
 #define USER_STACK_PAGES   (BOARD_STACK_SIZE / 4096)
+#define USER_MMAP_PAGES    (BOARD_MMAP_SIZE / 4096)
+
+/* 匿名 mmap の割り当て上限 (段ごと)。libc のアロケータが
+ * 塊を何件まで持つかで決まる数で、足りなければ増やす */
+#define MMAP_MAX_PER_LEVEL 16
+
+/* mmap の flags (doc/syscalls.md 24 番)。ビット 0 は将来の
+ * shared (プログラム間共有) 用に予約で、今は指定されると
+ * 失敗する。ABI を最初から flags 付きで固定するための予約 */
+#define MMAP_FLAG_SHARED   1ULL
 
 /* 段 (exec の深さ) ごとのページ台帳 (exec 多段化、doc/
  * exec-multilevel.md)。各領域について、仮想ページ 1 枚ごとの
@@ -68,6 +83,14 @@ int vm_stack_prepare(struct user_pages *up, uint64_t nbytes);
  * 割り当ててページ表にも写す。伸ばせたら 1、対象外 /
  * 既に写し済み / プール枯渇なら 0 (trap.c の fault 振り分け用) */
 int vm_stack_grow(uint64_t va);
+
+/* 匿名 mmap (syscall 24/25、doc/heap-design.md 段1)。
+ * 現在の段の割り当て表に対して行い、ページ表にもその場で
+ * 写す。vm_mmap は割り当てた VA、失敗は 0 (syscall 側で
+ * -1 にする)。vm_munmap は領域全体の解放のみで、成功 0、
+ * 開始アドレスや長さが割り当てと合わなければ -1 */
+uint64_t vm_mmap(uint64_t len, uint64_t flags);
+int vm_munmap(uint64_t addr, uint64_t len);
 
 /* ボード固有のデバイス用追加マップ: 物理アドレス pa を含む
  * 2MB ブロックを VA = PA でカーネル専用 RW に割り当てる

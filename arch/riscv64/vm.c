@@ -58,9 +58,11 @@ static uint64_t user_l1_table[512] __attribute__((aligned(4096)));
 
 /* 下段 (4KB ページ用) テーブルの置き場所。ユーザー領域は
  * VA の並びが固定なので、必要になるのはコード / データ /
- * スタックの下段テーブルだけ (virt で 4 枚、K210 で 3 枚)。
+ * スタック / mmap 領域の下段テーブルだけ。枚数はボードが
+ * 決める (board.h の BOARD_PT_POOL_TABLES。1 枚で VA 2MB 分、
+ * virt は 4 + mmap 8 = 12 枚、K210 は 3 + mmap 2 = 5 枚)。
  * exec のたびに中身を書き換えて使い回す */
-#define PT_POOL_TABLES 8
+#define PT_POOL_TABLES BOARD_PT_POOL_TABLES
 static uint64_t pt_pool[PT_POOL_TABLES][512] __attribute__((aligned(4096)));
 static int pt_pool_used = 0;
 
@@ -91,6 +93,35 @@ static uint64_t make_leaf_pte(uint64_t pa, uint64_t flags);
 
 static struct user_pages levels[VM_LEVELS];  /* exec の段 + ジョブの段 */
 static int cur_level = 0;  /* ページ表に今出ている段 */
+
+/* --- 匿名 mmap の割り当て表 (doc/heap-design.md 段1) --------------
+ * ヒープ供給の口は匿名 mmap 一本。段ごとに最大
+ * MMAP_MAX_PER_LEVEL 件の割り当てを持ち、各件は VA・物理
+ * ページ列の先頭・ページ数だけを持つ (物理ページは連続確保
+ * なので、列の中身は先頭 + ずらしで分かる)。va = 0 が空き。
+ * exec の子は空の表で始まり、親の表は凍結されたまま残る。
+ * 終了時の解放は vm_pages_release に相乗りする */
+struct mmap_entry {
+    uint64_t va;      /* 割り当て開始 VA (0 = 空き) */
+    uint64_t pa;      /* 物理ページ列の先頭 */
+    uint64_t npages;  /* ページ数 */
+};
+static struct mmap_entry mmap_tables[VM_LEVELS][MMAP_MAX_PER_LEVEL];
+
+/* 段の割り当て表の中で va を含む件を探し、物理アドレスに
+ * 訳す (無ければ 0)。syscall バッファの範囲確認用 */
+static uint64_t mmap_va_to_pa(int level, uint64_t va)
+{
+    int i;
+    for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+        const struct mmap_entry *e = &mmap_tables[level][i];
+        if (e->va != 0 && va >= e->va &&
+            va < e->va + e->npages * 4096) {
+            return e->pa + (va - e->va);
+        }
+    }
+    return 0;
+}
 
 /* ユーザー領域の 4KB ページ 1 枚分の PTE を書く (pa = 0 なら
  * 無効化)。下段テーブルが無ければプールから作る。ボード固有の
@@ -149,6 +180,18 @@ void vm_pages_release(int level)
             up->stack[i] = 0;
         }
     }
+    /* 匿名 mmap の割り当ても全部返す (終了・exec・job 終了・
+     * job_kill の後始末は全部ここを通る)。ページ表の方は
+     * 次の vm_apply_pages が mmap 領域を書き直すので触らない */
+    for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+        struct mmap_entry *e = &mmap_tables[level][i];
+        if (e->va != 0) {
+            page_free_run(e->pa, e->npages);
+            e->va = 0;
+            e->pa = 0;
+            e->npages = 0;
+        }
+    }
 }
 
 /* 台帳をページ表へ反映して、その段を「現在」にする */
@@ -170,6 +213,23 @@ void vm_apply_pages(int level)
         set_user_pte(USER_STACK_VA + i * 4096, up->stack[i],
                      USER_DATA_FLAGS);
     }
+    /* mmap 領域は、まず全ページを無効にしてからこの段の
+     * 割り当て分だけ写す。前の段の割り当てが残らないように
+     * する (台帳の3領域と同じく、毎回全部書き直す形) */
+    for (i = 0; i < USER_MMAP_PAGES; i++) {
+        set_user_pte(USER_MMAP_VA + i * 4096, 0, USER_DATA_FLAGS);
+    }
+    for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+        const struct mmap_entry *e = &mmap_tables[level][i];
+        uint64_t j;
+        if (e->va == 0) {
+            continue;
+        }
+        for (j = 0; j < e->npages; j++) {
+            set_user_pte(e->va + j * 4096, e->pa + j * 4096,
+                         USER_DATA_FLAGS);
+        }
+    }
     BOARD_SFENCE_VMA();
 }
 
@@ -188,6 +248,11 @@ uint64_t vm_pages_va_to_pa(const struct user_pages *up, uint64_t va)
     if (va >= USER_STACK_VA && va < USER_STACK_TOP_VA) {
         pa = up->stack[(va - USER_STACK_VA) / 4096];
         return pa != 0 ? pa + (va & 4095) : 0;
+    }
+    if (va >= USER_MMAP_VA && va < USER_MMAP_VA + USER_MMAP_SIZE) {
+        /* mmap の割り当て表は段ごとに持つので、台帳の
+         * ポインタから段番号を逆算する (up は levels の中) */
+        return mmap_va_to_pa((int)(up - levels), va);
     }
     return 0;
 }
@@ -246,6 +311,112 @@ int vm_stack_grow(uint64_t va)
     set_user_pte(USER_STACK_VA + idx * 4096, pa, USER_DATA_FLAGS);
     BOARD_SFENCE_VMA();  /* 無効な PTE が TLB に残っている場合に備える */
     return 1;
+}
+
+/* 匿名 mmap (syscall 24、doc/heap-design.md 段1)。
+ * 現在の段の割り当て表に 1 件足し、ページ表にも写す。
+ * VA は既存割り当ての隙間への first-fit で、munmap した
+ * VA は再利用できる。物理ページは連続確保で、ゼロ埋め
+ * 済みで渡る。失敗 (長さ 0・領域超過・flags 不正・上限
+ * 超過・プール枯渇や断片化) は 0 */
+uint64_t vm_mmap(uint64_t len, uint64_t flags)
+{
+    struct mmap_entry *table = mmap_tables[cur_level];
+    uint64_t npages, va, pa;
+    int i, slot = -1;
+
+    /* flags は今は 0 のみ有効。ビット 0 は shared 用の予約で、
+     * 未知のビットも含めて指定されたら失敗させる
+     * (ABI を固定しつつ、意味の無い指定を黙って受けない) */
+    if (flags != 0 || len == 0 || len > USER_MMAP_SIZE) {
+        return 0;
+    }
+    npages = (len + 4095) / 4096;
+    for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+        if (table[i].va == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        return 0;  /* 割り当て上限 */
+    }
+    /* first-fit: 候補を領域先頭から置き、既存割り当てと
+     * 重なったらその後ろへずらして最初から見直す */
+    va = USER_MMAP_VA;
+    for (;;) {
+        int moved = 0;
+        if (va + npages * 4096 > USER_MMAP_VA + USER_MMAP_SIZE) {
+            return 0;  /* 枠に入らない */
+        }
+        for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+            uint64_t eva = table[i].va;
+            uint64_t eend;
+            if (eva == 0) {
+                continue;
+            }
+            eend = eva + table[i].npages * 4096;
+            if (va < eend && eva < va + npages * 4096) {
+                va = eend;
+                moved = 1;
+                break;
+            }
+        }
+        if (!moved) {
+            break;
+        }
+    }
+    pa = page_alloc_run(npages);
+    if (pa == 0) {
+        /* プール枯渇か断片化。理由はログに残す
+         * (vm_stack_prepare と同じ流儀) */
+        kputs("vm: mmap out of pages (pool free ");
+        kput_dec(page_free_count());
+        kputs(")\n");
+        return 0;
+    }
+    table[slot].va = va;
+    table[slot].pa = pa;
+    table[slot].npages = npages;
+    for (i = 0; (uint64_t)i < npages; i++) {
+        set_user_pte(va + (uint64_t)i * 4096,
+                     pa + (uint64_t)i * 4096, USER_DATA_FLAGS);
+    }
+    BOARD_SFENCE_VMA();
+    return va;
+}
+
+/* munmap (syscall 25)。領域全体の解放のみで、開始アドレスと
+ * 長さ (ページ単位へ切り上げた値) が割り当てと一致する
+ * ときだけ返す。部分解放は持たない */
+int vm_munmap(uint64_t addr, uint64_t len)
+{
+    struct mmap_entry *table = mmap_tables[cur_level];
+    int i;
+
+    if (len == 0 || len > USER_MMAP_SIZE) {
+        return -1;
+    }
+    for (i = 0; i < MMAP_MAX_PER_LEVEL; i++) {
+        struct mmap_entry *e = &table[i];
+        uint64_t j;
+        if (e->va == 0 || e->va != addr) {
+            continue;
+        }
+        if ((len + 4095) / 4096 != e->npages) {
+            return -1;  /* 長さが割り当てと合わない */
+        }
+        for (j = 0; j < e->npages; j++) {
+            set_user_pte(e->va + j * 4096, 0, USER_DATA_FLAGS);
+        }
+        BOARD_SFENCE_VMA();
+        page_free_run(e->pa, e->npages);
+        e->va = 0;
+        e->pa = 0;
+        e->npages = 0;
+        return 0;
+    }
+    return -1;  /* その開始アドレスの割り当ては無い */
 }
 
 /* ボード固有のデバイス割り当て: pa を含む 2MB ブロックを
