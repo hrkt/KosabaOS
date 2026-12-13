@@ -103,6 +103,12 @@ fdtest_prog_start:
     .incbin "fdtest.elf"
 fdtest_prog_end:
 
+    .globl mmaptest_prog_start
+    .globl mmaptest_prog_end
+mmaptest_prog_start:
+    .incbin "mmaptest.elf"
+mmaptest_prog_end:
+
     .globl oled_prog_start
     .globl oled_prog_end
 oled_prog_start:

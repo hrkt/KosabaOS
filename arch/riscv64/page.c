@@ -107,6 +107,40 @@ uint64_t page_alloc(void)
     return 0;
 }
 
+/* 連続した npages 枚を借りる (匿名 mmap 用)。ビットマップを
+ * 先頭から見て、空きが npages 枚続く場所を探す素直な探索。
+ * mmap は低頻度 (libc が塊を取る場面) なので線形で十分。
+ * 見つからなければ 0 で、部分的に借りた状態は残さない */
+uint64_t page_alloc_run(uint64_t npages)
+{
+    uint64_t idx, run = 0, start = 0;
+
+    if (npages == 0 || npages > free_pages) {
+        return 0;
+    }
+    for (idx = 0; idx < pool_pages; idx++) {
+        if (bitmap[idx / 64] & (1ULL << (idx % 64))) {
+            run = 0;  /* 使用中に出会ったら数え直し */
+            continue;
+        }
+        if (run == 0) {
+            start = idx;
+        }
+        run++;
+        if (run == npages) {
+            uint64_t i, pa = pool_base + start * PAGE_SIZE;
+            for (i = 0; i < npages; i++) {
+                uint64_t j = start + i;
+                bitmap[j / 64] |= (1ULL << (j % 64));
+            }
+            free_pages -= npages;
+            memset((void *)pa, 0, npages * PAGE_SIZE);
+            return pa;
+        }
+    }
+    return 0;
+}
+
 void page_free(uint64_t pa)
 {
     uint64_t idx;
@@ -123,6 +157,16 @@ void page_free(uint64_t pa)
     }
     bitmap[idx / 64] &= ~(1ULL << (idx % 64));
     free_pages++;
+}
+
+/* page_alloc_run で借りた連続分を返す。中身は page_free の
+ * 繰り返しで、範囲外と二重解放は page_free が無視する */
+void page_free_run(uint64_t pa, uint64_t npages)
+{
+    uint64_t i;
+    for (i = 0; i < npages; i++) {
+        page_free(pa + i * PAGE_SIZE);
+    }
 }
 
 uint64_t page_free_count(void)
