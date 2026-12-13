@@ -263,6 +263,8 @@ void trap_init(void)
 #define SYS_JOB_LIST 21
 #define SYS_JOB_WAIT 22
 #define SYS_JOB_KILL 23
+#define SYS_MMAP 24
+#define SYS_MUNMAP 25
 #define SYS_KLOG_READ 30
 #define SYS_UPTIME 31
 #define SYS_PERF_READ 33
@@ -3293,6 +3295,22 @@ static int do_syscall(uint64_t *frame)
         } else {
             frame[FRAME_A0] = (uint64_t)fd_table[fd].kind;
         }
+        break;
+    }
+    case SYS_MMAP: {
+        /* mmap (24): 匿名メモリ領域を割り当てる。
+         * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は
+         * shared 用の予約)。仕様は doc/syscalls.md の 24 番と
+         * 匿名 mmap の節、実装は vm.c の vm_mmap */
+        uint64_t va = vm_mmap(frame[FRAME_A0], frame[FRAME_A1]);
+        frame[FRAME_A0] = va != 0 ? va : (uint64_t)-1;
+        break;
+    }
+    case SYS_MUNMAP: {
+        /* munmap (25): mmap で取った領域全体を返す。
+         * a0 = 開始アドレス、a1 = 長さ */
+        frame[FRAME_A0] =
+            (uint64_t)vm_munmap(frame[FRAME_A0], frame[FRAME_A1]);
         break;
     }
     case SYS_KLOG_READ: {

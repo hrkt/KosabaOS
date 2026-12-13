@@ -1237,7 +1237,33 @@ case "$out" in
 esac
 report "BA standard fd + dup2/fd_kind (stderr stage 1)" $rc
 
-echo "== scenario BB: Nish redirection (stderr stage 2) =="
+echo "== scenario BB: anonymous mmap/munmap (heap stage 1) =="
+# mmaptest.elf が匿名 mmap の確保と読み書き、ゼロ埋め、
+# munmap 後の VA 再利用 (first-fit)、エラー系 (長さ 0・
+# shared 指定・未知の flags・領域超過・開始アドレスでない
+# munmap・長さ違い)、段あたり 16 件の上限、mmap 領域の
+# バッファを syscall に渡す形、exec した子との独立
+# (子は空の表で始まり親の模様が見えず、親の模様は残る) を
+# プログラム側で判定する (詳細は mmaptest.c、
+# doc/heap-design.md 段1)。マーカーの順序と
+# "mmaptest FAIL" の不在で判定する
+{ sleep 3; printf 'run mmaptest.elf\n'; sleep 3; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 20 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-bb.log 2>&1 || true
+out=$(strip_ticks < test-bb.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "mmaptest alloc ok" "mmaptest reuse ok" \
+    "mmaptest errors ok" "mmaptest limit ok" \
+    "mmaptest buf ok" "mmaptest child ok" \
+    "mmaptest ok" "[kernel] back from user program" || rc=1
+case "$out" in
+    *"mmaptest FAIL"*) echo "  unexpected: mmaptest FAIL"; rc=1 ;;
+esac
+report "BB anonymous mmap/munmap (heap stage 1)" $rc
+
+echo "== scenario BC: Nish redirection (stderr stage 2) =="
 # redirtest.elf は fd 1 へ "redir-out"、fd 2 へ "redir-err" を
 # 出す。> で stdout がファイルへ入り stderr はコンソールに
 # 残ること、2> で逆になること、>> で追記されること、
@@ -1249,47 +1275,47 @@ echo "== scenario BB: Nish redirection (stderr stage 2) =="
 # redir-err はコンソールに残った分と cat の読み戻しだけ。
 # 打ち込んだコマンド行自体にはどちらの文字列も含まれない
 { sleep 3; \
-  printf 'run redirtest.elf > bb-out.txt\n'; sleep 2; \
-  printf 'cat bb-out.txt\n'; sleep 2; \
-  printf 'run redirtest.elf 2> bb-err.txt\n'; sleep 2; \
-  printf 'cat bb-err.txt\n'; sleep 2; \
-  printf 'run redirtest.elf >> bb-out.txt\n'; sleep 2; \
-  printf 'cat bb-out.txt\n'; sleep 2; \
-  printf 'write bb-in.txt hello-stdin\n'; sleep 2; \
-  printf 'run redirtest.elf in < bb-in.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > bb-both.txt 2> bb-both-err.txt\n'; sleep 2; \
-  printf 'cat bb-both.txt\n'; sleep 2; \
-  printf 'cat bb-both-err.txt\n'; sleep 2; \
-  printf 'run redirtest.elf >bb-att.txt\n'; sleep 2; \
-  printf 'cat bb-att.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > bb-bg.txt &\n'; sleep 3; \
-  printf 'cat bb-bg.txt\n'; sleep 2; \
-  printf 'run redirtest.elf < bb-none.txt\n'; sleep 2; \
-  printf 'run redirtest.elf > /no-dir/bb.txt\n'; sleep 2; \
-  printf 'echo bb-done\n'; sleep 2; \
+  printf 'run redirtest.elf > bc-out.txt\n'; sleep 2; \
+  printf 'cat bc-out.txt\n'; sleep 2; \
+  printf 'run redirtest.elf 2> bc-err.txt\n'; sleep 2; \
+  printf 'cat bc-err.txt\n'; sleep 2; \
+  printf 'run redirtest.elf >> bc-out.txt\n'; sleep 2; \
+  printf 'cat bc-out.txt\n'; sleep 2; \
+  printf 'write bc-in.txt hello-stdin\n'; sleep 2; \
+  printf 'run redirtest.elf in < bc-in.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > bc-both.txt 2> bc-both-err.txt\n'; sleep 2; \
+  printf 'cat bc-both.txt\n'; sleep 2; \
+  printf 'cat bc-both-err.txt\n'; sleep 2; \
+  printf 'run redirtest.elf >bc-att.txt\n'; sleep 2; \
+  printf 'cat bc-att.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > bc-bg.txt &\n'; sleep 3; \
+  printf 'cat bc-bg.txt\n'; sleep 2; \
+  printf 'run redirtest.elf < bc-none.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > /no-dir/bc.txt\n'; sleep 2; \
+  printf 'echo bc-done\n'; sleep 2; \
   printf 'exit\n'; sleep 2; } \
     | timeout 60 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
-    > test-bb.log 2>&1 || true
-out=$(strip_ticks < test-bb.log)
+    > test-bc.log 2>&1 || true
+out=$(strip_ticks < test-bc.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
     "redir-err" "redir-out" \
     "redir-in: hello-stdin" \
-    "run: cannot open bb-none.txt" \
-    "run: cannot open /no-dir/bb.txt" \
-    "bb-done" "[kernel] back from user program" || rc=1
+    "run: cannot open bc-none.txt" \
+    "run: cannot open /no-dir/bc.txt" \
+    "bc-done" "[kernel] back from user program" || rc=1
 # check_order は $out を消費しながら進めるので読み直す
-out=$(strip_ticks < test-bb.log)
-# redir-out: cat bb-out (1) + 2> 実行のコンソール (1) +
-# 追記後の cat bb-out (2) + < 実行のコンソール (1) +
-# cat bb-both (1) + cat bb-att (1) + cat bb-bg (1) = 8
+out=$(strip_ticks < test-bc.log)
+# redir-out: cat bc-out (1) + 2> 実行のコンソール (1) +
+# 追記後の cat bc-out (2) + < 実行のコンソール (1) +
+# cat bc-both (1) + cat bc-att (1) + cat bc-bg (1) = 8
 [ "$(echo "$out" | grep -c "redir-out")" -eq 8 ] || rc=1
-# redir-err: > 実行のコンソール (1) + cat bb-err (1) +
+# redir-err: > 実行のコンソール (1) + cat bc-err (1) +
 # >> 実行のコンソール (1) + < 実行のコンソール (1) +
-# cat bb-both-err (1) + >bb-att 実行のコンソール (1) +
+# cat bc-both-err (1) + >bc-att 実行のコンソール (1) +
 # ジョブ実行のコンソール (1) = 7
 [ "$(echo "$out" | grep -c "redir-err")" -eq 7 ] || rc=1
-report "BB Nish redirection > >> 2> < (stderr stage 2)" $rc
+report "BC Nish redirection > >> 2> < (stderr stage 2)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
