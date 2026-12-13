@@ -183,6 +183,13 @@ static void maybe_start_saver(const char *buf)
     redraw(buf);
 }
 
+/* UTF-8 の継続バイト (0x80〜0xBF) か。行編集で
+ * マルチバイト文字を途中で切らないために使う */
+static int is_utf8_cont(unsigned char c)
+{
+    return c >= 0x80 && c < 0xC0;
+}
+
 static void readline(char *buf)
 {
     int len = 0;
@@ -215,12 +222,23 @@ static void readline(char *buf)
             c3 = getc_();
             if (c3 == 'D') {           /* ← */
                 if (pos > 0) {
+                    /* UTF-8 の 1 文字分戻る (継続バイトを
+                     * 飛ばして先行バイトの頭へ)。
+                     * カーソルの桁数は端末側の文字幅と
+                     * ずれることがある (全角は 2 桁) が、
+                     * 行の中身は壊れない */
                     pos--;
+                    while (pos > 0 &&
+                           is_utf8_cont((unsigned char)buf[pos]))
+                        pos--;
                     puts_("\033[D");
                 }
             } else if (c3 == 'C') {    /* → */
                 if (pos < len) {
                     pos++;
+                    while (pos < len &&
+                           is_utf8_cont((unsigned char)buf[pos]))
+                        pos++;
                     puts_("\033[C");
                 }
             } else if (c3 == 'A' || c3 == 'B') {  /* ↑ / ↓: 履歴 */
@@ -278,11 +296,19 @@ static void readline(char *buf)
         if (c == 0x7F || c == 0x08) {  /* バックスペース */
             if (pos > 0) {
                 int i;
-                for (i = pos - 1; i < len - 1; i++) {
-                    buf[i] = buf[i + 1];
+                int start = pos - 1;
+                /* UTF-8 の 1 文字分消す (継続バイトを
+                 * 飛ばして先行バイトまで戻る)。1 バイト
+                 * だけ消すと文字の途中で切れて壊れた
+                 * バイト列が残る */
+                while (start > 0 &&
+                       is_utf8_cont((unsigned char)buf[start]))
+                    start--;
+                for (i = start; i < len - (pos - start); i++) {
+                    buf[i] = buf[i + (pos - start)];
                 }
-                len--;
-                pos--;
+                len -= pos - start;
+                pos = start;
                 buf[len] = '\0';
                 putc_('\b');
                 puts_(buf + pos);
@@ -296,7 +322,11 @@ static void readline(char *buf)
             continue;
         }
 
-        if (c >= 0x20 && c < 0x7F && len < LINE_MAX - 1) {
+        /* 印字可能 ASCII と UTF-8 のバイト列 (0x80 以上) を
+         * 行へ入れる。マルチバイト文字はバイトごとに届き、
+         * エコーもバイトごとで端末側が組み立てる */
+        if (((c >= 0x20 && c < 0x7F) || c >= 0x80) &&
+            len < LINE_MAX - 1) {
             int i;
             for (i = len; i > pos; i--) {
                 buf[i] = buf[i - 1];

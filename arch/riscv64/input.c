@@ -8,6 +8,18 @@
  * フレームは溜まらない。誰も入力待ちでない間のフレームは
  * UART の FIFO に残り、溢れた分は落ちる (割り込み受けの
  * リング化は realtime-audio-design 段4 の本筋で扱う)。
+ *
+ * フレームの先行バイトは 0xFF (マウス)。かつては 0x80 で
+ * 「ASCII の範囲外だから文字と衝突しない」つもりだったが、
+ * UTF-8 の日本語は 0x80 以上のバイト列なので、入力した
+ * 日本語がフレームとして食われて Nish に届かなかった
+ * (2026-12-13、uux の日本語検索語で発覚)。UTF-8 は
+ * 0xF5〜0xFF を決して含まない (先行バイトは最大 0xF4、
+ * 継続バイトは 0x80〜0xBF) ので、先行バイトをその帯へ
+ * 移せば文字と衝突しない。0xFF = マウス、0xF5〜0xFE は
+ * 将来のデバイス用に予約する。キーボード経路の ESC
+ * シーケンスや制御文字は 0x20 未満と 0x7F で、こちらとも
+ * 衝突しない。
  */
 
 #include <stdint.h>
@@ -15,7 +27,9 @@
 #include "gfx.h"     /* gfx_screen_w / gfx_screen_h */
 #include "input.h"
 
-#define FRAME_LEAD_MOUSE 0x80
+#define FRAME_LEAD_MOUSE 0xFF
+#define FRAME_LEAD_MIN 0xF5  /* ここから上はフレームの帯
+                              * (UTF-8 に現れない範囲) */
 #define FRAME_LEN 3        /* 先行バイトの後ろ (ボタン、dx、dy) */
 
 #define EV_MOVE 1
@@ -116,12 +130,15 @@ int input_try_getc(void)
             frame_have = 1;
             continue;
         }
-        if (c >= 0x80) {
-            /* 未知のフレーム先行バイト。長さが分からない
-             * ので、その 1 バイトだけ落として文字の流れに
-             * 戻る (将来のデバイスで長さ表を持つ) */
+        if (c >= FRAME_LEAD_MIN) {
+            /* 予約帯の未知のフレーム先行バイト。長さが
+             * 分からないので、その 1 バイトだけ落として
+             * 文字の流れに戻る (将来のデバイスで長さ表を
+             * 持つ) */
             continue;
         }
+        /* ここへ来るのは ASCII と UTF-8 のバイト列
+         * (0x80〜0xF4)。文字としてそのまま返す */
         return c;
     }
 }

@@ -1776,7 +1776,10 @@ report "AU ed line editor" $rc
 
 echo "== scenario AV: pointer events (WM stage 1) =="
 # ptr.elf を起動し、UART にマウスのデバイスフレーム
-# (0x80, ボタン, dx, dy) を流す。ポインタは中央 (160, 120)
+# (0xFF, ボタン, dx, dy) を流す。先行バイトは UTF-8 に
+# 現れない 0xF5〜0xFF の帯 (かつては 0x80 で、日本語入力が
+# 食われていた。シナリオ BE 参照)。
+# ポインタは中央 (160, 120)
 # から始まるので、dx=10, dy=5 で move 170 125、ボタン 2 で
 # btn 2 170 125 が出るはず。フレームのバイトは 8 進で送る
 # (dash の printf でも効く \0ooo 形式)。
@@ -1790,9 +1793,9 @@ send \n
 wait nish>
 send run ptr.elf\n
 wait ptr: start
-send \200\000\012\005
+send \377\000\012\005
 wait ptr: move 170 125
-send \200\002\000\000
+send \377\002\000\000
 wait ptr: btn 2 170 125
 send q\n
 wait ptr: done
@@ -2095,6 +2098,47 @@ check_order "$out" "bridge: host bridge absent" \
     "usage: uux" \
     "bd-done" "[kernel] back from user program" || rc=1
 report "BD host bridge absent on QEMU (uux, stage 1)" $rc
+
+echo "== scenario BE: UTF-8 input through Nish =="
+# デバイスフレームの先行バイトを 0x80 から UTF-8 に
+# 現れない 0xFF へ移したので、日本語のバイト列が
+# Nish まで届く。echo の出力、ファイルへの書き込みと
+# 読み戻し、バックスペースと ← がマルチバイト文字を
+# 途中で切らないことを見る
+drive test-be.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send echo 富士山\n
+wait nish>
+send write memo.txt 桜の花\n
+wait nish>
+send cat memo.txt\n
+wait nish>
+send echo 富士山岳\177\n
+wait nish>
+send echo 山\033[D富\n
+wait nish>
+send echo be-done\n
+wait be-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-be.log)
+rc=0
+# 富士山だけの行が 2 本 (1 回目の echo 出力と、
+# 岳をバックスペースで消した echo 出力)。
+# 1 バイトだけ消す作りだと 2 本目は壊れたバイト列になる
+[ "$(echo "$out" | grep -ac '^富士山$')" -eq 2 ] || rc=1
+# 桜の花は write の入力行と cat の出力で 2 回
+[ "$(echo "$out" | grep -ac '桜の花')" -eq 2 ] || rc=1
+# ← で山の前に戻って富を挿入した結果が富山の行になる
+[ "$(echo "$out" | grep -ac '^富山$')" -eq 1 ] || rc=1
+check_order "$out" "Nish, the KosabaOS shell" \
+    "be-done" "[kernel] back from user program" || rc=1
+report "BE UTF-8 input through Nish" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
