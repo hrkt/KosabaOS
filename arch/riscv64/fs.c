@@ -11,16 +11,16 @@
  *
  * 読み書きは fs_read_at / fs_write_data 経由に統一し、
  * データの生ポインタは外に出さない (ELF ローダも同じ)。
- * コピーは copy_bytes 経由: K210 は境界にそろっていない
- * 読み書きがそのまま例外になるので、8 バイト単位で写すのは
- * 両端の整列が合うときだけにし、それ以外は 1 バイトずつ
- * 写す約束を守る (起動時に埋め込み ELF 群を arena へ写す
- * 仕事が大きく、バイト単位だとエミュレータ上の起動時間の
- * 内訳になるため、2026-12-13 に手当てした)。
+ * コピーはカーネル共通の memcpy / memset 経由 (mem.c)。
+ * 整列の約束 (K210 で境界にそろわない読み書きをしない)
+ * は mem.c 側が守る。起動時に埋め込み ELF 群を arena へ
+ * 写す仕事が大きく、バイト単位だとエミュレータ上の
+ * 起動時間の内訳になるため、ワード単位で写す。
  */
 
 #include <stdint.h>
 #include "fs.h"
+#include "mem.h"
 #include "uart.h"
 #include "board.h"  /* arena の大きさはボード依存 */
 
@@ -193,89 +193,6 @@ static uint32_t chain_seek(struct fs_file *f, uint64_t pos,
 
 /* --- 読み書き ------------------------------------------------------- */
 
-/* n バイト写す。両端の住所の下位 3 ビット (8 で割った余り) が
- * 同じときは、先頭を 8 の倍数に揃えてから 8 バイト単位
- * (uint64_t の読み書き = ld/sd) で写す。余りが違うと
- * どちらか一方は必ず境界にそろわない読み書きになるので、
- * K210 で例外にならないよう 1 バイトずつ写す。
- * カーネルは最適化なし (-O0) ビルドなので、本体は 1 回の
- * 繰り返しで 32 バイト写す形に手で広げてある */
-static void copy_bytes(unsigned char *dst, const unsigned char *src,
-                       uint64_t n)
-{
-    uint64_t i = 0;
-
-    if (((uint64_t)dst ^ (uint64_t)src) & 7) {
-        for (i = 0; i < n; i++) {
-            dst[i] = src[i];
-        }
-        return;
-    }
-    while (i < n && ((uint64_t)(dst + i) & 7)) {
-        dst[i] = src[i];
-        i++;
-    }
-    {
-        uint64_t *d = (uint64_t *)(dst + i);
-        const uint64_t *s = (const uint64_t *)(src + i);
-        uint64_t words = (n - i) / 8;
-        uint64_t quads = words / 4;  /* 32 バイトのかたまりの数 */
-        uint64_t k;
-
-        for (k = 0; k < quads; k++) {
-            d[0] = s[0];
-            d[1] = s[1];
-            d[2] = s[2];
-            d[3] = s[3];
-            d += 4;
-            s += 4;
-        }
-        for (k = quads * 4; k < words; k++) {
-            d[0] = s[0];
-            d++;
-            s++;
-        }
-        i += words * 8;
-    }
-    for (; i < n; i++) {
-        dst[i] = src[i];
-    }
-}
-
-/* n バイトを 0 で埋める。copy_bytes と同じ考え方で、
- * 8 の倍数に揃った部分は 8 バイト単位で書く */
-static void zero_bytes(unsigned char *dst, uint64_t n)
-{
-    uint64_t i = 0;
-
-    while (i < n && ((uint64_t)(dst + i) & 7)) {
-        dst[i] = 0;
-        i++;
-    }
-    {
-        uint64_t *d = (uint64_t *)(dst + i);
-        uint64_t words = (n - i) / 8;
-        uint64_t quads = words / 4;
-        uint64_t k;
-
-        for (k = 0; k < quads; k++) {
-            d[0] = 0;
-            d[1] = 0;
-            d[2] = 0;
-            d[3] = 0;
-            d += 4;
-        }
-        for (k = quads * 4; k < words; k++) {
-            d[0] = 0;
-            d++;
-        }
-        i += words * 8;
-    }
-    for (; i < n; i++) {
-        dst[i] = 0;
-    }
-}
-
 uint64_t fs_read_at(struct fs_file *f, uint64_t pos,
                     unsigned char *dst, uint64_t n)
 {
@@ -297,7 +214,7 @@ uint64_t fs_read_at(struct fs_file *f, uint64_t pos,
         if (room > n - done) {
             room = n - done;
         }
-        copy_bytes(dst + done, block_ptr(b) + off, room);
+        memcpy(dst + done, block_ptr(b) + off, room);
         done += room;
     }
     return done;
@@ -327,7 +244,7 @@ static uint64_t write_span(struct fs_file *f, uint64_t pos,
             /* 新しいブロックは 0 で消しておく。サイズの内側に
              * なる部分 (穴や末尾の端数) が未初期化のまま
              * 読まれるのを防ぐため */
-            zero_bytes(block_ptr(nb), FS_BLOCK_SIZE);
+            memset(block_ptr(nb), 0, FS_BLOCK_SIZE);
             if (f->first_block == FS_NO_BLOCK) {
                 f->first_block = nb;
             } else {
@@ -346,9 +263,9 @@ static uint64_t write_span(struct fs_file *f, uint64_t pos,
             room = n - done;
         }
         if (src) {
-            copy_bytes(block_ptr(b) + off, src + done, room);
+            memcpy(block_ptr(b) + off, src + done, room);
         } else {
-            zero_bytes(block_ptr(b) + off, room);
+            memset(block_ptr(b) + off, 0, room);
         }
         done += room;
         if (pos + done > f->size) {

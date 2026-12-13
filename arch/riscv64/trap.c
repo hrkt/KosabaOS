@@ -20,6 +20,7 @@
 #include "uart.h"
 #include "klog.h"
 #include "page.h"
+#include "mem.h"
 #include "proc.h"
 #include "vm.h"
 #include "elf.h"
@@ -385,15 +386,13 @@ static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
 {
     while (n > 0) {
         uint64_t pa = user_pa(va);
-        uint64_t room, take, i;
+        uint64_t room, take;
         if (pa == 0) {
             return -1;
         }
         room = 4096 - (va & 4095);
         take = (n < room) ? n : room;
-        for (i = 0; i < take; i++) {
-            dst[i] = *(unsigned char *)(pa + i);
-        }
+        memcpy(dst, (const unsigned char *)pa, take);
         dst += take;
         va += take;
         n -= take;

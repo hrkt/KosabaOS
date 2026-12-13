@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 #include "ssd1315.h"
+#include "mem.h"
 #include "i2c.h"
 #include "klog.h"
 
@@ -54,7 +55,7 @@ static int oled_flush(void)
 {
     static const uint8_t win[] = {0x21, 0, 127, 0x22, 0, 7};
     uint8_t buf[129];
-    uint32_t off, i;
+    uint32_t off;
 
     if (!oled_is_present)
         return -1;
@@ -62,8 +63,7 @@ static int oled_flush(void)
         return -1;
     buf[0] = 0x40;   /* データの制御バイト */
     for (off = 0; off < sizeof(oled_fb); off += 128) {
-        for (i = 0; i < 128; i++)
-            buf[i + 1] = oled_fb[off + i];
+        memcpy(buf + 1, oled_fb + off, 128);
         if (board_i2c_write(OLED_ADDR, buf, 129) != 0)
             return -1;
     }
@@ -72,9 +72,7 @@ static int oled_flush(void)
 
 static void oled_clear_fb(void)
 {
-    uint32_t i;
-    for (i = 0; i < sizeof(oled_fb); i++)
-        oled_fb[i] = 0;
+    memset(oled_fb, 0, sizeof(oled_fb));
 }
 
 /* 1 ページ (1 行) だけを転送する (syscall 56 用)。

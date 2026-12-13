@@ -26,6 +26,7 @@
 
 #include <stdint.h>
 #include "page.h"
+#include "mem.h"
 #include "board.h"
 #include "uart.h"
 
@@ -89,8 +90,6 @@ uint64_t page_alloc(void)
         for (j = 0; j < 64; j++) {
             uint64_t idx = i * 64 + j;
             uint64_t pa;
-            uint64_t *p;
-            uint64_t k;
 
             if (idx >= pool_pages) {
                 return 0;  /* 範囲の外は貸さない */
@@ -101,10 +100,7 @@ uint64_t page_alloc(void)
             bitmap[i] = word | (1ULL << j);
             free_pages--;
             pa = pool_base + idx * PAGE_SIZE;
-            p = (uint64_t *)pa;
-            for (k = 0; k < PAGE_SIZE / 8; k++) {
-                p[k] = 0;
-            }
+            memset((void *)pa, 0, PAGE_SIZE);
             return pa;
         }
     }
