@@ -74,6 +74,8 @@ extern unsigned char redirtest_prog_start[];
 extern unsigned char redirtest_prog_end[];
 extern unsigned char mmaptest_prog_start[];
 extern unsigned char mmaptest_prog_end[];
+extern unsigned char uux_prog_start[];
+extern unsigned char uux_prog_end[];
 extern unsigned char oled_prog_start[];
 extern unsigned char oled_prog_end[];
 extern unsigned char vol_prog_start[];
@@ -614,6 +616,8 @@ void fs_init(void)
            (uint64_t)(redirtest_prog_end - redirtest_prog_start));
     fs_add("mmaptest.elf", mmaptest_prog_start,
            (uint64_t)(mmaptest_prog_end - mmaptest_prog_start));
+    fs_add("uux.elf", uux_prog_start,
+           (uint64_t)(uux_prog_end - uux_prog_start));
     fs_add("oled.elf", oled_prog_start,
            (uint64_t)(oled_prog_end - oled_prog_start));
     fs_add("vol.elf", vol_prog_start,

@@ -41,6 +41,11 @@
  * ページテーブルにも割り当てるため。vmhook.c)。 */
 #define BOARD_FEATURE_VM_HOOK 1
 
+/* ホストブリッジ (doc/host-bridge-design.md) は無い。
+ * virt の未割り当て帯を前提にした置き場所なので、k210 では
+ * アドレスに触らず不在として振る舞う (bridge.c)。 */
+#define BOARD_FEATURE_HOST_BRIDGE 0
+
 /* vm.c の TLB フラッシュ: K210 に sfence.vma は無いので
  * ドラフト仕様の sfence.vm (x0 = 全フラッシュ) をワードで書く。
  * S モードで直接実行できることは step 4 の実験 3 で確認済み。 */
