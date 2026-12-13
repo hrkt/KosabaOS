@@ -70,6 +70,8 @@ extern unsigned char seek_prog_start[];
 extern unsigned char seek_prog_end[];
 extern unsigned char fdtest_prog_start[];
 extern unsigned char fdtest_prog_end[];
+extern unsigned char redirtest_prog_start[];
+extern unsigned char redirtest_prog_end[];
 extern unsigned char mmaptest_prog_start[];
 extern unsigned char mmaptest_prog_end[];
 extern unsigned char oled_prog_start[];
@@ -470,7 +472,7 @@ int fs_child(const char *dir, int index, char *base, int base_max,
     return 0;
 }
 
-struct fs_file *fs_create(const char *name)
+struct fs_file *fs_create(const char *name, int append)
 {
     struct fs_file *f = fs_find(name);
     char parent[FS_NAME_MAX];
@@ -478,6 +480,11 @@ struct fs_file *fs_create(const char *name)
     if (f != 0) {
         if (f->is_dir) {
             return 0;  /* ディレクトリは作り直せない */
+        }
+        if (append) {
+            /* 追記用: 中身はそのまま返す。書く位置は
+             * 呼び出し側が lseek で末尾へ寄せる */
+            return f;
         }
         /* 同名があれば空にする (ブロックは全部返す) */
         chain_free(f->first_block);
@@ -603,6 +610,8 @@ void fs_init(void)
            (uint64_t)(seek_prog_end - seek_prog_start));
     fs_add("fdtest.elf", fdtest_prog_start,
            (uint64_t)(fdtest_prog_end - fdtest_prog_start));
+    fs_add("redirtest.elf", redirtest_prog_start,
+           (uint64_t)(redirtest_prog_end - redirtest_prog_start));
     fs_add("mmaptest.elf", mmaptest_prog_start,
            (uint64_t)(mmaptest_prog_end - mmaptest_prog_start));
     fs_add("oled.elf", oled_prog_start,

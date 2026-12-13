@@ -3094,6 +3094,7 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         int i;
+        int append;
         struct fs_file *f = 0;
         struct fat_file fat;
         int is_sd = 0;
@@ -3101,6 +3102,14 @@ static int do_syscall(uint64_t *frame)
         fat.size = 0;
         fat.has_dir = 0;
         fat.dirty = 0;
+        /* a1 = 方式: 0 = 切り捨て (従来)、1 = 追記用に
+         * 開く (同名の中身を保つ。Nish の >> 用、
+         * doc/stderr-design.md 段2)。それ以外は -1 */
+        if (frame[FRAME_A1] > 1) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        append = (int)frame[FRAME_A1];
         if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -3110,13 +3119,13 @@ static int do_syscall(uint64_t *frame)
             /* /sd にも作れる (書き込み対応、doc/sd-write-
              * design.md 段3)。意味づけは RAM 側と同じ
              * (同名は空に切り捨て、親が無いと -1) */
-            if (fat_create(sd_rel(abs), &fat) != 0) {
+            if (fat_create(sd_rel(abs), &fat, append) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
             is_sd = 1;
         } else {
-            f = fs_create(abs + 1);
+            f = fs_create(abs + 1, append);
             if (f == 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;

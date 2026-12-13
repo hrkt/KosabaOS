@@ -32,7 +32,10 @@ void fs_list(void);                          /* 一覧をコンソールに出�
 int fs_count(void);                          /* ファイルの数 */
 uint64_t fs_used(void);                      /* arena の使用バイト数 */
 struct fs_file *fs_at(int index);            /* 番号で引く (readdir 用) */
-struct fs_file *fs_create(const char *name); /* 作成 (同名は空にする) */
+/* 作成。append = 0 は同名を空にし、1 は同名の中身を
+ * 保ったまま返す (追記用、Nish の >> 用)。無ければ
+ * どちらも空のファイルを作る。ディレクトリは 0 */
+struct fs_file *fs_create(const char *name, int append);
 int fs_unlink(const char *name);             /* 削除 (無ければ -1) */
 int fs_mkdir(const char *name);  /* ディレクトリを作る (失敗 -1) */
 int fs_rmdir(const char *name);  /* 空のディレクトリを消す (失敗 -1) */

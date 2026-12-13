@@ -48,12 +48,15 @@ int fat_list(const char *dir_path, int index, char *name,
 
 /* --- 書き込み (doc/sd-write-design.md 段2) ------------------ */
 
-/* ファイルを作る。同名のファイルがあれば空に切り捨てる
- * (RAM FS の fs_create と同じ意味づけ)。対象はルートと
- * 既存ディレクトリの中、名前は 8.3 のみ。成功 0、失敗 -1。
+/* ファイルを作る。append = 0 は同名のファイルを空に
+ * 切り捨て、append = 1 は同名の中身を保ったまま
+ * 書き込み用に開く (追記用、Nish の >> 用。RAM FS の
+ * fs_create と同じ意味づけ)。対象はルートと既存
+ * ディレクトリの中、名前は 8.3 のみ。成功 0、失敗 -1。
  * 目録項はこの時点で作り (サイズ 0)、サイズと開始クラスタは
- * fat_close_write で書き戻す */
-int fat_create(const char *path, struct fat_file *out);
+ * fat_close_write で書き戻す。追記用に開いた既存ファイルは
+ * 鎖の数え直しを fat_write_at の防御経路に任せる */
+int fat_create(const char *path, struct fat_file *out, int append);
 
 /* 末尾へ書く (fs_write_data と同じ意味づけ)。鎖を育てながら
  * データを先に書き、FAT のリンクはキャッシュに溜める。

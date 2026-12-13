@@ -103,6 +103,11 @@ fdtest_prog_start:
     .incbin "fdtest.elf"
 fdtest_prog_end:
 
+    .globl redirtest_prog_start
+    .globl redirtest_prog_end
+redirtest_prog_start:
+    .incbin "redirtest.elf"
+redirtest_prog_end:
     .globl mmaptest_prog_start
     .globl mmaptest_prog_end
 mmaptest_prog_start:

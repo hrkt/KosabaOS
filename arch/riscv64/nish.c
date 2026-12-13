@@ -19,6 +19,12 @@
  *   pwd             現在のディレクトリを表示
  *   run <名前>      プログラムを実行 (終わると戻ってくる)
  *   run <名前> &    プログラムをバックグラウンドで実行
+ *   run <名前> > <ファイル>    標準出力をファイルへ
+ *   run <名前> >> <ファイル>   標準出力をファイルへ追記
+ *   run <名前> 2> <ファイル>   標準エラーをファイルへ
+ *   run <名前> < <ファイル>    標準入力をファイルから
+ *     リダイレクトは run 経由の実行だけに付く (組み込み
+ *     コマンドには付かない)。複数指定可、パイプは無い
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
  *   kill <番号>     ジョブを強制終了する
@@ -48,6 +54,9 @@
 #define SYS_RMDIR 14
 #define SYS_CHDIR 15
 #define SYS_GETCWD 16
+#define SYS_LSEEK 17
+#define SYS_DUP2 18
+#define SYS_FD_KIND 19
 #define SYS_JOB_RUN 20
 #define SYS_JOB_LIST 21
 #define SYS_JOB_WAIT 22
@@ -662,36 +671,326 @@ static void cmd_kill(char *arg)
     }
 }
 
-/* run の引数は「プログラム名＋渡したい引数」の並び全体。
- * 名前だけを切り出して a0 に、並び全体を a1 に渡すと、
- * 子は argv として受け取る (入口の約束、doc/syscalls.md)。
- * 末尾に & が付いていたらバックグラウンド起動 (job_run) */
-static void cmd_run(char *arg)
-{
-    char name[128];
-    int i = 0;
-    long r;
-    int len = strlen_(arg);
+/* --- リダイレクト (stderr 段2、doc/stderr-design.md) ---------
+ * run の引数並びの中の > >> 2> 2>> < を解釈する。形は
+ * Unix の素直なもの: run prog > out / >out / 2> err /
+ * < in / 複数指定可。演算子の前の数字 (0/1/2) が対象 fd で、
+ * 省略時は > が 1、< が 0。同じ fd へ複数指定したら
+ * 最後が勝つ (先に指定したファイルは作られない)。
+ * 2>&1 の形はまだ無い。組み込みコマンド (ls や echo 等)
+ * へのリダイレクトは対象外で、run 経由の実行だけに付く。
+ * パイプは無い。
+ *
+ * やり方は「元の fd 0/1/2 を空き番号へ退避 → ファイルを
+ * 開いて dup2 で差し替え → exec / job_run (子は fd 0/1/2 を
+ * 引き継ぐ、doc/syscalls.md 標準 fd の節) → 戻ったら
+ * 退避から復元」。ジョブ起動の場合は起動直後に復元する
+ * (ジョブ側は引き継いだコピーを持っている)。
+ * > は create の切り捨て方式 (同名は空になる)、>> は
+ * create の追記方式 (a1 = 1) で開いて lseek で末尾へ
+ * 寄せてから渡す、< は open。開けない先があれば、
+ * 差し替えを全部戻してからエラーを出して実行しない */
 
-    /* 末尾の空白を落としてから、末尾の & を見る */
+#define REDIR_READ 0    /* < : open して読む */
+#define REDIR_TRUNC 1   /* > : create (切り捨て) */
+#define REDIR_APPEND 2  /* >> : create 追記方式 + lseek 末尾 */
+
+struct redir {
+    char path[LINE_MAX];  /* set のときだけ有効 */
+    int set;
+    int mode;
+};
+
+/* 語をコマンド並び (cmd) の末尾へ空白区切りで足す */
+static void cmd_add_word(char *cmd, int *cmdlen, const char *word,
+    int wordlen)
+{
+    int i;
+    if (*cmdlen > 0) {
+        cmd[(*cmdlen)++] = ' ';
+    }
+    for (i = 0; i < wordlen; i++) {
+        cmd[(*cmdlen)++] = word[i];
+    }
+    cmd[*cmdlen] = '\0';
+}
+
+/* run の引数並びを、リダイレクトを取り除いたコマンド並び
+ * (cmd、プログラム名＋引数) と fd ごとの指定 (redirs) と
+ * バックグラウンド指定 (bg) に分ける。arg は書き換える
+ * (語の区切りを NUL にする)。構文エラーならメッセージを
+ * 出して -1 */
+static int parse_run(char *arg, char *cmd, struct redir redirs[3],
+    int *bg)
+{
+    int cmdlen = 0;
+    int len = strlen_(arg);
+    char *p = arg;
+
+    *bg = 0;
+    redirs[0].set = redirs[1].set = redirs[2].set = 0;
+    cmd[0] = '\0';
+
+    /* 末尾の空白を落としてから、末尾の & を見る (従来どおり) */
     while (len > 0 && arg[len - 1] == ' ') {
         arg[--len] = '\0';
     }
     if (len > 0 && arg[len - 1] == '&') {
+        *bg = 1;
         arg[--len] = '\0';
-        while (len > 0 && arg[len - 1] == ' ') {
-            arg[--len] = '\0';
+    }
+
+    for (;;) {
+        char *tok;
+
+        while (*p == ' ') {
+            p++;
         }
-        if (len == 0) {
-            puts_("run: cannot start\n");
-            return;
+        if (*p == '\0') {
+            break;
         }
-        while (arg[i] != '\0' && arg[i] != ' ' && i < 127) {
-            name[i] = arg[i];
-            i++;
+        tok = p;
+        while (*p != '\0' && *p != ' ') {
+            p++;
         }
-        name[i] = '\0';
-        r = syscall3(SYS_JOB_RUN, (long)name, (long)arg, 0);
+        if (*p == ' ') {
+            *p = '\0';
+            p++;
+        }
+
+        /* 語の中の < > で区切りながら処理する
+         * (prog>out や >out>err も拾える形) */
+        while (*tok != '\0') {
+            int k = 0;
+            int fd, mode, oplen;
+            char *rest, *name;
+            int namelen;
+
+            while (tok[k] != '\0' && tok[k] != '<' &&
+                   tok[k] != '>') {
+                k++;
+            }
+            if (tok[k] == '\0') {
+                /* 演算子なし: ただの語 */
+                cmd_add_word(cmd, &cmdlen, tok, k);
+                break;
+            }
+            /* 演算子の前: 数字 1 文字 (0/1/2) なら対象 fd、
+             * それ以外は語としてコマンド並びへ */
+            if (k == 1 && tok[0] >= '0' && tok[0] <= '2') {
+                fd = tok[0] - '0';
+            } else {
+                if (k > 0) {
+                    cmd_add_word(cmd, &cmdlen, tok, k);
+                }
+                fd = (tok[k] == '<') ? 0 : 1;
+            }
+            if (tok[k] == '<') {
+                if (tok[k + 1] == '<') {
+                    puts_("run: << is not supported\n");
+                    return -1;
+                }
+                mode = REDIR_READ;
+                oplen = 1;
+            } else if (tok[k + 1] == '>') {
+                mode = REDIR_APPEND;
+                oplen = 2;
+            } else {
+                mode = REDIR_TRUNC;
+                oplen = 1;
+            }
+            rest = tok + k + oplen;
+            if (*rest == '&') {
+                puts_("run: >& is not supported yet\n");
+                return -1;
+            }
+            if (*rest != '\0') {
+                /* ファイル名は次の演算子か語の終わりまで。
+                 * 名前は fd ごとのバッファへ写す (語の中の
+                 * 演算子で終端できないため) */
+                int i;
+                name = rest;
+                namelen = 0;
+                while (name[namelen] != '\0' &&
+                       name[namelen] != '<' &&
+                       name[namelen] != '>') {
+                    namelen++;
+                }
+                if (namelen == 0) {
+                    puts_("run: missing file name after ");
+                    putc_(mode == REDIR_READ ? '<' : '>');
+                    putc_('\n');
+                    return -1;
+                }
+                for (i = 0; i < namelen; i++) {
+                    redirs[fd].path[i] = name[i];
+                }
+                redirs[fd].path[namelen] = '\0';
+                redirs[fd].set = 1;
+                redirs[fd].mode = mode;
+                tok = name + namelen;
+                continue;  /* 演算子が残っていれば次周で拾う */
+            }
+            /* ファイル名は次の語 */
+            while (*p == ' ') {
+                p++;
+            }
+            if (*p == '\0') {
+                puts_("run: missing file name after ");
+                putc_(mode == REDIR_READ ? '<' : '>');
+                putc_('\n');
+                return -1;
+            }
+            /* 次の語の、演算子までの部分がファイル名
+             * (残りがあれば演算子として続けて解釈する) */
+            name = p;
+            while (*p != '\0' && *p != ' ') {
+                p++;
+            }
+            if (*p == ' ') {
+                *p = '\0';
+                p++;
+            }
+            namelen = 0;
+            while (name[namelen] != '\0' &&
+                   name[namelen] != '<' &&
+                   name[namelen] != '>') {
+                namelen++;
+            }
+            if (namelen == 0) {
+                puts_("run: missing file name after ");
+                putc_(mode == REDIR_READ ? '<' : '>');
+                putc_('\n');
+                return -1;
+            }
+            {
+                int i;
+                for (i = 0; i < namelen; i++) {
+                    redirs[fd].path[i] = name[i];
+                }
+                redirs[fd].path[namelen] = '\0';
+            }
+            redirs[fd].set = 1;
+            redirs[fd].mode = mode;
+            tok = name + namelen;
+            continue;
+        }
+    }
+    return 0;
+}
+
+/* 退避先の fd 番号 (saved[fd]、-1 なら退避なし) を
+ * 復元して閉じる。差し替えの失敗時の巻き戻しと、
+ * 実行後の復元の両方で使う */
+static void redir_restore(int saved[3])
+{
+    int fd;
+    for (fd = 0; fd < 3; fd++) {
+        if (saved[fd] >= 0) {
+            syscall3(SYS_DUP2, saved[fd], fd, 0);
+            syscall3(SYS_CLOSE, saved[fd], 0, 0);
+            saved[fd] = -1;
+        }
+    }
+}
+
+/* 指定された fd をファイルへ差し替える。元の行き先は
+ * 空き番号 (7 から下へ探す。MAX_FD = 8) へ退避し、
+ * saved に残す。開けない先があれば、差し替えを全部
+ * 戻してからエラーを出し -1 を返す (実行しない) */
+static int redir_apply(struct redir redirs[3], int saved[3])
+{
+    int fd;
+
+    saved[0] = saved[1] = saved[2] = -1;
+
+    /* まず元の行き先を退避する。ファイルを開く前に
+     * 退避しておくと、失敗時の巻き戻しでコンソールが
+     * 必ず戻り、エラー表示がファイルへ吸われない */
+    for (fd = 0; fd < 3; fd++) {
+        int slot;
+        if (!redirs[fd].set) {
+            continue;
+        }
+        for (slot = 7; slot >= 3; slot--) {
+            if (syscall3(SYS_FD_KIND, slot, 0, 0) < 0) {
+                break;  /* 空き番号 */
+            }
+        }
+        if (slot < 3 ||
+            syscall3(SYS_DUP2, fd, slot, 0) != slot) {
+            redir_restore(saved);
+            puts_("run: no free fd for redirection\n");
+            return -1;
+        }
+        saved[fd] = slot;
+    }
+
+    for (fd = 0; fd < 3; fd++) {
+        long f;
+        if (!redirs[fd].set) {
+            continue;
+        }
+        if (redirs[fd].mode == REDIR_READ) {
+            f = syscall3(SYS_OPEN, (long)redirs[fd].path, 0, 0);
+        } else {
+            /* > は切り捨て (a1 = 0)、>> は追記用 (a1 = 1) */
+            f = syscall3(SYS_CREATE, (long)redirs[fd].path,
+                         redirs[fd].mode == REDIR_APPEND ? 1 : 0,
+                         0);
+            if (f >= 0 && redirs[fd].mode == REDIR_APPEND) {
+                /* 末尾へ寄せてから渡す */
+                syscall3(SYS_LSEEK, f, 0, 2);
+            }
+        }
+        if (f < 0) {
+            redir_restore(saved);
+            puts_("run: cannot open ");
+            puts_(redirs[fd].path);
+            putc_('\n');
+            return -1;
+        }
+        syscall3(SYS_DUP2, f, fd, 0);
+        syscall3(SYS_CLOSE, f, 0, 0);
+    }
+    return 0;
+}
+
+/* run の引数は「プログラム名＋渡したい引数」の並び全体に、
+ * リダイレクトと末尾の & が混ざり得る。parse_run で
+ * リダイレクトを取り除いた並びを作り、名前だけを切り出して
+ * a0 に、並び全体を a1 に渡すと、子は argv として受け取る
+ * (入口の約束、doc/syscalls.md)。末尾に & が付いていたら
+ * バックグラウンド起動 (job_run) */
+static void cmd_run(char *arg)
+{
+    char cmd[LINE_MAX];
+    char name[LINE_MAX];
+    struct redir redirs[3];
+    int saved[3];
+    int bg;
+    int i = 0;
+    long r;
+
+    if (parse_run(arg, cmd, redirs, &bg) != 0) {
+        return;
+    }
+    if (cmd[0] == '\0') {
+        puts_("run: cannot start\n");
+        return;
+    }
+    while (cmd[i] != '\0' && cmd[i] != ' ') {
+        name[i] = cmd[i];
+        i++;
+    }
+    name[i] = '\0';
+
+    if (redir_apply(redirs, saved) != 0) {
+        return;  /* エラーは表示済み、実行しない */
+    }
+    if (bg) {
+        r = syscall3(SYS_JOB_RUN, (long)name, (long)cmd, 0);
+        redir_restore(saved);
         if (r < 0) {
             puts_("run: cannot start\n");
             return;
@@ -705,12 +1004,8 @@ static void cmd_run(char *arg)
         return;
     }
 
-    while (arg[i] != '\0' && arg[i] != ' ' && i < 127) {
-        name[i] = arg[i];
-        i++;
-    }
-    name[i] = '\0';
-    r = syscall3(SYS_EXEC, (long)name, (long)arg, 0);
+    r = syscall3(SYS_EXEC, (long)name, (long)cmd, 0);
+    redir_restore(saved);
     if (r == -1) {
         puts_("run: cannot start\n");
     } else if (r == -2) {
@@ -832,6 +1127,10 @@ void _start(void)
             puts_("pwd             print working directory\n");
             puts_("run <name> [..] run a program (args after the name)\n");
             puts_("run <name> [..] &  run in background\n");
+            puts_("run <name> [..] > <file>   stdout to a file (>> appends)\n");
+            puts_("run <name> [..] 2> <file>  stderr to a file\n");
+            puts_("run <name> [..] < <file>   stdin from a file\n");
+            puts_("  (redirection is for run only, not builtins)\n");
             puts_("jobs            list background jobs\n");
             puts_("fg [n]          wait for a background job in front\n");
             puts_("kill <n>        stop a background job\n");
