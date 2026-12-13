@@ -1237,6 +1237,60 @@ case "$out" in
 esac
 report "BA standard fd + dup2/fd_kind (stderr stage 1)" $rc
 
+echo "== scenario BB: Nish redirection (stderr stage 2) =="
+# redirtest.elf は fd 1 へ "redir-out"、fd 2 へ "redir-err" を
+# 出す。> で stdout がファイルへ入り stderr はコンソールに
+# 残ること、2> で逆になること、>> で追記されること、
+# < で stdin がファイルから来ること、複数指定・くっついた
+# 形 (>file)・ジョブ起動 (&) でも効くこと、開けない先では
+# エラーになって実行されないことを見る
+# (doc/stderr-design.md 段2)。コンソールに出た回数を数える:
+# redir-out は cat の読み戻しとリダイレクト無しの分だけ、
+# redir-err はコンソールに残った分と cat の読み戻しだけ。
+# 打ち込んだコマンド行自体にはどちらの文字列も含まれない
+{ sleep 3; \
+  printf 'run redirtest.elf > bb-out.txt\n'; sleep 2; \
+  printf 'cat bb-out.txt\n'; sleep 2; \
+  printf 'run redirtest.elf 2> bb-err.txt\n'; sleep 2; \
+  printf 'cat bb-err.txt\n'; sleep 2; \
+  printf 'run redirtest.elf >> bb-out.txt\n'; sleep 2; \
+  printf 'cat bb-out.txt\n'; sleep 2; \
+  printf 'write bb-in.txt hello-stdin\n'; sleep 2; \
+  printf 'run redirtest.elf in < bb-in.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > bb-both.txt 2> bb-both-err.txt\n'; sleep 2; \
+  printf 'cat bb-both.txt\n'; sleep 2; \
+  printf 'cat bb-both-err.txt\n'; sleep 2; \
+  printf 'run redirtest.elf >bb-att.txt\n'; sleep 2; \
+  printf 'cat bb-att.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > bb-bg.txt &\n'; sleep 3; \
+  printf 'cat bb-bg.txt\n'; sleep 2; \
+  printf 'run redirtest.elf < bb-none.txt\n'; sleep 2; \
+  printf 'run redirtest.elf > /no-dir/bb.txt\n'; sleep 2; \
+  printf 'echo bb-done\n'; sleep 2; \
+  printf 'exit\n'; sleep 2; } \
+    | timeout 60 "$QEMU" -machine virt -bios default -kernel kernel.bin -m 128M -nographic \
+    > test-bb.log 2>&1 || true
+out=$(strip_ticks < test-bb.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "redir-err" "redir-out" \
+    "redir-in: hello-stdin" \
+    "run: cannot open bb-none.txt" \
+    "run: cannot open /no-dir/bb.txt" \
+    "bb-done" "[kernel] back from user program" || rc=1
+# check_order は $out を消費しながら進めるので読み直す
+out=$(strip_ticks < test-bb.log)
+# redir-out: cat bb-out (1) + 2> 実行のコンソール (1) +
+# 追記後の cat bb-out (2) + < 実行のコンソール (1) +
+# cat bb-both (1) + cat bb-att (1) + cat bb-bg (1) = 8
+[ "$(echo "$out" | grep -c "redir-out")" -eq 8 ] || rc=1
+# redir-err: > 実行のコンソール (1) + cat bb-err (1) +
+# >> 実行のコンソール (1) + < 実行のコンソール (1) +
+# cat bb-both-err (1) + >bb-att 実行のコンソール (1) +
+# ジョブ実行のコンソール (1) = 7
+[ "$(echo "$out" | grep -c "redir-err")" -eq 7 ] || rc=1
+report "BB Nish redirection > >> 2> < (stderr stage 2)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

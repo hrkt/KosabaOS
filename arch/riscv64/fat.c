@@ -985,7 +985,7 @@ static int prepare_slot(const char *path, uint32_t *dir_cluster_out,
     return 1;
 }
 
-int fat_create(const char *path, struct fat_file *out)
+int fat_create(const char *path, struct fat_file *out, int append)
 {
     char name83[11];
     uint32_t dir_cluster;
@@ -1002,6 +1002,23 @@ int fat_create(const char *path, struct fat_file *out)
         return -1;
     }
     fat_now(&date, &tim);
+    if (r == 0 && append) {
+        /* 追記用に開く: 目録項には触らず、既存の鎖と
+         * サイズをそのまま渡す。tail_cluster / capacity は
+         * 0 のままで、fat_write_at が鎖を数え直す */
+        if (exist.is_dir) {
+            return -1;  /* ディレクトリは開けない */
+        }
+        out->first_cluster = exist.first_cluster;
+        out->size = exist.size;
+        out->dir_cluster = dir_cluster;
+        out->dir_off = off;
+        out->tail_cluster = 0;
+        out->capacity = 0;
+        out->has_dir = 1;
+        out->dirty = 0;
+        return 0;
+    }
     if (r == 0) {
         unsigned char ent[32];
         if (exist.is_dir) {
