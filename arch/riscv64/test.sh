@@ -2401,6 +2401,62 @@ rc=0
 [ "$(echo "$out" | grep -c "vtcon: start")" -eq 1 ] || rc=1
 report "BK quiet startup log (klog_write)" $rc
 
+echo "== scenario BL: WM stage 2 (fb_claim/fb_flush) =="
+# ウィンドウマネージャ段2 (doc/wm-design.md 案B)。
+# wm once が desktop を描いて fb_flush し、終了で claim
+# が自動解放されること。wm をジョブで握らせた間は
+# 二重 claim が断られ、カーネル gfx の実描画が抑止
+# されること (gdemo の clear 要約行に (fb owned) の印)。
+# kill で解放され、再び wm once と抑止なしの gdemo が
+# 通ること。描画内容は fb_flush の FNV (ホスト側で
+# 独立計算した期待値) で照合する
+drive test-bl.log 60 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send wm once\n
+wait wm: desktop drawn
+wait nish>
+send wm &\n
+wait wm: desktop drawn
+send \n
+wait nish>
+send wm once\n
+wait wm: fb claim failed
+wait nish>
+send gdemo\n
+wait gdemo: done
+wait nish>
+send kill 3\n
+wait killed job 3
+wait nish>
+send wm once\n
+wait wm: desktop drawn
+wait nish>
+send gdemo\n
+wait gdemo: done
+wait nish>
+send dmesg\n
+wait gfx: fb flush
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bl.log)
+rc=0
+[ "$(echo "$out" | grep -c "wm: desktop drawn")" -eq 3 ] || rc=1
+[ "$(echo "$out" | grep -c "wm: fb claim failed")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: fb flush .*fnv=18522b3e70de61f9")" -eq 3 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: fb claim denied")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: fb release")" -eq 3 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: clear r=0 color=0x0010 (fb owned)")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: clear r=0 color=0x0010")" -eq 2 ] || rc=1
+check_order "$out" "Nish, the KosabaOS shell" \
+    "wm: desktop drawn" "wm: fb claim failed" \
+    "gdemo: done" "killed job 3" "wm: desktop drawn" \
+    "gdemo: done" "[kernel] back from user program" || rc=1
+report "BL WM stage 2 (fb_claim/fb_flush)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

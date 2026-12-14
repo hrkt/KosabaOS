@@ -66,6 +66,8 @@ extern unsigned char ed_prog_start[];
 extern unsigned char ed_prog_end[];
 extern unsigned char ptr_prog_start[];
 extern unsigned char ptr_prog_end[];
+extern unsigned char wm_prog_start[];
+extern unsigned char wm_prog_end[];
 extern unsigned char seek_prog_start[];
 extern unsigned char seek_prog_end[];
 extern unsigned char fdtest_prog_start[];
@@ -655,6 +657,8 @@ void fs_init(void)
            (uint64_t)(ed_prog_end - ed_prog_start), FS_MODE_EXEC);
     fs_add("ptr", ptr_prog_start,
            (uint64_t)(ptr_prog_end - ptr_prog_start), FS_MODE_EXEC);
+    fs_add("wm", wm_prog_start,
+           (uint64_t)(wm_prog_end - wm_prog_start), FS_MODE_EXEC);
     fs_add("seek", seek_prog_start,
            (uint64_t)(seek_prog_end - seek_prog_start), FS_MODE_EXEC);
     fs_add("fdtest", fdtest_prog_start,

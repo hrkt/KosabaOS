@@ -36,6 +36,9 @@
 #include "smp.h"     /* hart1 再生係との受け渡し (SMP 段2) */
 #include "bridge.h"  /* ホストブリッジ (syscall 59、Wasm デモ連携) */
 #include "version.h" /* カーネルのバージョン文字列 (syscall 35) */
+#if BOARD_FEATURE_LCD
+#include "lcd.h"     /* fb_flush (71) の矩形送出先 (WM 段2) */
+#endif
 
 #define TIMER_HZ        BOARD_TIMER_HZ  /* CLINT mtime の周波数 (ボード依存) */
 /* 割り込み自体は 100ms ごと (ステップ 5 のスケジューラの切り替え
@@ -299,6 +302,9 @@ void trap_init(void)
  * doc/syscalls.md のモードの節) */
 #define SYS_CHMOD 60
 #define SYS_FILE_MODE 61
+/* 70〜 は表示バッファ (WM 段2、doc/wm-design.md 案B) */
+#define SYS_FB_CLAIM 70
+#define SYS_FB_FLUSH 71
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -720,6 +726,7 @@ static void exec_charge_pop(void);
 static void resume_parent(uint64_t *frame, uint64_t result)
 {
     int i;
+    gfx_fb_release_level(exec_depth);  /* 表示の持ち主なら返す (WM 段2) */
     exec_charge_pop();  /* 子の CPU を精算してから段を戻す */
     /* 子が閉じ忘れた SD 書き込みはここで締める (子の fd
      * テーブルはこの後しばらく残るが、目録の書き戻しは
@@ -1000,6 +1007,16 @@ static struct {
 
 static int cur_runner = 0;     /* 今走っている走者 (0 = 前面) */
 static int console_owner = 0;  /* コンソールの持ち主 (0 = 前面) */
+
+/* 今走っているプログラムの段 (vm.h の台帳番号)。
+ * 前面は exec の深さ、ジョブはジョブの段。表示の
+ * 持ち主 (fb_claim 70) の区別に使う。走者番号だけでは
+ * 前面の親 (シェル) と子 (wm) を取り違えるため */
+static int cur_level(void)
+{
+    return cur_runner == 0 ? exec_depth
+                           : JOB_LEVEL_BASE + cur_runner - 1;
+}
 
 /* セッションの putc の行き先 (VT 週末版 W1)。
  * 0 = UART、1 = LCD キュー、2 = 両方。既定 0。
@@ -1397,6 +1414,7 @@ static void job_finish(uint64_t *frame, uint64_t status)
     struct job_slot *j = &jobs[jobno - 1];
     int level = JOB_LEVEL_BASE + (jobno - 1);
 
+    gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
     gfx_window_done(jobno);  /* ジョブの窓を終了の見た目に (段B) */
 
     clear_fds(fd_tables[level]);  /* SD 書き込みの締めも含む */
@@ -1440,6 +1458,7 @@ static void jobs_kill_all(void)
     for (i = 0; i < JOB_MAX; i++) {
         if (jobs[i].state != JOB_FREE) {
             int level = JOB_LEVEL_BASE + i;
+            gfx_fb_release_level(level);  /* 表示の持ち主なら返す */
             clear_fds(fd_tables[level]);
             vm_pages_release(level);
             jobs[i].state = JOB_FREE;
@@ -1769,11 +1788,13 @@ static void do_job_kill(uint64_t *frame)
     }
     if (j->state == JOB_DONE) {
         j->state = JOB_FREE;  /* 回収だけ */
+        gfx_fb_release_level(JOB_LEVEL_BASE + (int)(num - 1));
         gfx_window_close((int)num);
         frame[FRAME_A0] = 0;
         return;
     }
     level = JOB_LEVEL_BASE + (int)(num - 1);
+    gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
     clear_fds(fd_tables[level]);
     vm_pages_release(level);
     j->state = JOB_FREE;
@@ -2881,6 +2902,7 @@ static int do_syscall(uint64_t *frame)
          * 共にするので全部終わらせ、閉じ忘れた SD 書き込みが
          * あれば締めてから戻る (fd 自体の後始末は従来どおり
          * テーブルに残す) */
+        gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();
         flush_sd_fds(fd_table);
         user_exit_jump();  /* ここからは戻ってこない */
@@ -4109,6 +4131,83 @@ static int do_syscall(uint64_t *frame)
         }
         break;
     }
+    case SYS_FB_CLAIM:
+        /* a0 = 1 で表示の持ち主を宣言、0 で解放
+         * (WM 段2、doc/wm-design.md 案B)。仕様は
+         * doc/syscalls.md の 70 番 */
+        frame[FRAME_A0] = (uint64_t)gfx_fb_claim(
+            cur_level(), (int)frame[FRAME_A0]);
+        break;
+    case SYS_FB_FLUSH: {
+        /* a0 = バッファ先頭、a1 = ストライド (バイト)、
+         * a2 = x | (y<<16)、a3 = w | (h<<16)。
+         * 自分の画面バッファ (RGB565) の矩形を表示へ
+         * 送る (WM 段2)。仕様は doc/syscalls.md の 71 番。
+         * 画素列は 1 行ずつカーネルへ写してから送る
+         * (ユーザーメモリの検証と LCD 送出を同じ流れで
+         * やるため。全行の範囲を先に確かめて、途中で
+         * 失敗して半分だけ描かれる形を避ける) */
+        static unsigned char fb_row[320 * 2];
+        int level = cur_level();
+        uint64_t buf = frame[FRAME_A0];
+        uint64_t stride = frame[FRAME_A1];
+        int x = (int)(frame[FRAME_A2] & 0xFFFF);
+        int y = (int)(frame[FRAME_A2] >> 16);
+        int w = (int)(frame[FRAME_A3] & 0xFFFF);
+        int h = (int)(frame[FRAME_A3] >> 16);
+        int r, ok = 1;
+        uint64_t fnv = 14695981039346656037ULL;  /* FNV-1a 64bit */
+
+        if (gfx_fb_owner_level() != level) {
+            frame[FRAME_A0] = (uint64_t)-1;  /* 持ち主以外は送れない */
+            break;
+        }
+        if (stride < (uint64_t)w * 2) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        /* 画面でクリップする (はみ出しは捨てる) */
+        if (x >= gfx_screen_w() || y >= gfx_screen_h() ||
+            w == 0 || h == 0) {
+            frame[FRAME_A0] = 0;   /* 空の矩形は何もしない */
+            break;
+        }
+        if (w > gfx_screen_w() - x) {
+            w = gfx_screen_w() - x;
+        }
+        if (h > gfx_screen_h() - y) {
+            h = gfx_screen_h() - y;
+        }
+        for (r = 0; r < h && ok; r++) {
+            uint64_t va = buf + (uint64_t)(y + r) * stride +
+                          (uint64_t)x * 2;
+            if (!user_range_ok(va, (uint64_t)w * 2)) {
+                ok = 0;
+            }
+        }
+        if (!ok) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        for (r = 0; r < h; r++) {
+            uint64_t va = buf + (uint64_t)(y + r) * stride +
+                          (uint64_t)x * 2;
+            int i;
+            copy_from_user_bulk(fb_row, va, (uint64_t)w * 2);
+            for (i = 0; i < w * 2; i++) {
+                fnv ^= fb_row[i];
+                fnv *= 1099511628211ULL;
+            }
+#if BOARD_FEATURE_LCD
+            lcd_blit_rect((uint32_t)x, (uint32_t)(y + r),
+                          (uint32_t)w, 1,
+                          (const uint16_t *)fb_row);
+#endif
+        }
+        gfx_fb_flush_log(level, x, y, w, h, fnv);
+        frame[FRAME_A0] = 0;
+        break;
+    }
     default:
         kputs("trap: unknown syscall ");
         put_dec(num);
@@ -4270,6 +4369,7 @@ void trap_handler(uint64_t *frame, int from_user)
             resume_parent(frame, (uint64_t)-2);
             return;
         }
+        gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();  /* 根が落ちたらジョブも全部終わらせる */
         flush_sd_fds(fd_table);  /* 根のプログラムの書き込みも締める */
         user_exit_jump();  /* ここからは戻ってこない */

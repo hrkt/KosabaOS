@@ -36,6 +36,13 @@ void lcd_init(void);
 void lcd_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                    uint16_t color);
 
+/* 画素列 (RGB565、行優先、1 行 w 画素で h 行) を矩形へ
+ * そのまま送る。WM の画面バッファの flush (syscall 71、
+ * doc/wm-design.md 段2) 用で、行の間隔 (ストライド) の
+ * 吸収は呼び出し側が 1 行ずつ呼ぶ形で済ませる */
+void lcd_blit_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                   const uint16_t *pixels);
+
 /* 5x7 フォントで文字列を描く。1 文字の幅は 6*scale (5+余白 1)。
  * 対応する文字は A-Z、0-9、空白と ! + - . : / > (他は空白になる) */
 void lcd_draw_text(uint32_t x, uint32_t y, const char *s, uint32_t scale,

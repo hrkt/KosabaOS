@@ -91,6 +91,12 @@ ptr_prog_start:
     .incbin "ptr.elf"
 ptr_prog_end:
 
+    .globl wm_prog_start
+    .globl wm_prog_end
+wm_prog_start:
+    .incbin "wm.elf"
+wm_prog_end:
+
     .globl seek_prog_start
     .globl seek_prog_end
 seek_prog_start:

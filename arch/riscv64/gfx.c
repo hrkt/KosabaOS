@@ -49,6 +49,13 @@
 static int strip_runner = -1;
 static int full_runner = -1;
 
+/* 表示の持ち主 (WM、fb_claim 70)。level は exec の段・
+ * ジョブの段 (vm.h の台帳番号) で、-1 は持ち主なし。
+ * 持ち主が居る間、カーネル gfx の実描画は抑止される
+ * (画面は WM のバッファのもの。時計帯と LCD 端末は
+ * 止まる割り切り、doc/wm-design.md 段2) */
+static int fb_owner_level = -1;
+
 /* 帯を除いた高さ (帯の持ち主が居なければ全面) */
 static int client_h(void)
 {
@@ -158,6 +165,12 @@ static void log_color(uint32_t color)
 {
     lkputs(" color=");
     lk_hex16(color);
+    if (fb_owner_level >= 0) {
+        /* 実描画は抑止中 (WM が表示の持ち主)。virt の
+         * 検証でも抑止が効いていることが読めるよう、
+         * 要約行に印を残す */
+        lkputs(" (fb owned)");
+    }
     lkputc('\n');
 }
 
@@ -165,6 +178,9 @@ static void log_color(uint32_t color)
 
 static void draw_fill(int x, int y, int w, int h, uint32_t color)
 {
+    if (fb_owner_level >= 0) {
+        return;   /* 画面は WM のもの。カーネルは描かない */
+    }
 #if BOARD_FEATURE_LCD
     if (w > 0 && h > 0) {
         lcd_fill_rect((uint32_t)x, (uint32_t)y, (uint32_t)w,
@@ -254,10 +270,12 @@ void gfx_text(int runner, int x, int y, const char *s, int scale,
     lkput_dec((uint64_t)scale);
     log_color(color);
 #if BOARD_FEATURE_LCD
-    lcd_draw_text_clip((uint32_t)(cx + x), (uint32_t)(cy + y), s,
+    if (fb_owner_level < 0) {
+        lcd_draw_text_clip((uint32_t)(cx + x), (uint32_t)(cy + y), s,
                        (uint32_t)scale, (uint16_t)color,
                        (uint32_t)cx, (uint32_t)cy, (uint32_t)cw,
                        (uint32_t)ch);
+    }
 #else
     (void)cx;
     (void)cy;
@@ -364,6 +382,9 @@ static void draw_frame(int runner)
         }
     }
     disp[n] = '\0';
+    if (fb_owner_level >= 0) {
+        return;   /* 枠もタイトルも WM の画面には描かない */
+    }
     lcd_draw_text_clip((uint32_t)(x + 4), (uint32_t)(y + 3), disp, 1,
                        (uint16_t)tfg, (uint32_t)(x + BORDER),
                        (uint32_t)(y + BORDER),
@@ -532,6 +553,9 @@ void gfx_line(int runner, int x0, int y0, int x1, int y1,
     log_xy("x1", x1, "y1", y1);
     log_color(color);
 #if BOARD_FEATURE_LCD
+    if (fb_owner_level >= 0) {
+        return;   /* 抑止中 (上の log_color の印が記録) */
+    }
     /* Bresenham。点は内容領域の中だけを 1x1 で塗る */
     {
         int dx = x1 > x0 ? x1 - x0 : x0 - x1;
@@ -568,4 +592,94 @@ void gfx_line(int runner, int x0, int y0, int x1, int y1,
     (void)cw;
     (void)ch;
 #endif
+}
+
+/* --- 表示バッファの口 (WM 段2、syscall 70 / 71) --------------------
+ * バッファは WM 自身の private mmap で、カーネルは
+ * 「表示の持ち主は誰か」と「矩形を LCD へ送る」だけを
+ * 持つ (doc/wm-design.md 案B)。矩形の画素列の読み出しと
+ * LCD への行送出は trap.c 側 (ユーザーメモリの検証と
+ * 一緒にやるため) で、ここは持ち主の管理と klog 要約。
+ * 持ち主の間は上の draw_fill 等が実描画を抑止するので、
+ * 時計帯と LCD 端末は止まる (割り切り)。解放したら
+ * 窓枠を描き直し、時計や vtcon は自分の cadence で
+ * 中身を描き直す (レイアウト要求の変更と同じ前提) */
+
+int gfx_fb_owner_level(void)
+{
+    return fb_owner_level;
+}
+
+static void fb_release_common(int level, const char *how)
+{
+    fb_owner_level = -1;
+    lkputs("gfx: fb release level=");
+    lkput_dec((uint64_t)level);
+    lkputs(" (");
+    lkputs(how);
+    lkputs(")\n");
+    /* 画面がカーネル gfx に戻る。枠とタイトルだけでも
+     * 描き直しておく (中身は各走者が描き直す) */
+    gfx_desktop_repaint();
+}
+
+int gfx_fb_claim(int level, int on)
+{
+    if (on == 1) {
+        if (fb_owner_level >= 0 && fb_owner_level != level) {
+            lkputs("gfx: fb claim denied level=");
+            lkput_dec((uint64_t)level);
+            lkputs(" owner=");
+            lkput_dec((uint64_t)fb_owner_level);
+            lkputc('\n');
+            return -1;
+        }
+        if (fb_owner_level != level) {
+            fb_owner_level = level;
+            lkputs("gfx: fb claim level=");
+            lkput_dec((uint64_t)level);
+            lkputc('\n');
+        }
+        return 0;
+    }
+    if (on == 0) {
+        if (fb_owner_level != level) {
+            return -1;   /* 持っていない者の解放は受けない */
+        }
+        fb_release_common(level, "claim off");
+        return 0;
+    }
+    return -1;
+}
+
+/* 持ち主のプログラムが終わったときの自動解放。
+ * trap.c の終了経路 (exec の子終了・ジョブ終了・
+ * 強制終了・セッション終了) から呼ばれる。持ち主で
+ * なければ何もしない */
+void gfx_fb_release_level(int level)
+{
+    if (fb_owner_level == level) {
+        fb_release_common(level, "exit");
+    }
+}
+
+/* fb_flush (71) の klog 要約。virt では実送出の代わりに
+ * この行が検証の証拠になり、LCD のある環境でも同じ行が
+ * 残る (gfx の他の要約行と同じ流儀)。fnv はクリップ後の
+ * 矩形の画素列 (行優先、RGB565 のバイト列) の
+ * FNV-1a 64bit */
+void gfx_fb_flush_log(int level, int x, int y, int w, int h,
+                      uint64_t fnv)
+{
+    int i;
+    lkputs("gfx: fb flush level=");
+    lkput_dec((uint64_t)level);
+    log_xy("x", x, "y", y);
+    log_xy("w", w, "h", h);
+    lkputs(" fnv=");
+    for (i = 60; i >= 0; i -= 4) {
+        int d = (int)((fnv >> i) & 0xF);
+        lkputc((char)(d < 10 ? '0' + d : 'a' + (d - 10)));
+    }
+    lkputc('\n');
 }
