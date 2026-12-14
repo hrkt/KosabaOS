@@ -18,9 +18,12 @@
  * close 時)」で、FAT の変更はキャッシュに溜めてから
  * 全面へ書き戻す。
  *
- * 読みは位置指定 (fat_read_at) に統一し、開いたファイルの
- * 状態は {先頭クラスタ, サイズ} だけ。キャッシュは FAT 用
- * 1 セクタと部分読み用のバウンス 1 セクタだけ。
+ * 読みは位置指定 (fat_read_at) に統一する。開いたファイル
+ * の状態は {先頭クラスタ, サイズ} に加えて、読み位置の
+ * クラスタのキャッシュを持つ (鎖を毎回先頭からたどると
+ * 逐次読みが位置に比例して遅くなるため。fat.h 参照)。
+ * それ以外のキャッシュは FAT 用 1 セクタと部分読み用の
+ * バウンス 1 セクタだけ。
  */
 
 #include <stdint.h>
@@ -205,30 +208,46 @@ static uint32_t fat_next(uint32_t cluster)
 
 /* 鎖をたどって pos から n バイト読む。limit はファイルの
  * サイズ (ディレクトリは「鎖の終わりまで」として大きな値を
- * 渡す)。読みはセクタ単位で、端数だけバウンスを経由する */
+ * 渡す)。読みはセクタ単位で、端数だけバウンスを経由する。
+ * cache があれば読み位置のキャッシュ (fat.h) を使う:
+ * 目標がキャッシュ位置以降ならそこから前方だけたどり、
+ * 読み終わった位置のクラスタを覚え直す。ディレクトリ
+ * 読みなどは cache に 0 を渡し、従来どおり先頭からたどる */
 static uint64_t chain_read(uint32_t first_cluster, uint64_t pos,
                            unsigned char *dst, uint64_t n,
-                           uint64_t limit)
+                           uint64_t limit, struct fat_file *cache)
 {
     uint64_t cluster_bytes = (uint64_t)sec_per_cluster * SECTOR;
     uint64_t done = 0;
-    uint32_t cluster = first_cluster;
-    uint64_t idx, guard = total_clusters + 2;
+    uint32_t cluster;
+    uint64_t idx, target, guard = total_clusters + 2;
 
-    if (pos >= limit) {
+    if (pos >= limit || n == 0) {
         return 0;
     }
     if (n > limit - pos) {
         n = limit - pos;
     }
-    /* pos が属するクラスタまで鎖を進める */
-    idx = pos / cluster_bytes;
-    while (idx > 0) {
+    /* pos が属するクラスタまで鎖を進める。キャッシュが
+     * 目標以前を指していれば、そこから前方だけたどる */
+    target = pos / cluster_bytes;
+    if (cache != 0 && cache->read_cache_valid &&
+        cache->read_index <= target) {
+        cluster = cache->read_cluster;
+        idx = cache->read_index;
+    } else {
+        cluster = first_cluster;
+        idx = 0;
+    }
+    while (idx < target) {
         if (cluster < 2 || cluster >= 0x0FFFFFF8 || guard-- == 0) {
+            if (cache != 0) {
+                cache->read_cache_valid = 0;
+            }
             return 0;
         }
         cluster = fat_next(cluster);
-        idx--;
+        idx++;
     }
     while (done < n) {
         uint64_t in_cluster = (pos + done) % cluster_bytes;
@@ -260,9 +279,39 @@ static uint64_t chain_read(uint32_t first_cluster, uint64_t pos,
         done += chunk;
         if ((pos + done) % cluster_bytes == 0 && done < n) {
             cluster = fat_next(cluster);
+            idx++;
             if (guard-- == 0) {
                 break;  /* 鎖が循環していたら諦める */
             }
+        }
+    }
+    if (cache != 0) {
+        uint64_t next_pos = pos + done;
+
+        if (done == n && next_pos < limit &&
+            cluster >= 2 && cluster < 0x0FFFFFF8) {
+            /* 次に読む位置のクラスタを覚える。クラスタ
+             * 境界ちょうどで終わったときは次のクラスタを
+             * 1 段だけ先読みする (逐次読みの次回が
+             * たどり直し無しで済む) */
+            if (next_pos % cluster_bytes == 0) {
+                uint32_t next = fat_next(cluster);
+                if (next >= 2 && next < 0x0FFFFFF8) {
+                    cache->read_cluster = next;
+                    cache->read_index = idx + 1;
+                    cache->read_cache_valid = 1;
+                } else {
+                    cache->read_cache_valid = 0;
+                }
+            } else {
+                cache->read_cluster = cluster;
+                cache->read_index = idx;
+                cache->read_cache_valid = 1;
+            }
+        } else {
+            /* EOF まで読んだ、鎖が途中で終わった、読みが
+             * 失敗した等。次の読みは先頭からたどり直す */
+            cache->read_cache_valid = 0;
         }
     }
     return done;
@@ -458,7 +507,7 @@ static int find_in_dir2(uint32_t dir_cluster, const char name83[11],
         int i, same = 1;
         uint64_t cur = pos;
         if (chain_read(dir_cluster, pos, e, 32,
-                       0xFFFFFFFFFFFFFFFFULL) < 32) {
+                       0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
             return -1;  /* 鎖の終わりまで無かった */
         }
         pos += 32;
@@ -597,6 +646,9 @@ int fat_find(const char *path, struct fat_file *out)
             out->capacity = 0;
             out->has_dir = 1;
             out->dirty = 0;
+            out->read_cluster = 0;
+            out->read_index = 0;
+            out->read_cache_valid = 0;
             return 0;
         }
         if (!e.is_dir) {
@@ -610,7 +662,7 @@ int fat_find(const char *path, struct fat_file *out)
 uint64_t fat_read_at(struct fat_file *f, uint64_t pos,
                      unsigned char *dst, uint64_t n)
 {
-    return chain_read(f->first_cluster, pos, dst, n, f->size);
+    return chain_read(f->first_cluster, pos, dst, n, f->size, f);
 }
 
 int fat_list(const char *dir_path, int index, char *name,
@@ -630,7 +682,7 @@ int fat_list(const char *dir_path, int index, char *name,
     for (;;) {
         int i, n = 0;
         if (chain_read(dir_cluster, pos, e, 32,
-                       0xFFFFFFFFFFFFFFFFULL) < 32) {
+                       0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
             return 0;
         }
         pos += 32;
@@ -734,7 +786,7 @@ static int entry_read(uint32_t dir_cluster, uint64_t off,
                       unsigned char e[32])
 {
     return chain_read(dir_cluster, off, e, 32,
-                      0xFFFFFFFFFFFFFFFFULL) == 32 ? 0 : -1;
+                      0xFFFFFFFFFFFFFFFFULL, 0) == 32 ? 0 : -1;
 }
 
 static int entry_write(uint32_t dir_cluster, uint64_t off,
@@ -886,7 +938,7 @@ static int find_free_slot(uint32_t dir_cluster, uint64_t *off_out)
 
     for (;;) {
         if (chain_read(dir_cluster, pos, e, 32,
-                       0xFFFFFFFFFFFFFFFFULL) < 32) {
+                       0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
             *off_out = pos;
             return 1;  /* 鎖の終わり = 満杯 */
         }
@@ -1017,6 +1069,9 @@ int fat_create(const char *path, struct fat_file *out, int append)
         out->capacity = 0;
         out->has_dir = 1;
         out->dirty = 0;
+        out->read_cluster = 0;
+        out->read_index = 0;
+        out->read_cache_valid = 0;
         return 0;
     }
     if (r == 0) {
@@ -1054,6 +1109,9 @@ int fat_create(const char *path, struct fat_file *out, int append)
     out->capacity = 0;
     out->has_dir = 1;
     out->dirty = 0;
+    out->read_cluster = 0;
+    out->read_index = 0;
+    out->read_cache_valid = 0;
     return 0;
 }
 
@@ -1086,6 +1144,9 @@ uint64_t fat_write_at(struct fat_file *f, uint64_t pos,
     if (!f->has_dir || fat_ensure_mounted() != 0 || n == 0) {
         return 0;
     }
+    /* 鎖が伸びる・中身が変わるので読みキャッシュは捨てる
+     * (書き込み用 fd からは読めない現行でも、防御として) */
+    f->read_cache_valid = 0;
     if (f->capacity == 0 && f->first_cluster != 0) {
         /* 作成を経ていないファイル (防御): 鎖を数え直す */
         uint64_t cnt = 0;
@@ -1145,6 +1206,7 @@ int fat_close_write(struct fat_file *f)
     if (!f->has_dir) {
         return -1;
     }
+    f->read_cache_valid = 0;  /* 確定のついでに捨てる */
     if (!f->dirty) {
         return 0;  /* 書き戻すものが無い */
     }
@@ -1243,7 +1305,7 @@ int fat_rmdir(const char *path)
     for (;;) {
         unsigned char chk[32];
         if (chain_read(e.first_cluster, pos, chk, 32,
-                       0xFFFFFFFFFFFFFFFFULL) < 32) {
+                       0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
             break;  /* 鎖の終わりまで見た */
         }
         pos += 32;

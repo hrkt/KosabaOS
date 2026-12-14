@@ -120,6 +120,12 @@ uux_prog_start:
     .incbin "uux.elf"
 uux_prog_end:
 
+    .globl fattest_prog_start
+    .globl fattest_prog_end
+fattest_prog_start:
+    .incbin "fattest.elf"
+fattest_prog_end:
+
     .globl oled_prog_start
     .globl oled_prog_end
 oled_prog_start:

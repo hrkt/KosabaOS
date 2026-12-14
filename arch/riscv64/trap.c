@@ -468,10 +468,13 @@ static void fd_table_init(void)
 
 /* fd エントリの複製 (dup2 と exec/job_run の引き継ぎ用)。
  * エントリのコピーなので読み書き位置は共有されず、それぞれ
- * 独立に進む。SD の書き込み用ファイルでは、目録への
- * 書き戻し (fat_close_write) の担当を複製先へ移す:
- * 複製元の dirty を落として、二重確定を防ぐ
- * (doc/syscalls.md の標準 fd の節) */
+ * 独立に進む。SD の読み位置キャッシュ (fat.h) もそのまま
+ * 写るが、位置やサイズと同じ複写時点の写しで、鎖の前半は
+ * 追記・上書きでは動かないため問題にならない。SD の
+ * 書き込み用ファイルでは、目録への書き戻し
+ * (fat_close_write) の担当を複製先へ移す: 複製元の dirty
+ * を落として、二重確定を防ぐ (doc/syscalls.md の標準 fd
+ * の節) */
 static void fd_copy_entry(struct fd_entry *dst, struct fd_entry *src)
 {
     *dst = *src;
