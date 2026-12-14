@@ -30,6 +30,19 @@ int gfx_screen_h(void);
  * runner は呼び出し元の走者番号 (0 = 前面、1〜 = ジョブ) */
 int gfx_info(int runner, uint32_t out[4]);  /* out: 画面 w/h, 窓の内容 w/h */
 int gfx_layout(int runner, int mode);  /* 51: 0 = 解放、1 = 帯、2 = 全画面 */
+
+/* 表示バッファの口 (WM 段2、doc/wm-design.md 案B)。
+ * バッファ自体は WM の private mmap で、カーネルは
+ * 表示の持ち主の宣言 (70 fb_claim) と矩形送出の記録
+ * (71 fb_flush) だけを持つ。持ち主は exec の段・
+ * ジョブの段を表す level で区別する (前面の親子や
+ * ジョブ同士を取り違えないため)。持ち主の間、
+ * カーネル gfx の実描画は抑止される */
+int gfx_fb_claim(int level, int on);   /* 70: 1 = 宣言、0 = 解放 */
+int gfx_fb_owner_level(void);          /* 持ち主の level、無ければ -1 */
+void gfx_fb_release_level(int level);  /* 終了・強制終了時の自動解放 */
+void gfx_fb_flush_log(int level, int x, int y, int w, int h,
+                      uint64_t fnv);   /* 71 の klog 要約行 */
 int gfx_strip_runner(void);  /* 帯の窓の持ち主 (無ければ -1) */
 void gfx_clear(int runner, uint32_t color);
 void gfx_rect(int runner, int x, int y, int w, int h, uint32_t color);

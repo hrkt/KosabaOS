@@ -190,6 +190,32 @@ void lcd_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t colo
     SPI_SSIENR = 0;
 }
 
+void lcd_blit_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                   const uint16_t *pixels) {
+    if (w == 0 || h == 0) return;
+    st7789_set_window(x, y, x + w - 1, y + h - 1);
+    /* lcd_fill_rect と同じ連続ストリームで、画素列を
+     * そのまま流す (SPI ポーリング。DMA 化は将来の余地) */
+    gpiohs_out(PIN_DC, 1);
+    spi_init_octal(16);
+    spi_non_standard(0, 16);
+    SPI_SSIENR = 1;
+    SPI_SER = 1u << 3;
+    uint32_t n = w * h;
+    uint32_t i = 0;
+    while (i < n) {
+        uint32_t room = 32 - SPI_TXFLR;
+        while (room-- && i < n) {
+            SPI_DR = pixels[i];
+            i++;
+        }
+    }
+    while ((SPI_SR & 0x05) != 0x04) {
+    }
+    SPI_SER = 0;
+    SPI_SSIENR = 0;
+}
+
 /* ---- 5x7 フォント ----
  * 列バイトの並び: 1 文字 = 5 バイト (左の列から)、各バイトの
  * bit0 が最下行、bit6 が最上行。表は行文字列から機械生成し、
