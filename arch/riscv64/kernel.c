@@ -30,6 +30,7 @@
 #include "saver.h"  /* 入力活動の記録とキー待ちの申告 */
 #include "input.h"  /* 入力の振り分け (デバイスフレームの横取り) */
 #include "bridge.h" /* ホストブリッジのプローブ (Wasm デモ連携) */
+#include "version.h" /* カーネルのバージョン文字列 */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"  /* ボード付属 LCD へのステータス表示 (k210 のみ) */
 
@@ -271,6 +272,14 @@ void kmain(void)
     }
 #endif
     kputs("hello from KosabaOS " BOARD_HELLO_SUFFIX "\n");
+
+    /* どの版のカーネルか 1 行残す (実機・Wasm デモで
+     * 焼けている版を確かめるため)。kputs なので klog にも
+     * 残り、dmesg で読み返せる。ブート後は uname.elf が
+     * kernel_version syscall (35) で同じ文字列を出す */
+    kputs("version: KosabaOS ");
+    kputs(KERNEL_VERSION);
+    kputs("\n");
 
     /* 壁時計の状態を 1 行残す (doc/time.md)。
      * k210 ではこの最初の読みが RTC の遅延初期化を兼ねる */

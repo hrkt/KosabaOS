@@ -70,6 +70,9 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o mmaptest.elf mmaptest.c
 # uux はホストブリッジ (syscall 59) の利用者 (シナリオ BD、doc/host-bridge-design.md)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uux.elf uux.c
+# uname はカーネルのバージョンを出す小さいコマンド
+# (kernel_version syscall 35、シナリオ BH)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uname.elf uname.c
 # fattest は FAT 読み位置キャッシュの検証用 (シナリオ BF)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o fattest.elf fattest.c
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o oled.elf oled.c
@@ -244,7 +247,31 @@ if [ "$BOARD" = virt ]; then
     python3 make_sd_image.py sd.img $SD_FILES
 fi
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c
+# カーネルのバージョン文字列 (version.h)。git の短い
+# ハッシュを基本に、作業ツリーが汚れていれば -dirty を
+# 付ける。git describe --dirty は追跡ファイルの変更だけ
+# 見るので、未追跡の新規ソースも汚れとして数えるよう
+# git status --porcelain でも確かめる (ビルド成果物は
+# gitignore 済みなので汚れにならない)。git が無い・
+# リポジトリでない環境では
+# unknown になり、ビルドは壊れない。環境変数
+# KERNEL_VERSION で明示もできる (再現ビルド用)。
+# 生成ヘッダにしないのは、ハッシュが変わるたびに差分や
+# 再ビルド判定を乱さないため
+if [ -z "${KERNEL_VERSION:-}" ]; then
+    KERNEL_VERSION=$(git describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
+    case "$KERNEL_VERSION" in
+        unknown|*-dirty) ;;
+        *)
+            if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+                KERNEL_VERSION="$KERNEL_VERSION-dirty"
+            fi
+            ;;
+    esac
+fi
+echo "build: KERNEL_VERSION=$KERNEL_VERSION"
+
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
