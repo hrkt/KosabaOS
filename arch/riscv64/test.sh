@@ -62,6 +62,13 @@ if [ ! -f recv/recv.elf ]; then
     recv_have=0
 fi
 
+# fnv (シナリオ BG) の素材。fnv/build-fnv.sh の成果物が
+# あるときだけ BG が有効になる (AL と同じ扱い)
+fnv_have=1
+if [ ! -f fnv/fnv.elf ]; then
+    fnv_have=0
+fi
+
 echo "== build == (takes a few seconds; QEMU runs make Ctrl-C"
 echo "   ineffective while they run -- Ctrl-A x ends that QEMU)"
 if ! (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1; then
@@ -2171,6 +2178,48 @@ case "$out" in
     *"fattest FAIL"*) echo "  unexpected: fattest FAIL"; rc=1 ;;
 esac
 report "BF FAT read position cache (fattest)" $rc
+
+echo "== scenario BG: fnv command (fnv.elf) =="
+# fnv.elf がファイルの FNV-1a-64 とサイズを出す。期待値は
+# hello.txt の中身 (fs.c の固定文字列、82 バイト) から
+# ホスト側で独立に計算したもの。複数ファイル指定、存在
+# しないファイル (エラー行 + 終了ステータス 1)、引数なし
+# (usage + 終了ステータス 2) も見る。Nish は終了ステータス
+# が 0 でないときだけ "run: exit status N" を出す
+if [ "$fnv_have" -eq 1 ]; then
+    drive test-bg.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run fnv.elf hello.txt hello.txt\n
+wait fnv=fd855bfc24090793 size=82 hello.txt
+wait nish>
+send run fnv.elf no-such.txt\n
+wait fnv: cannot open no-such.txt
+wait run: exit status 1
+wait nish>
+send run fnv.elf\n
+wait usage: fnv <path> [path ...]
+wait run: exit status 2
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+    out=$(strip_ticks < test-bg.log)
+    rc=0
+    check_order "$out" "Nish, the KosabaOS shell" \
+        "fnv=fd855bfc24090793 size=82 hello.txt" \
+        "fnv=fd855bfc24090793 size=82 hello.txt" \
+        "fnv: cannot open no-such.txt" \
+        "run: exit status 1" \
+        "usage: fnv <path> [path ...]" \
+        "run: exit status 2" \
+        "[kernel] back from user program" || rc=1
+    report "BG fnv command (fnv.elf)" $rc
+else
+    echo "SKIP: BG (no fnv materials)"
+fi
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

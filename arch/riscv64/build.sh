@@ -157,6 +157,19 @@ if [ -f recv/recv.elf ]; then
     echo "build: recv materials embedded"
 fi
 
+# fnv (ファイルの FNV-1a-64 を出すコマンド) の素材。
+# IwaC 製で、ビルドは fnv/build-fnv.sh が担う。recv と
+# 同じ流儀で、成果物 (fnv/fnv.elf) があるときだけ
+# 写して取り込む (無いときは test.sh のシナリオ BG が
+# SKIP になる)
+FNV_DEFINE=""
+rm -f fnv.elf
+if [ -f fnv/fnv.elf ]; then
+    cp fnv/fnv.elf fnv.elf
+    FNV_DEFINE=-DFNV_EMBED
+    echo "build: fnv materials embedded"
+fi
+
 # karei (シンセ音源アプリ、doc/karei-design.md) の素材。
 # IwaC 製で、ビルドは karei/build-karei.sh が担う。
 # nami と同じ流儀で、成果物 (karei/karei.elf) があるとき
@@ -231,7 +244,7 @@ if [ "$BOARD" = virt ]; then
     python3 make_sd_image.py sd.img $SD_FILES
 fi
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
