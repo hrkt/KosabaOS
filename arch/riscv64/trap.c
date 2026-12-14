@@ -1413,7 +1413,7 @@ static int jobs_any_active_except_residents(void)
         if (strip >= 1 && i == strip - 1) {
             continue;
         }
-        if (str_eq(jobs[i].name, "vtcon")) {
+        if (str_eq(jobs[i].name, "/sbin/vtcon")) {
             continue;
         }
         return 1;

@@ -630,115 +630,127 @@ void fs_init(void)
         block_next[i] = BLOCK_FREE;
     }
 
+    /* 埋め込みプログラムの配置 (2026-12-15): ルートに
+     * 全部並べると ls が 40 行を超えて見通しが悪いので、
+     * Unix の流儀で分ける。/bin は普段使うコマンドと
+     * アプリ (Nish の検索経路は cwd → /bin → /sd)、
+     * /sbin は起動・常駐系 (カーネルと getty が名前で
+     * 起こす)、/test はテスト・確認用とその素材。
+     * ルートに残るのは hello.txt と、固定マウントの
+     * dev/ sd/ を加えたディレクトリだけになる。
+     * 登録順がそのまま ls の並びになる */
     fs_add("hello.txt", (const unsigned char *)hello,
            sizeof(hello) - 1, FS_MODE_FILE);
-    fs_add("uprog", user_prog_start, elf_size, FS_MODE_EXEC);
-    fs_add("nish", nish_prog_start,
+    fs_mkdir("bin");
+    fs_mkdir("sbin");
+    fs_mkdir("test");
+    fs_add("sbin/uprog", user_prog_start, elf_size, FS_MODE_EXEC);
+    fs_add("bin/nish", nish_prog_start,
            (uint64_t)(nish_prog_end - nish_prog_start), FS_MODE_EXEC);
-    fs_add("chain", chain_prog_start,
+    fs_add("test/chain", chain_prog_start,
            (uint64_t)(chain_prog_end - chain_prog_start), FS_MODE_EXEC);
-    fs_add("eat", eat_prog_start,
+    fs_add("test/eat", eat_prog_start,
            (uint64_t)(eat_prog_end - eat_prog_start), FS_MODE_EXEC);
-    fs_add("uptime", uptime_prog_start,
+    fs_add("bin/uptime", uptime_prog_start,
            (uint64_t)(uptime_prog_end - uptime_prog_start), FS_MODE_EXEC);
-    fs_add("perf", perf_prog_start,
+    fs_add("bin/perf", perf_prog_start,
            (uint64_t)(perf_prog_end - perf_prog_start), FS_MODE_EXEC);
-    fs_add("ima", ima_prog_start,
+    fs_add("bin/ima", ima_prog_start,
            (uint64_t)(ima_prog_end - ima_prog_start), FS_MODE_EXEC);
-    fs_add("clock", clock_prog_start,
+    fs_add("sbin/clock", clock_prog_start,
            (uint64_t)(clock_prog_end - clock_prog_start), FS_MODE_EXEC);
-    fs_add("saver", saver_prog_start,
+    fs_add("sbin/saver", saver_prog_start,
            (uint64_t)(saver_prog_end - saver_prog_start), FS_MODE_EXEC);
-    fs_add("getty", getty_prog_start,
+    fs_add("sbin/getty", getty_prog_start,
            (uint64_t)(getty_prog_end - getty_prog_start), FS_MODE_EXEC);
-    fs_add("vtcon", vtcon_prog_start,
+    fs_add("sbin/vtcon", vtcon_prog_start,
            (uint64_t)(vtcon_prog_end - vtcon_prog_start), FS_MODE_EXEC);
-    fs_add("oledcon", oledcon_prog_start,
+    fs_add("sbin/oledcon", oledcon_prog_start,
            (uint64_t)(oledcon_prog_end - oledcon_prog_start), FS_MODE_EXEC);
-    fs_add("ed", ed_prog_start,
+    fs_add("bin/ed", ed_prog_start,
            (uint64_t)(ed_prog_end - ed_prog_start), FS_MODE_EXEC);
-    fs_add("ptr", ptr_prog_start,
+    fs_add("bin/ptr", ptr_prog_start,
            (uint64_t)(ptr_prog_end - ptr_prog_start), FS_MODE_EXEC);
-    fs_add("wm", wm_prog_start,
+    fs_add("bin/wm", wm_prog_start,
            (uint64_t)(wm_prog_end - wm_prog_start), FS_MODE_EXEC);
-    fs_add("seek", seek_prog_start,
+    fs_add("test/seek", seek_prog_start,
            (uint64_t)(seek_prog_end - seek_prog_start), FS_MODE_EXEC);
-    fs_add("fdtest", fdtest_prog_start,
+    fs_add("test/fdtest", fdtest_prog_start,
            (uint64_t)(fdtest_prog_end - fdtest_prog_start), FS_MODE_EXEC);
-    fs_add("redirtest", redirtest_prog_start,
+    fs_add("test/redirtest", redirtest_prog_start,
            (uint64_t)(redirtest_prog_end - redirtest_prog_start), FS_MODE_EXEC);
-    fs_add("devtest", devtest_prog_start,
+    fs_add("test/devtest", devtest_prog_start,
            (uint64_t)(devtest_prog_end - devtest_prog_start), FS_MODE_EXEC);
-    fs_add("mmaptest", mmaptest_prog_start,
+    fs_add("test/mmaptest", mmaptest_prog_start,
            (uint64_t)(mmaptest_prog_end - mmaptest_prog_start), FS_MODE_EXEC);
-    fs_add("uux", uux_prog_start,
+    fs_add("bin/uux", uux_prog_start,
            (uint64_t)(uux_prog_end - uux_prog_start), FS_MODE_EXEC);
-    fs_add("uname", uname_prog_start,
+    fs_add("bin/uname", uname_prog_start,
            (uint64_t)(uname_prog_end - uname_prog_start), FS_MODE_EXEC);
-    fs_add("fattest", fattest_prog_start,
+    fs_add("test/fattest", fattest_prog_start,
            (uint64_t)(fattest_prog_end - fattest_prog_start), FS_MODE_EXEC);
-    fs_add("oled", oled_prog_start,
+    fs_add("bin/oled", oled_prog_start,
            (uint64_t)(oled_prog_end - oled_prog_start), FS_MODE_EXEC);
-    fs_add("vol", vol_prog_start,
+    fs_add("bin/vol", vol_prog_start,
            (uint64_t)(vol_prog_end - vol_prog_start), FS_MODE_EXEC);
-    fs_add("misalign", misalign_prog_start,
+    fs_add("test/misalign", misalign_prog_start,
            (uint64_t)(misalign_prog_end - misalign_prog_start), FS_MODE_EXEC);
-    fs_add("badinsn", badinsn_prog_start,
+    fs_add("test/badinsn", badinsn_prog_start,
            (uint64_t)(badinsn_prog_end - badinsn_prog_start), FS_MODE_EXEC);
-    fs_add("atest", atest_prog_start,
+    fs_add("test/atest", atest_prog_start,
            (uint64_t)(atest_prog_end - atest_prog_start), FS_MODE_EXEC);
-    fs_add("fptest", fptest_prog_start,
+    fs_add("test/fptest", fptest_prog_start,
            (uint64_t)(fptest_prog_end - fptest_prog_start), FS_MODE_EXEC);
-    fs_add("tone", tone_prog_start,
+    fs_add("test/tone", tone_prog_start,
            (uint64_t)(tone_prog_end - tone_prog_start), FS_MODE_EXEC);
-    fs_add("slow", slow_prog_start,
+    fs_add("test/slow", slow_prog_start,
            (uint64_t)(slow_prog_end - slow_prog_start), FS_MODE_EXEC);
-    fs_add("crash", crash_prog_start,
+    fs_add("test/crash", crash_prog_start,
            (uint64_t)(crash_prog_end - crash_prog_start), FS_MODE_EXEC);
-    fs_add("nap", nap_prog_start,
+    fs_add("test/nap", nap_prog_start,
            (uint64_t)(nap_prog_end - nap_prog_start), FS_MODE_EXEC);
-    fs_add("keywait", keywait_prog_start,
+    fs_add("test/keywait", keywait_prog_start,
            (uint64_t)(keywait_prog_end - keywait_prog_start), FS_MODE_EXEC);
-    fs_add("top", top_prog_start,
+    fs_add("bin/top", top_prog_start,
            (uint64_t)(top_prog_end - top_prog_start), FS_MODE_EXEC);
-    fs_add("copy", copy_prog_start,
+    fs_add("bin/copy", copy_prog_start,
            (uint64_t)(copy_prog_end - copy_prog_start), FS_MODE_EXEC);
-    fs_add("gdemo", gdemo_prog_start,
+    fs_add("test/gdemo", gdemo_prog_start,
            (uint64_t)(gdemo_prog_end - gdemo_prog_start), FS_MODE_EXEC);
-    fs_add("gjob", gjob_prog_start,
+    fs_add("test/gjob", gjob_prog_start,
            (uint64_t)(gjob_prog_end - gjob_prog_start), FS_MODE_EXEC);
 #ifdef RECV_EMBED
-    fs_add("recv", recv_prog_start,
+    fs_add("bin/recv", recv_prog_start,
            (uint64_t)(recv_prog_end - recv_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef FNV_EMBED
-    fs_add("fnv", fnv_prog_start,
+    fs_add("bin/fnv", fnv_prog_start,
            (uint64_t)(fnv_prog_end - fnv_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef KAREI_EMBED
     /* karei はコマンド名そのもの (実行ビットで表す流儀。
      * 他の埋め込みプログラムも拡張子なしにそろえた) */
-    fs_add("karei", karei_prog_start,
+    fs_add("bin/karei", karei_prog_start,
            (uint64_t)(karei_prog_end - karei_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef SMFPLAY_EMBED
     /* smfplay もコマンド名そのもので登録 */
-    fs_add("smfplay", smfplay_prog_start,
+    fs_add("bin/smfplay", smfplay_prog_start,
            (uint64_t)(smfplay_prog_end - smfplay_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef NAMI_EMBED
     /* nami はコマンド名そのもの (doc/nami-design.md) */
-    fs_add("nami", nami_prog_start,
+    fs_add("bin/nami", nami_prog_start,
            (uint64_t)(nami_prog_end - nami_prog_start), FS_MODE_EXEC);
-    fs_add("wavgen", wavgen_prog_start,
+    fs_add("test/wavgen", wavgen_prog_start,
            (uint64_t)(wavgen_prog_end - wavgen_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef IKESU_EMBED
-    fs_add("ikesu", ikesu_prog_start,
+    fs_add("bin/ikesu", ikesu_prog_start,
            (uint64_t)(ikesu_prog_end - ikesu_prog_start), FS_MODE_EXEC);
-    fs_add("player.wasm", player_wasm_start,
+    fs_add("test/player.wasm", player_wasm_start,
            (uint64_t)(player_wasm_end - player_wasm_start), FS_MODE_FILE);
-    fs_add("test.mp3", test_mp3_start,
+    fs_add("test/test.mp3", test_mp3_start,
            (uint64_t)(test_mp3_end - test_mp3_start), FS_MODE_FILE);
 #endif
 }

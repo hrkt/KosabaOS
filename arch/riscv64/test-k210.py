@@ -139,28 +139,28 @@ def main():
            and expect("nish>", 5000, cursor=boot_cursor))
 
     print("== scenario K2: ls / cat ==")
-    ok = command("ls", "nish\\.elf")
+    ok = command("ls /bin", "nish\\*")
     ok = command("cat hello.txt",
                  "Hello from the KosabaOS RAM filesystem\\.") and ok
     report("K2 ls / cat", ok)
 
-    print("== scenario K3: run uprog.elf ==")
+    print("== scenario K3: run /sbin/uprog.elf ==")
     # 挨拶と probe はほぼ同時に出る。カーソルは送信前に 1 回だけ
     # 取り、両方の expect で使い回す (途中で取り直すと、もう
     # 出てしまった probe を見逃す)
     cur = log_total()
-    send_chunked("run uprog.elf")
+    send_chunked("run /sbin/uprog.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("hello from user mode!", 10000, cursor=cur)
     ok = expect("data probe: 8 x", 5000, cursor=cur) and ok
     cur = log_total()
     send_chunked("q")
     ok = expect("nish>", 8000, cursor=cur) and ok
-    report("K3 run uprog.elf (exec + data probe)", ok)
+    report("K3 run /sbin/uprog.elf (exec + data probe)", ok)
 
     print("== scenario K4: run failure (regression) ==")
     ok = command("run nosuch.elf", "run: cannot start")
-    ok = command("ls", "nish\\.elf") and ok
+    ok = command("ls /bin", "nish\\*") and ok
     report("K4 run failure keeps the shell alive", ok)
 
     print("== scenario K5: write + cat + rm ==")
@@ -175,7 +175,7 @@ def main():
     # 「無し」で返り、シェルが生き続けること
     # (SD が読めない状態でも同じ経路で -1 になる)
     ok = command("cat /sd/NOSUCH.TXT", "cat: no such file")
-    ok = command("ls", "nish\\.elf") and ok
+    ok = command("ls /bin", "nish\\*") and ok
     report("K7 /sd failure keeps the shell alive", ok)
 
     print("== scenario K8: fs stage 4 (directories + cwd) ==")
@@ -200,7 +200,7 @@ def main():
     # 読めること。burn はスタックの fault 伸長 (ドラフト仕様の
     # アクセスフォルト経由) の確認も兼ねる
     cur = log_total()
-    send_chunked("run chain.elf 3")
+    send_chunked("run /test/chain.elf 3")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("chain 0 start", 10000, cursor=cur)
     ok = expect("burn=4160", 5000, cursor=cur) and ok
@@ -218,7 +218,7 @@ def main():
     # 2 回目の dmesg での一致は「ログからの読み返し」を
     # 意味する
     ok = command("dmesg", "page: pool total [0-9]+, free [0-9]+")
-    ok = command("run chain.elf deep 25", "deep denied",
+    ok = command("run /test/chain.elf deep 25", "deep denied",
                  timeout_ms=15000) and ok
     ok = command("dmesg", "exec: denied, depth limit") and ok
     report("K10 kernel log (dmesg: boot records + exec denial)", ok)
@@ -233,7 +233,7 @@ def main():
     # なく、失敗のあとに dmesg で読み返せることを確認
     # する (カーソル方式なので、一致はログ側の記録を
     # 意味する)
-    ok = command("run eat.elf 12", "eat: exec failed",
+    ok = command("run /test/eat.elf 12", "eat: exec failed",
                  timeout_ms=20000)
     ok = command("dmesg", "out of pages.*pool free 0") and ok
     report("K11 pool exhaustion logged (eat.elf + dmesg)", ok)
@@ -303,7 +303,7 @@ def main():
     send_chunked("s")
     ok = expect("Nish, the KosabaOS shell", 10000, cursor=cur)
     cur = log_total()
-    send_chunked("run fptest.elf")
+    send_chunked("run /test/fptest.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("fptest: float ok", 10000, cursor=cur) and ok
     ok = expect("fptest: double ok", 5000, cursor=cur) and ok
@@ -335,7 +335,7 @@ def main():
     # write はテキスト前提でバイナリに使えない)、それを
     # run して挨拶と終了ステータス 7 ('e' キー) まで見る。
     # 終わったらコピーは消し、BOOT.PY が無傷なことも見る
-    ok = command("run copy.elf uprog.elf /sd/UPROG.ELF",
+    ok = command("run copy.elf /sbin/uprog /sd/UPROG.ELF",
                  "copied")
     cur = log_total()
     send_chunked("run /sd/UPROG.ELF")
@@ -399,13 +399,13 @@ def main():
     # echo と jobs の 2 往復を終えてもまだ走っている長さに
     # する。fg の照合は「fg を送った後に slow done が出る」
     # 形になるよう、完了が fg の待ち窓の中に入る計算
-    ok = command("run slow.elf 80 &", "job 1: slow\\.elf started",
+    ok = command("run /test/slow.elf 80 &", "job 1: /test/slow started",
                  20000)
     ok = command("echo during", "during", 20000) and ok
-    ok = command("jobs", "job 1: slow\\.elf running", 20000) and ok
+    ok = command("jobs", "job 1: /test/slow running", 20000) and ok
     ok = command("fg", "slow done", 60000) and ok
     ok = command("jobs", "no jobs", 20000) and ok
-    ok = command("run crash.elf &", "job 1: crash\\.elf started",
+    ok = command("run /test/crash.elf &", "job 1: /test/crash started",
                  20000) and ok
     ok = command("echo alive", "alive", 20000) and ok
     ok = command("fg", "fg: program faulted", 20000) and ok
@@ -418,8 +418,8 @@ def main():
     # fg で完了まで待つと窓が回収される (dmesg の
     # gfx: close) こと。LCD に窓・枠・フォーカスが実際に
     # 見えるかはシリアルから確認できないので目視の担当
-    ok = command("run gdemo.elf", "gdemo: done", 30000)
-    ok = command("run gjob.elf 30 &", "job 1: gjob\\.elf started",
+    ok = command("run /test/gdemo.elf", "gdemo: done", 30000)
+    ok = command("run /test/gjob.elf 30 &", "job 1: /test/gjob started",
                  20000) and ok
     ok = command("fg", "gjob done", 60000) and ok
     ok = command("dmesg", "gfx: close r=1", 20000) and ok
@@ -452,7 +452,7 @@ def main():
     # こと。音そのもの (出ているか、音程、音量) は
     # シリアルでは確認できないのでユーザーの耳の担当で、
     # 残件として報告する。tone は実時間で約 3 秒鳴る
-    ok = command("run tone.elf", "tone: done", 60000)
+    ok = command("run /test/tone.elf", "tone: done", 60000)
     ok = command("dmesg", "audio: i2s frames=132300") and ok
     ok = command("dmesg",
                  "audio: close rate=44100 channels=1 "
@@ -472,7 +472,7 @@ def main():
     # 待ちは長めに取る。素材 (IwaC 製 nami) が埋め込まれて
     # いる前提 (開発環境の標準ビルド)
     cur = log_total()
-    send_chunked("run wavgen.elf /sd/TEST.WAV")
+    send_chunked("run /test/wavgen.elf /sd/TEST.WAV")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("wavgen: done", 90000, cursor=cur)
     samples = fnv = None
@@ -578,7 +578,7 @@ def main():
     # seek.c)。SD 側のテストファイルはプログラムが最後に
     # 消す。FAIL のときは "seek ok" が出ないので一致で判定
     cur = log_total()
-    send_chunked("run seek.elf")
+    send_chunked("run /test/seek.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("seek ram ok", 10000, cursor=cur)
     ok = expect("seek sd ok", 8000, cursor=cur) and ok
@@ -619,7 +619,7 @@ def main():
     # 残ることを確認する (doc/trap-recovery-design.md)。
     # 修正前のカーネルでは最初の sd で基板が止まる
     cur = log_total()
-    send_chunked("run misalign.elf")
+    send_chunked("run /test/misalign.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("misalign ok", 10000, cursor=cur)
     cur2 = log_total()
@@ -634,17 +634,17 @@ def main():
     # dmesg に残ること、Nish が生き続けることを確認する
     # (doc/trap-recovery-design.md)
     cur = log_total()
-    send_chunked("run badinsn.elf")
+    send_chunked("run /test/badinsn.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("badinsn: before", 10000, cursor=cur)
     ok = expect("user program fault", 8000, cursor=cur) and ok
     cur = log_total()
-    send_chunked("run badinsn.elf fp")
+    send_chunked("run /test/badinsn.elf fp")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("badinsn: before", 10000, cursor=cur) and ok
     ok = expect("user program fault", 8000, cursor=cur) and ok
     cur = log_total()
-    send_chunked("run misalign.elf")
+    send_chunked("run /test/misalign.elf")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("misalign ok", 10000, cursor=cur) and ok
     cur = log_total()
