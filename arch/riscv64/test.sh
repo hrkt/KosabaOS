@@ -116,12 +116,13 @@ strip_ticks() {
 # 止める。かつての「sleep で間を取って流し、timeout まで
 # 回す」形と違い、待ちは実処理の分だけになる。判定は
 # 従来どおり各シナリオの check_order 等がログに対して行う。
-# 各シナリオ冒頭の sync 2 行は常駐ジョブ (clock/vtcon) の
-# 起動完了待ち。プロンプトはその前に出るため、そのまま
-# 打つと入力が競合したり窓の配置やジョブ番号がずれる。
+# 各シナリオ冒頭の wait nish> は起動完了待ち。getty が
+# 常駐ジョブ (clock/vtcon) の初期化を待ってから Nish を
+# 起こすので、プロンプトが出た時点で窓の配置やジョブ
+# 番号は揃っている。常駐の起動行はコンソールに出ず
+# カーネルログ側にある (dmesg で読める)。
 # 使い方: drive <ログ> <上限秒> [QEMU 追加引数...] <<'EOF'
-#           sync clock: start
-#           sync vtcon: start
+#           wait nish>
 #           send \n
 #           wait nish>
 #           send ls\n
@@ -145,8 +146,7 @@ echo "== scenario A: boot =="
 # (job: done) の [秒] スタンプが [2] 以降になっている
 # ことで見る (かつてはコンソールの tick 表示で見ていた)
 drive test-a.log 14 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run nap 1 &\n
@@ -168,8 +168,7 @@ report "A boot + paging + time advances" $?
 
 echo "== scenario B: kernel echo + page fault demo =="
 drive test-b.log 14 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -187,8 +186,7 @@ report "B echo + fault demo" $?
 
 echo "== scenario C: user program =="
 drive test-c.log 14 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -211,8 +209,7 @@ report "C user mode round trip" $?
 
 echo "== scenario D: multitasking demo =="
 drive test-d.log 22 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -228,8 +225,7 @@ report "D cooperative + preemptive multitasking" $?
 
 echo "== scenario E: filesystem listing =="
 drive test-e.log 8 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -243,8 +239,7 @@ report "E filesystem listing" $?
 
 echo "== scenario F: shell =="
 drive test-f.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send ls\n
@@ -267,8 +262,7 @@ report "F shell (ls / cat / run / exit)" $?
 
 echo "== scenario G: shell write =="
 drive test-g.log 18 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send write memo.txt hello-write-test\n
@@ -292,8 +286,7 @@ echo "== scenario H: Nish line editing + history =="
 # DEL は \177 と書く (POSIX printf の 8 進形)。\x7f は dash の
 # printf が解釈せず文字列のまま送るため、起動シェルで結果が変わる
 drive test-h.log 18 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send lx\177s\n
@@ -317,8 +310,7 @@ report "H line editing (BS / arrows) + history recall" $rc
 
 echo "== scenario I: shell run failure =="
 drive test-i.log 18 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run nosuch.elf\n
@@ -340,8 +332,7 @@ report "I shell run failure (missing / not executable)" $?
 
 echo "== scenario J: exec with arguments =="
 drive test-j.log 18 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run uprog aa bb cc\n
@@ -358,8 +349,7 @@ report "J exec args (run uprog aa bb cc)" $?
 
 echo "== scenario K: exit status =="
 drive test-k.log 18 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run uprog\n
@@ -377,8 +367,7 @@ report "K exit status (uprog exits with 7 via 'e')" $?
 
 echo "== scenario L: SD card (FAT32 on ramdisk) =="
 drive test-l.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send cat /sd/HELLO.TXT\n
@@ -400,8 +389,7 @@ check_order "$out" "Nish, the KosabaOS shell" "SD line 0000" \
 report "L SD card (FAT32: root file, subdir file, missing file)" $?
 
 echo "== scenario M: fs stage 2 (64 files + rm) =="
-{ printf '%s\n' 'sync clock: start' 'sync vtcon: start' \
-      'send \n' 'wait nish>'; \
+{ printf '%s\n' 'wait nish>' 'send \n' 'wait nish>'; \
   for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17; do \
     printf 'send write f%s.txt x\\n\n' "$i"; printf '%s\n' 'wait nish>'; \
   done; \
@@ -426,8 +414,7 @@ report "M fs stage 2 (create 17 files, rm, cat fails)" $?
 
 echo "== scenario N: page allocator demo =="
 drive test-n.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -443,8 +430,7 @@ report "N page allocator (alloc / free / reuse, no leak)" $?
 
 echo "== scenario O: fs stage 4 (directories + cwd) =="
 drive test-o.log 35 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send mkdir work\n
@@ -510,8 +496,7 @@ echo "== scenario P: exec multilevel (chain) =="
 # deep 25 は sanity 上限 (16) で exec が -1 になり、底には
 # 届かないこと ("deep bottom" が出ないことも確認する)
 drive test-p.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run chain 3\n
@@ -545,8 +530,7 @@ echo "== scenario Q: kernel log (dmesg) =="
 # ことで読み返しを確認する (check_order は順序どおりの
 # 出現を見るので、2 回目の出現に当たる)
 drive test-q.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send dmesg\n
@@ -580,8 +564,7 @@ echo "== scenario R: uptime syscall =="
 # 出す。QEMU の時間は揺れるので絶対値の一致は見ず、
 # マーカーの順序と "uptime FAIL" の不在で判定する
 drive test-r.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run uptime\n
@@ -607,8 +590,7 @@ echo "== scenario S: wall clock (Goldfish RTC) =="
 # 進んでいること、設定は read-only で断られることを見る
 host_epoch=$(date -u +%s)
 drive test-s.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send exit\n
@@ -672,8 +654,7 @@ for i in range(1000):
         h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
 print("%016x" % h)')
 drive test-t.log 22 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run atest\n
@@ -713,8 +694,7 @@ if [ "$ikesu_have" -eq 0 ]; then
     echo "SKIP: U ikesu join test (materials not found: IKESU_DIR=$IKESU_DIR)"
 else
     drive test-u.log 85 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run ikesu player.wasm test.mp3\n
@@ -740,8 +720,7 @@ echo "== scenario V: SD write (FAT32 write on ramdisk) =="
 # イメージの中身そのものの検証 (バイト一致・鎖の整合) は
 # ホスト側の check_sd_image.py が担う (ここは配線の確認)
 drive test-v.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send write /sd/WTEST.TXT sd-write-check\n
@@ -785,8 +764,7 @@ echo "== scenario AA: SD rmdir =="
 # イメージの整合そのものはホスト側 (ハーネス +
 # check_sd_image.py) が担い、ここは配線の確認
 drive test-aa.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send mkdir /sd/RDTEST\n
@@ -827,8 +805,7 @@ echo "== scenario W: clock task (scheduler stage 1+2) =="
 # (2 回分以上) で見る。段2 より前は、この待ちの間は
 # タイマ割り込みが戻らず tick も止まっていた
 drive test-w.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 # task 3 が一度起きて wakes= が付くまで待つ
 wait nish>
@@ -873,8 +850,7 @@ echo "== scenario X: job control (bg jobs) =="
 # 起こす常駐 (clock と vtcon) が使うので、
 # 利用者のジョブは 3 番から始まる
 drive test-x.log 40 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run slow 12 &\n
@@ -957,8 +933,7 @@ echo "== scenario AB: SD exec =="
 # ファイルが実行ビット無し (permission denied) で
 # 断られることを見る
 drive test-ab.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run /sd/UPROG.ELF\n
@@ -995,8 +970,7 @@ echo "== scenario Y: gfx syscalls (drawing, stage A) =="
 # 要約行 (両環境で同じ形) で行う。実機のピクセル確認は
 # 目視の担当 (test-k210.py K18 でシリアル側だけ見る)
 drive test-y.log 26 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run gdemo\n
@@ -1039,8 +1013,7 @@ echo "== scenario Z: gfx windows (stage B) =="
 # され (close r=4)、フォーカスが前面へ戻る (focus r=0)。
 # 照合は dmesg の gfx 要約行。ピクセルの見た目は目視の担当
 drive test-z.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run gjob 12 &\n
@@ -1118,8 +1091,7 @@ print(len(data) // 2, "%016x" % h)')
         ac_timeout=75
     fi
     { cat <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run nami /sd/TEST.WAV\n
@@ -1213,8 +1185,7 @@ if ! (cd ../.. && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
     report "AD screensaver (user program, dmesg order)" 1
 else
     drive test-ad1.log 26 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 wait saver: start
@@ -1229,8 +1200,7 @@ EOF
     check_order "$out" "Nish, the KosabaOS shell" \
         "saver: start" "saver: on" "saver: off" || rc=1
     drive test-ad2.log 48 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run slow 80 &\n
@@ -1265,8 +1235,7 @@ echo "== scenario AE: perf counters =="
 # (詳細は perf.c)。カウンタはマシン全体の通算なので
 # 絶対値は見ず、マーカーの順序と "perf FAIL" の不在で判定
 drive test-ae.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run perf\n
@@ -1294,8 +1263,7 @@ echo "== scenario AF: seek + positioned write =="
 # 出す (詳細は seek.c)。マーカーの順序と "seek FAIL" の
 # 不在で判定する
 drive test-af.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run seek\n
@@ -1321,8 +1289,7 @@ echo "== scenario AG: ima status display =="
 # virt では実描画が無いので、ima が出す行と dmesg の
 # gfx text ログ (描いた文字列と scale) で判定する
 drive test-ag.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run ima fs-seek | seek merge\n
@@ -1348,8 +1315,7 @@ echo "== scenario AH: oled boot display =="
 # oled 行を dmesg で判定する。実機でモジュールが無い
 # ときは "oled: no ack" になる (そちらは K27 の領分外)
 drive test-ah.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send dmesg\n
@@ -1369,8 +1335,7 @@ echo "== scenario AI: oled_text syscall =="
 # (doc/oled-design.md)。virt では klog の oled text 行と
 # コンソールの "oled: done" で判定する
 drive test-ai.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run oled hello | new display\n
@@ -1396,8 +1361,7 @@ echo "== scenario AJ: misaligned access =="
 # virt (QEMU) は misaligned を許容するので素通りが正解。
 # K210 では M シムのエミュレーションが効く (実機は K28)
 drive test-aj.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run misalign\n
@@ -1419,8 +1383,7 @@ echo "== scenario AK: unemulatable trap (forwarding) =="
 # できることを確認する ("SURVIVED" が出たら通り抜けて
 # いて失敗。詳細は doc/trap-recovery-design.md)
 drive test-ak.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run badinsn\n
@@ -1455,8 +1418,7 @@ if [ "$recv_have" -eq 1 ]; then
     # しまい、プロトコルの SOH が届かない (実機の UART には
     # 無い、QEMU 側だけの都合)。-serial stdio を素で使う
     drive test-al.log 20 -display none -serial stdio -monitor none <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run recv TEST.BIN\n
@@ -1484,8 +1446,7 @@ echo "== scenario AM: hart1 heartbeat (SMP stage 1) =="
 # 他のシナリオは従来どおり -smp 1 (hart が無い場合は
 # "not started" の 1 行だけで起動が続くことも含む)
 drive test-am.log 20 -smp 2 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send ps\n
@@ -1509,8 +1470,7 @@ echo "== scenario AN: task/runner cpu accounting (ps) =="
 # 名前・状態つきで出ること。値はタイミング依存なので
 # 形だけを見る (doc/top-design.md 段1)
 drive test-an.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run slow 20 &\n
@@ -1538,8 +1498,7 @@ echo "== scenario AO: sleep_ms + getc timeout (top stage 2) =="
 # .elf が入力なしで getc タイムアウトを数えること
 # (doc/top-design.md 段2)
 drive test-ao.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run nap 4 &\n
@@ -1572,8 +1531,7 @@ echo "== scenario AP: top monitor (stage 3) =="
 # 付けて終わること。裏で slow を走らせ、run 行に
 # % が付くことも見る (doc/top-design.md 段3)
 drive test-ap.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run slow 30 &\n
@@ -1602,8 +1560,7 @@ echo "== scenario AQ: audio volume (syscall 50 / vol) =="
 # プログラムをまたいでカーネルに残ること。不正な引数は
 # 使い方 + ステータス 2 (doc/audio-driver-design.md 追補)
 drive test-aq.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run vol\n
@@ -1644,8 +1601,7 @@ echo "== scenario AR: console output destination (syscall 54) =="
 # 出ないこと」と「戻した後に出ること」だけを見る (vtcon
 # が来たら drain 側も足す)
 drive test-ar.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send vt lcd\n
@@ -1674,10 +1630,12 @@ echo "== scenario AS: vtcon drains the LCD queue (vtcon) =="
 # getty が vtcon をスタートアップで起こし、LCD 期間に
 # キューへ入った出力を drain すること。virt では LCD の絵が
 # 見えないので、serial に戻ったときの "vtcon: drained <n>"
-# (n > 0) を観測の口にする。絵そのものの確認は実機 (W5)
+# (n > 0) を観測の口にする。起動・診断の行はコンソールに
+# 出ずカーネルログ側にあるので、dmesg で読んで数える
+# (1 回だけ = 起動時にコンソールへ出ていない証拠も兼ねる)。
+# 絵そのものの確認は実機 (W5)
 drive test-as.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send jobs\n
@@ -1688,15 +1646,20 @@ quiet 0.3
 send echo vtcon-check\n
 sleep 1.5
 send vt serial\n
+wait nish>
+sleep 0.5
+send dmesg\n
 wait vtcon: drained
+wait nish>
 send exit\n
 wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-as.log)
 rc=0
-echo "$out" | grep -q "vtcon: start" || rc=1
+[ "$(echo "$out" | grep -c "vtcon: start")" -eq 1 ] || rc=1
 echo "$out" | grep -q "vtcon" || rc=1
-echo "$out" | grep -q "vtcon-check" && rc=1
+echo "$out" | grep -q "^vtcon-check" && rc=1
+echo "$out" | grep -q "^nish> echo vtcon-check" && rc=1
 echo "$out" | grep -Eq "vtcon: drained [1-9][0-9]*" || rc=1
 report "AS vtcon drains the LCD queue" $rc
 
@@ -1705,10 +1668,10 @@ echo "== scenario AT: getty brings the session up lcd-front (W3) =="
 # Nish を起こす。流れ: マーカー作成 → exit でカーネル
 # コンソールへ → 's' で getty 再起動。シリアルにも出続ける
 # こと (保守路) と、LCD 側へも届くこと (vtcon の drained)
-# と、lcd front の印字が再起動時の 1 回だけなことを見る
+# と、lcd front の記録が再起動時の 1 回だけなことを見る。
+# 起動・診断の行はカーネルログ側なので dmesg で読む
 drive test-at.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send write /sd/VTFRONT x\n
@@ -1717,13 +1680,16 @@ wait nish>
 send exit\n
 wait [kernel] back from user program
 send s
-wait getty: lcd front
-wait vtcon: start
+wait nish>
 send echo at-front-check\n
 wait at-front-check
 wait nish>
 send vt serial\n
+wait nish>
+sleep 1.5
+send dmesg\n
 wait vtcon: drained
+wait nish>
 send exit\n
 wait [kernel] back from user program
 EOF
@@ -1740,8 +1706,7 @@ echo "== scenario AU: ed line editor (W4) =="
 # cat で残りだけになることを回数で見る (入力エコー + cat の
 # 出現回数: hello ed は 2 回、second line は 3 回のはず)
 drive test-au.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run ed /sd/EDTEST.TXT\n
@@ -1795,8 +1760,7 @@ echo "== scenario AV: pointer events (WM stage 1) =="
 # mux が Ctrl-A (0x01) をエスケープとして次の 1 バイト
 # ごと飲み込むため (実機の UART では普通のバイト)
 drive test-av.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run ptr\n
@@ -1822,8 +1786,7 @@ echo "== scenario AW: oled_line syscall (screen layer stage 2) =="
 # (doc/screen-layer-design.md 段2)。virt では klog の
 # oled line 行とコンソールの "oled: line done" で判定する
 drive test-aw.log 15 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run oled line 2 hello line\n
@@ -1849,8 +1812,7 @@ echo "== scenario AY: virtio-blk persistence =="
 # 作った sd.img の写しを使う
 cp sd.img test-vblk.img
 drive test-ay1.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send write /sd/PERSIST.TXT vblk-persist-check\n
@@ -1860,8 +1822,7 @@ send exit\n
 wait [kernel] back from user program
 EOF
 drive test-ay2.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send cat /sd/PERSIST.TXT\n
@@ -1882,12 +1843,12 @@ echo "== scenario AZ: oledcon drains the queue (OLED front) =="
 # oledcon を起こして行き先を両方 (2) にする (AT の
 # OLED 版)。virt では OLED の絵が見えないので、serial に
 # 戻ったときの "oledcon: drained <n>" (n > 0) を観測の
-# 口にする。あわせて、OLED 前面の起動では vtcon が
-# 起きないこと (drain する常駐は 1 つだけ) を数える:
+# 口にする。起動・診断の行はカーネルログ側なので dmesg で
+# 読む。あわせて、OLED 前面の起動では vtcon が起きない
+# こと (drain する常駐は 1 つだけ) を数える:
 # "vtcon: start" はマーカー作成前の初回起動の 1 回だけ
 drive test-az.log 25 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send write /sd/OLEDCON x\n
@@ -1896,13 +1857,16 @@ wait nish>
 send exit\n
 wait [kernel] back from user program
 send s
-wait getty: oled front
-wait oledcon: start
+wait nish>
 send echo az-oled-check\n
 wait az-oled-check
 wait nish>
 send vt serial\n
+wait nish>
+sleep 1.5
+send dmesg\n
 wait oledcon: drained
+wait nish>
 send exit\n
 wait [kernel] back from user program
 EOF
@@ -1925,8 +1889,7 @@ echo "== scenario BA: standard fd + dup2/fd_kind (stderr stage 1) =="
 # 最後に read(0) で "ping" を受け取るので、起動後に送る。
 # マーカーの順序と "fdtest FAIL" の不在で判定する
 drive test-ba.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run fdtest\n
@@ -1959,8 +1922,7 @@ echo "== scenario BB: anonymous mmap/munmap (heap stage 1) =="
 # doc/heap-design.md 段1)。マーカーの順序と
 # "mmaptest FAIL" の不在で判定する
 drive test-bb.log 20 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run mmaptest\n
@@ -1993,8 +1955,7 @@ echo "== scenario BC: Nish redirection (stderr stage 2) =="
 # redir-err はコンソールに残った分と cat の読み戻しだけ。
 # 打ち込んだコマンド行自体にはどちらの文字列も含まれない
 drive test-bc.log 60 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run redirtest > bc-out.txt\n
@@ -2082,8 +2043,7 @@ echo "== scenario BD: host bridge absent on QEMU (uux) =="
 # 不在と記録し、uux はその旨を出して正常に終わること、
 # カーネルが落ちないことを見る
 drive test-bd.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run uux wiki KosabaOS\n
@@ -2114,8 +2074,7 @@ echo "== scenario BE: UTF-8 input through Nish =="
 # 読み戻し、バックスペースと ← がマルチバイト文字を
 # 途中で切らないことを見る
 drive test-be.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send echo 富士山\n
@@ -2157,8 +2116,7 @@ echo "== scenario BF: FAT read position cache (fattest) =="
 # dup2 の複製からの読みを全部照合する。逐次読みの
 # 命令数も fattest seq 行に出る (効き目の物差し)
 drive test-bf.log 60 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run fattest\n
@@ -2189,8 +2147,7 @@ echo "== scenario BG: fnv command (fnv) =="
 # が 0 でないときだけ "run: exit status N" を出す
 if [ "$fnv_have" -eq 1 ]; then
     drive test-bg.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run fnv hello.txt hello.txt\n
@@ -2229,8 +2186,7 @@ echo "== scenario BH: kernel version (boot log + uname) =="
 # 形式 (7 桁 16 進、-dirty 付き可、または unknown) と
 # 両者の一致だけを見る
 drive test-bh.log 30 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send run uname\n
@@ -2267,8 +2223,7 @@ echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
 # を見る。使うプログラムは常時埋め込まれる uname / copy /
 # slow だけなので素材に依存しない
 drive test-bi.log 60 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send uname\n
@@ -2347,8 +2302,7 @@ echo "== scenario BJ: execute bit + chmod (mode) =="
 # .ELF だけが実行可能で chmod は断られることを見る。
 # 素材に依存しない uname / copy だけで構成する
 drive test-bj.log 60 <<'EOF'
-sync clock: start
-sync vtcon: start
+wait nish>
 send \n
 wait nish>
 send ls\n
@@ -2416,6 +2370,36 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "chmod: cannot change mode" "BJPROG.ELF*" \
     "bj-done" "[kernel] back from user program" || rc=1
 report "BJ execute bit + chmod (mode)" $rc
+
+echo "== scenario BK: quiet startup log (klog_write) =="
+# 常駐ジョブ (clock/vtcon) と getty の起動行はコンソールに
+# 出ず、カーネルログにだけ残ること。dmesg で 1 回だけ
+# 現れることで両方を見る (起動時にコンソールへ出ていれば
+# 2 回になる)。プロンプトが出た時点で常駐の初期化が
+# 済んでいること (getty が待ってから Nish を起こす) も
+# jobs の表示で確かめる
+drive test-bk.log 20 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send jobs\n
+wait job 1: clock
+wait job 2: vtcon
+wait nish>
+send dmesg\n
+wait getty: start
+wait clock: start
+wait vtcon: start
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bk.log)
+rc=0
+[ "$(echo "$out" | grep -c "getty: start")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "clock: start")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "vtcon: start")" -eq 1 ] || rc=1
+report "BK quiet startup log (klog_write)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

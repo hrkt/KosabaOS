@@ -18,15 +18,17 @@
  *
  * virt では LCD が見えないので、観測の口は「LCD 期間に
  * drain したバイト数」: serial に戻ったときに
- * "vtcon: drained <n>" を 1 行だけ出す (test.sh の AS)。
+ * "vtcon: drained <n>" をカーネルログへ 1 行だけ残す
+ * (test.sh の AS が dmesg で読む)。起動の行も同じく
+ * ログ専用で、コンソールには出さない。
  * 実機での絵の確認は W5。
  */
 
 #include "screen.h"
 
-#define SYS_PUTC 1
 #define SYS_EXIT 3
 #define SYS_SLEEP_MS 34
+#define SYS_KLOG_WRITE 36
 #define SYS_GFX_RECT 45
 #define SYS_GFX_TEXT 46
 #define SYS_GFX_LAYOUT 51
@@ -57,37 +59,46 @@ static long syscall3(long num, long a0, long a1, long a2)
     return r0;
 }
 
-static void putc_(char c) { syscall3(SYS_PUTC, c, 0, 0); }
-
-static void puts_(const char *s)
+/* 起動・診断の行はコンソールに出さず、カーネルログへ
+ * (klog_write、36)。常駐ジョブの印字がプロンプトの
+ * 前後に割り込むのを避けるためで、dmesg では追える */
+static void log_(const char *s)
 {
-    while (*s != '\0') {
-        putc_(*s);
-        s++;
+    long n = 0;
+    while (s[n] != '\0') {
+        n++;
     }
+    syscall3(SYS_KLOG_WRITE, (long)s, n, 0);
+}
+
+/* "<prefix><数>\n" の 1 行をログへ。1 回の klog_write で
+ * 書くので、他の記録と行の途中で混ざらない */
+static void log_dec(const char *prefix, long v)
+{
+    char buf[64];
+    char rev[24];
+    int n = 0, m = 0;
+    while (*prefix != '\0') {
+        buf[n++] = *prefix++;
+    }
+    if (v == 0) {
+        rev[m++] = '0';
+    }
+    while (v > 0) {
+        rev[m++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    while (m > 0) {
+        buf[n++] = rev[--m];
+    }
+    buf[n++] = '\n';
+    syscall3(SYS_KLOG_WRITE, (long)buf, n, 0);
 }
 
 static void exit_(long status)
 {
     syscall3(SYS_EXIT, status, 0, 0);
     for (;;) {
-    }
-}
-
-static void put_dec(long v)
-{
-    char rev[24];
-    int n = 0;
-    if (v == 0) {
-        putc_('0');
-        return;
-    }
-    while (v > 0) {
-        rev[n++] = (char)('0' + (v % 10));
-        v /= 10;
-    }
-    while (n > 0) {
-        putc_(rev[--n]);
     }
 }
 
@@ -150,7 +161,7 @@ void _start(void)
     long mode;
 
     scr_init(&scr, COLS, ROWS);
-    puts_("vtcon: start\n");
+    log_("vtcon: start\n");
     for (;;) {
         mode = syscall3(SYS_CONSOLE_SET_OUT, -1, 0, 0);
         if (mode == 1 || mode == 2) {
@@ -165,13 +176,15 @@ void _start(void)
             }
         } else {
             if (claimed) {
+                /* serial に戻った直後: キューに残った最後の
+                 * 出力を drain してから窓を返す (見回りの
+                 * 周期の間に戻ると、残りが宙に浮くため) */
+                drain_and_draw();
                 syscall3(SYS_GFX_LAYOUT, 0, 0, 0);
                 claimed = 0;
             }
             if (drained > 0) {
-                puts_("vtcon: drained ");
-                put_dec(drained);
-                puts_("\n");
+                log_dec("vtcon: drained ", drained);
                 drained = 0;
             }
         }

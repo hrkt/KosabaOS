@@ -18,6 +18,7 @@
 #define SYS_EXIT 3
 #define SYS_UPTIME 31
 #define SYS_SLEEP_MS 34
+#define SYS_KLOG_WRITE 36
 #define SYS_GFX_INFO 43
 #define SYS_GFX_CLEAR 44
 #define SYS_GFX_TEXT 46
@@ -49,6 +50,19 @@ static void puts_(const char *s)
         putc_(*s);
         s++;
     }
+}
+
+/* 起動・診断の行はコンソールに出さず、カーネルログへ
+ * (klog_write、36)。プロンプトの前後に割り込ませない
+ * ためで、dmesg では追える。異常は従来どおり puts_ で
+ * コンソールへ出す */
+static void log_(const char *s)
+{
+    long n = 0;
+    while (s[n] != '\0') {
+        n++;
+    }
+    syscall3(SYS_KLOG_WRITE, (long)s, n, 0);
 }
 
 static void exit_(long status)
@@ -99,7 +113,7 @@ void _start(int argc, char **argv)
         puts_("clock: info failed\n");
         exit_(1);
     }
-    puts_("clock: start\n");
+    log_("clock: start\n");
     for (;;) {
         long sec = syscall3(SYS_UPTIME, 0, 0, 0) / 1000;
 

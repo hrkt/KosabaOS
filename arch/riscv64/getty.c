@@ -32,6 +32,7 @@
 #define SYS_EXEC 8
 #define SYS_JOB_RUN 20
 #define SYS_SLEEP_MS 34
+#define SYS_KLOG_WRITE 36
 #define SYS_CONSOLE_SET_OUT 54
 
 static long syscall3(long num, long a0, long a1, long a2)
@@ -57,6 +58,19 @@ static void puts_(const char *s)
     }
 }
 
+/* 起動・診断の行はコンソールに出さず、カーネルログへ
+ * (klog_write、36)。プロンプトの前後に割り込ませない
+ * ためで、dmesg では追える。異常は従来どおり puts_ で
+ * コンソールへ出す */
+static void log_(const char *s)
+{
+    long n = 0;
+    while (s[n] != '\0') {
+        n++;
+    }
+    syscall3(SYS_KLOG_WRITE, (long)s, n, 0);
+}
+
 static void exit_(long status)
 {
     syscall3(SYS_EXIT, status, 0, 0);
@@ -70,7 +84,7 @@ void _start(void)
     int faults = 0;
     int oled_front = 0;
 
-    puts_("getty: start\n");
+    log_("getty: start\n");
     /* コンソールのキューを drain する常駐は 1 つだけ。
      * /sd/OLEDCON があれば OLED 側 (oledcon) を、
      * 無ければ LCD 側 (vtcon) を起こす */
@@ -87,7 +101,7 @@ void _start(void)
         syscall3(SYS_JOB_RUN, (long)"oledcon",
                  (long)"oledcon", 0);
         syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
-        puts_("getty: oled front (/sd/OLEDCON)\n");
+        log_("getty: oled front (/sd/OLEDCON)\n");
     } else {
         syscall3(SYS_JOB_RUN, (long)"vtcon",
                  (long)"vtcon", 0);
@@ -97,9 +111,15 @@ void _start(void)
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
             syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
-            puts_("getty: lcd front (/sd/VTFRONT)\n");
+            log_("getty: lcd front (/sd/VTFRONT)\n");
         }
     }
+    /* 常駐ジョブの初期化 (帯の窓の確保、見回りの開始) が
+     * 済んでから Nish を起こす。前面の sleep は実行可能な
+     * ジョブへ番を渡すので、この間に常駐は最初の待ちへ
+     * 入る。プロンプトが出た時点で起動が揃っている形に
+     * なり、窓の配置やジョブ番号が後からずれない */
+    syscall3(SYS_SLEEP_MS, 50, 0, 0);
     for (;;) {
         long r = syscall3(SYS_EXEC, (long)"nish",
                           (long)"nish", 0);

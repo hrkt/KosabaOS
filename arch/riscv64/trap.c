@@ -274,6 +274,7 @@ void trap_init(void)
 #define SYS_PERF_READ 33
 #define SYS_SLEEP_MS 34
 #define SYS_KERNEL_VERSION 35
+#define SYS_KLOG_WRITE 36
 #define SYS_AUDIO_OPEN 40
 #define SYS_AUDIO_WRITE 41
 #define SYS_AUDIO_CLOSE 42
@@ -3633,6 +3634,33 @@ static int do_syscall(uint64_t *frame)
         if (done != (uint64_t)-1) {
             frame[FRAME_A0] = done;
         }
+        break;
+    }
+    case SYS_KLOG_WRITE: {
+        /* a0 = 文字列、a1 = バイト数 (256 まで)。
+         * カーネルログへだけ書く (コンソールには出ない)。
+         * 常駐ジョブや getty の起動・診断の行用で、画面に
+         * 出すとプロンプトの前後に割り込むが、dmesg では
+         * 追えるようにする (doc/syscalls.md の 36 番)。
+         * 1 回分をここで一気に写すので、他の走者の記録と
+         * 行の途中で混ざらない */
+        char kbuf[256];
+        uint64_t len = frame[FRAME_A1];
+        uint64_t i;
+        if (len > sizeof(kbuf)) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (len > 0 &&
+            copy_from_user((unsigned char *)kbuf,
+                           frame[FRAME_A0], len) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        for (i = 0; i < len; i++) {
+            lkputc(kbuf[i]);
+        }
+        frame[FRAME_A0] = len;
         break;
     }
     case SYS_UPTIME:
