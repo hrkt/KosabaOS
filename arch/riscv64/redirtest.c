@@ -1,11 +1,11 @@
 /* redirtest.c -- Nish のリダイレクト検証用ユーザープログラム
  * (doc/stderr-design.md 段2)
  *
- *   run redirtest.elf
+ *   run redirtest
  *     fd 1 へ "redir-out"、fd 2 へ "redir-err" を 1 行ずつ
  *     出して終わる。リダイレクトの有無で、どちらが
  *     コンソールに出てどちらがファイルへ入るかを見る
- *   run redirtest.elf in
+ *   run redirtest in
  *     上に加えて、fd 0 から 1 行読んで
  *     "redir-in: <行>" を fd 1 へ出す (< の検証用)
  *

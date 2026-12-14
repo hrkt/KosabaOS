@@ -1,7 +1,7 @@
 /* ptr.c -- ポインタイベント (syscall 57) の確認用プログラム
  * (doc/wm-design.md 段1)
  *
- *   run ptr.elf
+ *   run ptr
  *     イベントが来るたびに "ptr: move <x> <y>" /
  *     "ptr: btn <buttons> <x> <y>" と出す。q で終わる。
  *

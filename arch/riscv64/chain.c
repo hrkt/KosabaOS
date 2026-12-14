@@ -3,7 +3,7 @@
  * 自分自身を exec して段を重ねることで、次を確認するための
  * テストの道具 (通常の利用のためのプログラムではない):
  *
- *   数え上げモード: run chain.elf 3
+ *   数え上げモード: run chain 3
  *     chain 3 → chain 2 → chain 1 → chain 0 と 3 段の exec が
  *     重なり、終了ステータスが 1 段ずつ +1 されながら戻る
  *     (0 番が 3 で終わり、最終的に Nish には 6 が返る)。
@@ -12,7 +12,7 @@
  *     続きが読め (fdok)、前に読んだ中身も壊れていない (mem)
  *     ことで、「親の fd とメモリが子の後も生きている」を見る。
  *
- *   深さモード: run chain.elf deep 25
+ *   深さモード: run chain deep 25
  *     sanity 上限 (16 段) を超える深さまで exec を重ねようとし、
  *     上限の段で exec が -1 になって "deep denied" と出る。
  *     その段はステータス 9 で終わり、上限より下の段はそれを
@@ -91,7 +91,7 @@ static int atoi_(const char *s)
     return v;
 }
 
-/* 数を文字列にする ("chain.elf 2" のような exec 用引数を作る) */
+/* 数を文字列にする ("chain 2" のような exec 用引数を作る) */
 static void itoa_(int v, char *buf)
 {
     char tmp[12];
@@ -184,7 +184,7 @@ static void mode_count(int n)
         char num[12];
         char args[32];
         int i = 0;
-        const char *p = "chain.elf ";
+        const char *p = "chain ";
         long r;
 
         while (*p != '\0') {
@@ -199,7 +199,7 @@ static void mode_count(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"chain.elf", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"chain", (long)args, 0);
         if (r < 0) {
             puts_("chain ");
             put_dec_(n);
@@ -246,7 +246,7 @@ static void mode_deep(int n)
         char num[12];
         char args[40];
         int i = 0;
-        const char *p = "chain.elf deep ";
+        const char *p = "chain deep ";
         long r;
 
         while (*p != '\0') {
@@ -261,7 +261,7 @@ static void mode_deep(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"chain.elf", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"chain", (long)args, 0);
         if (r < 0) {
             /* sanity 上限に達した段: ここで打ち止めになる */
             puts_("deep denied\n");

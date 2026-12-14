@@ -1,6 +1,6 @@
 /* copy.c -- ファイルをバイト列のままコピーする小さな道具
  *
- *   run copy.elf SRC DST
+ *   run copy SRC DST
  *
  * Nish の write はテキスト前提 (引数の文字列を書く) なので、
  * ELF のようなバイナリは化けて書けない。SD からの exec
@@ -85,7 +85,7 @@ void _start(int argc, char **argv)
     long total = 0;
 
     if (argc < 3) {
-        puts_("usage: copy.elf SRC DST\n");
+        puts_("usage: copy SRC DST\n");
         exit_(2);
     }
     in = syscall3(SYS_OPEN, (long)argv[1], 0, 0);

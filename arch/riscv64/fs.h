@@ -15,10 +15,20 @@
  * (段4: "hello.txt"、"work/memo.txt" の形。ルート直下は
  * そのままファイル名)。ディレクトリも表の項の 1 つで、
  * 親子は名前で結ばれる */
+/* モードの既定値 (Unix 風の 9 ビット)。検査するのは
+ * 実行ビットだけ (doc/syscalls.md のモードの節) */
+#define FS_MODE_FILE 0644  /* データファイル・新規作成 */
+#define FS_MODE_EXEC 0755  /* 埋め込みプログラム */
+#define FS_MODE_DIR  0755  /* ディレクトリ */
+#define FS_MODE_X    0111  /* 実行ビット (どれか立てば実行可) */
+
 struct fs_file {
     char name[FS_NAME_MAX];
     uint32_t first_block;  /* 鎖の最初のブロック (空なら FS_NO_BLOCK) */
     uint64_t size;
+    uint32_t mode;  /* Unix 風モード。コマンドかどうかは
+                     * 名前の拡張子ではなく実行ビットで表す
+                     * (2026-12-14、.elf 改名と対) */
     int used;    /* 表の項が生きているか (段2 の削除対応で導入) */
     int is_dir;  /* ディレクトリか (段4) */
 };
@@ -27,7 +37,8 @@ struct fs_file {
 
 void fs_init(void);                          /* 初期ファイルを用意する */
 struct fs_file *fs_find(const char *name);   /* 名前で探す (無ければ 0) */
-int fs_add(const char *name, const unsigned char *src, uint64_t size);
+int fs_add(const char *name, const unsigned char *src, uint64_t size,
+           uint32_t mode);  /* 初期ファイル登録 (モード付き) */
 void fs_list(void);                          /* 一覧をコンソールに出す */
 int fs_count(void);                          /* ファイルの数 */
 uint64_t fs_used(void);                      /* arena の使用バイト数 */
@@ -46,6 +57,9 @@ int fs_is_dir(const char *name);
  * 子があれば 1、もう無ければ 0 */
 int fs_child(const char *dir, int index, char *base, int base_max,
              int *is_dir_out);
+/* dir の index 番目の子のモード (子が無ければ 0)。
+ * readdir が実行ビットの有無を返すために使う */
+uint32_t fs_child_mode(const char *dir, int index);
 uint64_t fs_read_at(struct fs_file *f, uint64_t pos,
                     unsigned char *dst, uint64_t n);  /* 位置を指定して読む */
 uint64_t fs_write_data(struct fs_file *f, const unsigned char *src,

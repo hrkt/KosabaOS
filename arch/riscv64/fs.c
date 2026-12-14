@@ -341,6 +341,9 @@ static struct fs_file *new_entry(const char *name)
     f->name[n] = '\0';
     f->first_block = FS_NO_BLOCK;
     f->size = 0;
+    f->mode = FS_MODE_FILE;  /* 既定は実行ビットなし。
+                              * プログラムとして登録する側と
+                              * mkdir が上書きする */
     f->used = 1;
     f->is_dir = 0;
     return f;
@@ -413,6 +416,7 @@ int fs_mkdir(const char *name)
         return -1;
     }
     f->is_dir = 1;
+    f->mode = FS_MODE_DIR;
     return 0;
 }
 
@@ -483,6 +487,32 @@ int fs_child(const char *dir, int index, char *base, int base_max,
     return 0;
 }
 
+/* dir の index 番目の子のモード。fs_child と同じ数え方で
+ * たどる (readdir が実行ビットを返すため。子が無ければ 0) */
+uint32_t fs_child_mode(const char *dir, int index)
+{
+    char parent[FS_NAME_MAX];
+    int i, n = 0;
+
+    if (index < 0) {
+        return 0;
+    }
+    for (i = 0; i < FS_MAX_FILES; i++) {
+        if (!files[i].used) {
+            continue;
+        }
+        parent_of(files[i].name, parent);
+        if (!name_eq(parent, dir)) {
+            continue;
+        }
+        if (n == index) {
+            return files[i].mode;
+        }
+        n++;
+    }
+    return 0;
+}
+
 struct fs_file *fs_create(const char *name, int append)
 {
     struct fs_file *f = fs_find(name);
@@ -497,7 +527,9 @@ struct fs_file *fs_create(const char *name, int append)
              * 呼び出し側が lseek で末尾へ寄せる */
             return f;
         }
-        /* 同名があれば空にする (ブロックは全部返す) */
+        /* 同名があれば空にする (ブロックは全部返す)。
+         * モードは保つ (Unix の流儀。実行ビットを立てた
+         * ファイルを作り直しても、chmod し直さずに済む) */
         chain_free(f->first_block);
         f->first_block = FS_NO_BLOCK;
         f->size = 0;
@@ -511,7 +543,8 @@ struct fs_file *fs_create(const char *name, int append)
     return new_entry(name);  /* 予約はしない。書くたびに育つ */
 }
 
-int fs_add(const char *name, const unsigned char *src, uint64_t size)
+int fs_add(const char *name, const unsigned char *src, uint64_t size,
+           uint32_t mode)
 {
     struct fs_file *f;
     uint64_t need = (size + FS_BLOCK_SIZE - 1) / FS_BLOCK_SIZE;
@@ -523,6 +556,7 @@ int fs_add(const char *name, const unsigned char *src, uint64_t size)
     if (f == 0) {
         return -1;
     }
+    f->mode = mode;
     if (fs_write_data(f, src, size) != size) {
         return -1;
     }
@@ -568,6 +602,9 @@ void fs_list(void)
         }
         uart_puts("  ");
         uart_puts(files[i].name);
+        if (!files[i].is_dir && (files[i].mode & FS_MODE_X)) {
+            uart_putc('*');  /* 実行できるもの (ls と同じ印) */
+        }
         uart_puts("  ");
         put_u64(files[i].size);
         uart_puts(" bytes\n");
@@ -589,112 +626,112 @@ void fs_init(void)
         block_next[i] = BLOCK_FREE;
     }
 
-    fs_add("hello.txt", (const unsigned char *)hello, sizeof(hello) - 1);
-    fs_add("uprog.elf", user_prog_start, elf_size);
-    fs_add("nish.elf", nish_prog_start,
-           (uint64_t)(nish_prog_end - nish_prog_start));
-    fs_add("chain.elf", chain_prog_start,
-           (uint64_t)(chain_prog_end - chain_prog_start));
-    fs_add("eat.elf", eat_prog_start,
-           (uint64_t)(eat_prog_end - eat_prog_start));
-    fs_add("uptime.elf", uptime_prog_start,
-           (uint64_t)(uptime_prog_end - uptime_prog_start));
-    fs_add("perf.elf", perf_prog_start,
-           (uint64_t)(perf_prog_end - perf_prog_start));
-    fs_add("ima.elf", ima_prog_start,
-           (uint64_t)(ima_prog_end - ima_prog_start));
-    fs_add("clock.elf", clock_prog_start,
-           (uint64_t)(clock_prog_end - clock_prog_start));
-    fs_add("saver.elf", saver_prog_start,
-           (uint64_t)(saver_prog_end - saver_prog_start));
-    fs_add("getty.elf", getty_prog_start,
-           (uint64_t)(getty_prog_end - getty_prog_start));
-    fs_add("vtcon.elf", vtcon_prog_start,
-           (uint64_t)(vtcon_prog_end - vtcon_prog_start));
-    fs_add("oledcon.elf", oledcon_prog_start,
-           (uint64_t)(oledcon_prog_end - oledcon_prog_start));
-    fs_add("ed.elf", ed_prog_start,
-           (uint64_t)(ed_prog_end - ed_prog_start));
-    fs_add("ptr.elf", ptr_prog_start,
-           (uint64_t)(ptr_prog_end - ptr_prog_start));
-    fs_add("seek.elf", seek_prog_start,
-           (uint64_t)(seek_prog_end - seek_prog_start));
-    fs_add("fdtest.elf", fdtest_prog_start,
-           (uint64_t)(fdtest_prog_end - fdtest_prog_start));
-    fs_add("redirtest.elf", redirtest_prog_start,
-           (uint64_t)(redirtest_prog_end - redirtest_prog_start));
-    fs_add("mmaptest.elf", mmaptest_prog_start,
-           (uint64_t)(mmaptest_prog_end - mmaptest_prog_start));
-    fs_add("uux.elf", uux_prog_start,
-           (uint64_t)(uux_prog_end - uux_prog_start));
-    fs_add("uname.elf", uname_prog_start,
-           (uint64_t)(uname_prog_end - uname_prog_start));
-    fs_add("fattest.elf", fattest_prog_start,
-           (uint64_t)(fattest_prog_end - fattest_prog_start));
-    fs_add("oled.elf", oled_prog_start,
-           (uint64_t)(oled_prog_end - oled_prog_start));
-    fs_add("vol.elf", vol_prog_start,
-           (uint64_t)(vol_prog_end - vol_prog_start));
-    fs_add("misalign.elf", misalign_prog_start,
-           (uint64_t)(misalign_prog_end - misalign_prog_start));
-    fs_add("badinsn.elf", badinsn_prog_start,
-           (uint64_t)(badinsn_prog_end - badinsn_prog_start));
-    fs_add("atest.elf", atest_prog_start,
-           (uint64_t)(atest_prog_end - atest_prog_start));
-    fs_add("fptest.elf", fptest_prog_start,
-           (uint64_t)(fptest_prog_end - fptest_prog_start));
-    fs_add("tone.elf", tone_prog_start,
-           (uint64_t)(tone_prog_end - tone_prog_start));
-    fs_add("slow.elf", slow_prog_start,
-           (uint64_t)(slow_prog_end - slow_prog_start));
-    fs_add("crash.elf", crash_prog_start,
-           (uint64_t)(crash_prog_end - crash_prog_start));
-    fs_add("nap.elf", nap_prog_start,
-           (uint64_t)(nap_prog_end - nap_prog_start));
-    fs_add("keywait.elf", keywait_prog_start,
-           (uint64_t)(keywait_prog_end - keywait_prog_start));
-    fs_add("top.elf", top_prog_start,
-           (uint64_t)(top_prog_end - top_prog_start));
-    fs_add("copy.elf", copy_prog_start,
-           (uint64_t)(copy_prog_end - copy_prog_start));
-    fs_add("gdemo.elf", gdemo_prog_start,
-           (uint64_t)(gdemo_prog_end - gdemo_prog_start));
-    fs_add("gjob.elf", gjob_prog_start,
-           (uint64_t)(gjob_prog_end - gjob_prog_start));
+    fs_add("hello.txt", (const unsigned char *)hello,
+           sizeof(hello) - 1, FS_MODE_FILE);
+    fs_add("uprog", user_prog_start, elf_size, FS_MODE_EXEC);
+    fs_add("nish", nish_prog_start,
+           (uint64_t)(nish_prog_end - nish_prog_start), FS_MODE_EXEC);
+    fs_add("chain", chain_prog_start,
+           (uint64_t)(chain_prog_end - chain_prog_start), FS_MODE_EXEC);
+    fs_add("eat", eat_prog_start,
+           (uint64_t)(eat_prog_end - eat_prog_start), FS_MODE_EXEC);
+    fs_add("uptime", uptime_prog_start,
+           (uint64_t)(uptime_prog_end - uptime_prog_start), FS_MODE_EXEC);
+    fs_add("perf", perf_prog_start,
+           (uint64_t)(perf_prog_end - perf_prog_start), FS_MODE_EXEC);
+    fs_add("ima", ima_prog_start,
+           (uint64_t)(ima_prog_end - ima_prog_start), FS_MODE_EXEC);
+    fs_add("clock", clock_prog_start,
+           (uint64_t)(clock_prog_end - clock_prog_start), FS_MODE_EXEC);
+    fs_add("saver", saver_prog_start,
+           (uint64_t)(saver_prog_end - saver_prog_start), FS_MODE_EXEC);
+    fs_add("getty", getty_prog_start,
+           (uint64_t)(getty_prog_end - getty_prog_start), FS_MODE_EXEC);
+    fs_add("vtcon", vtcon_prog_start,
+           (uint64_t)(vtcon_prog_end - vtcon_prog_start), FS_MODE_EXEC);
+    fs_add("oledcon", oledcon_prog_start,
+           (uint64_t)(oledcon_prog_end - oledcon_prog_start), FS_MODE_EXEC);
+    fs_add("ed", ed_prog_start,
+           (uint64_t)(ed_prog_end - ed_prog_start), FS_MODE_EXEC);
+    fs_add("ptr", ptr_prog_start,
+           (uint64_t)(ptr_prog_end - ptr_prog_start), FS_MODE_EXEC);
+    fs_add("seek", seek_prog_start,
+           (uint64_t)(seek_prog_end - seek_prog_start), FS_MODE_EXEC);
+    fs_add("fdtest", fdtest_prog_start,
+           (uint64_t)(fdtest_prog_end - fdtest_prog_start), FS_MODE_EXEC);
+    fs_add("redirtest", redirtest_prog_start,
+           (uint64_t)(redirtest_prog_end - redirtest_prog_start), FS_MODE_EXEC);
+    fs_add("mmaptest", mmaptest_prog_start,
+           (uint64_t)(mmaptest_prog_end - mmaptest_prog_start), FS_MODE_EXEC);
+    fs_add("uux", uux_prog_start,
+           (uint64_t)(uux_prog_end - uux_prog_start), FS_MODE_EXEC);
+    fs_add("uname", uname_prog_start,
+           (uint64_t)(uname_prog_end - uname_prog_start), FS_MODE_EXEC);
+    fs_add("fattest", fattest_prog_start,
+           (uint64_t)(fattest_prog_end - fattest_prog_start), FS_MODE_EXEC);
+    fs_add("oled", oled_prog_start,
+           (uint64_t)(oled_prog_end - oled_prog_start), FS_MODE_EXEC);
+    fs_add("vol", vol_prog_start,
+           (uint64_t)(vol_prog_end - vol_prog_start), FS_MODE_EXEC);
+    fs_add("misalign", misalign_prog_start,
+           (uint64_t)(misalign_prog_end - misalign_prog_start), FS_MODE_EXEC);
+    fs_add("badinsn", badinsn_prog_start,
+           (uint64_t)(badinsn_prog_end - badinsn_prog_start), FS_MODE_EXEC);
+    fs_add("atest", atest_prog_start,
+           (uint64_t)(atest_prog_end - atest_prog_start), FS_MODE_EXEC);
+    fs_add("fptest", fptest_prog_start,
+           (uint64_t)(fptest_prog_end - fptest_prog_start), FS_MODE_EXEC);
+    fs_add("tone", tone_prog_start,
+           (uint64_t)(tone_prog_end - tone_prog_start), FS_MODE_EXEC);
+    fs_add("slow", slow_prog_start,
+           (uint64_t)(slow_prog_end - slow_prog_start), FS_MODE_EXEC);
+    fs_add("crash", crash_prog_start,
+           (uint64_t)(crash_prog_end - crash_prog_start), FS_MODE_EXEC);
+    fs_add("nap", nap_prog_start,
+           (uint64_t)(nap_prog_end - nap_prog_start), FS_MODE_EXEC);
+    fs_add("keywait", keywait_prog_start,
+           (uint64_t)(keywait_prog_end - keywait_prog_start), FS_MODE_EXEC);
+    fs_add("top", top_prog_start,
+           (uint64_t)(top_prog_end - top_prog_start), FS_MODE_EXEC);
+    fs_add("copy", copy_prog_start,
+           (uint64_t)(copy_prog_end - copy_prog_start), FS_MODE_EXEC);
+    fs_add("gdemo", gdemo_prog_start,
+           (uint64_t)(gdemo_prog_end - gdemo_prog_start), FS_MODE_EXEC);
+    fs_add("gjob", gjob_prog_start,
+           (uint64_t)(gjob_prog_end - gjob_prog_start), FS_MODE_EXEC);
 #ifdef RECV_EMBED
-    fs_add("recv.elf", recv_prog_start,
-           (uint64_t)(recv_prog_end - recv_prog_start));
+    fs_add("recv", recv_prog_start,
+           (uint64_t)(recv_prog_end - recv_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef FNV_EMBED
-    fs_add("fnv.elf", fnv_prog_start,
-           (uint64_t)(fnv_prog_end - fnv_prog_start));
+    fs_add("fnv", fnv_prog_start,
+           (uint64_t)(fnv_prog_end - fnv_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef KAREI_EMBED
-    /* karei はコマンド名そのもの (nami と同じ流儀):
-     * `run karei fm` で起動できるよう拡張子なしで登録 */
+    /* karei はコマンド名そのもの (実行ビットで表す流儀。
+     * 他の埋め込みプログラムも拡張子なしにそろえた) */
     fs_add("karei", karei_prog_start,
-           (uint64_t)(karei_prog_end - karei_prog_start));
+           (uint64_t)(karei_prog_end - karei_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef SMFPLAY_EMBED
-    /* smfplay もコマンド名そのもので登録 (karei と同じ流儀) */
+    /* smfplay もコマンド名そのもので登録 */
     fs_add("smfplay", smfplay_prog_start,
-           (uint64_t)(smfplay_prog_end - smfplay_prog_start));
+           (uint64_t)(smfplay_prog_end - smfplay_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef NAMI_EMBED
-    /* nami はコマンド名そのもの (doc/nami-design.md):
-     * `run nami <file>` で起動できるよう拡張子なしで登録 */
+    /* nami はコマンド名そのもの (doc/nami-design.md) */
     fs_add("nami", nami_prog_start,
-           (uint64_t)(nami_prog_end - nami_prog_start));
-    fs_add("wavgen.elf", wavgen_prog_start,
-           (uint64_t)(wavgen_prog_end - wavgen_prog_start));
+           (uint64_t)(nami_prog_end - nami_prog_start), FS_MODE_EXEC);
+    fs_add("wavgen", wavgen_prog_start,
+           (uint64_t)(wavgen_prog_end - wavgen_prog_start), FS_MODE_EXEC);
 #endif
 #ifdef IKESU_EMBED
-    fs_add("ikesu.elf", ikesu_prog_start,
-           (uint64_t)(ikesu_prog_end - ikesu_prog_start));
+    fs_add("ikesu", ikesu_prog_start,
+           (uint64_t)(ikesu_prog_end - ikesu_prog_start), FS_MODE_EXEC);
     fs_add("player.wasm", player_wasm_start,
-           (uint64_t)(player_wasm_end - player_wasm_start));
+           (uint64_t)(player_wasm_end - player_wasm_start), FS_MODE_FILE);
     fs_add("test.mp3", test_mp3_start,
-           (uint64_t)(test_mp3_end - test_mp3_start));
+           (uint64_t)(test_mp3_end - test_mp3_start), FS_MODE_FILE);
 #endif
 }
 

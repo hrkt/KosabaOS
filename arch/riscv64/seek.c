@@ -3,7 +3,7 @@
  *
  * RAM FS と SD (FAT) の両方で、同じ手順を試す:
  *
- *   run seek.elf
+ *   run seek
  *     1. create して "ABCDEFGHIJ" (10 バイト) を書く。
  *        書いた直後の位置は 10
  *     2. lseek で 3 へ戻して "xyz" を上書きする。ファイルの

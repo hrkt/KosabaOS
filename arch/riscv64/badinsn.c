@@ -1,7 +1,7 @@
 /* badinsn.c -- エミュレーションできないトラップの検証プログラム
  *
- *   run badinsn.elf     違法命令 (0x00000000) を実行する
- *   run badinsn.elf fp  浮動小数点の misaligned アクセス (fld)
+ *   run badinsn     違法命令 (0x00000000) を実行する
+ *   run badinsn fp  浮動小数点の misaligned アクセス (fld)
  *
  * どちらも M シムでは処理できず、段2 の転送でカーネルへ
  * 届いて、このプログラムだけが終了する (基板は死なない)。

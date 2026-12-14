@@ -1,6 +1,6 @@
 /* wavgen.c -- テスト用 WAV を作る小さな生成プログラム
  *
- *   run wavgen.elf /sd/TEST.WAV
+ *   run wavgen /sd/TEST.WAV
  *
  * nami (doc/nami-design.md) の実機確認用。nami と同じく
  * IwaC の C サブセットで書く。実機のカードへ WAV を
@@ -130,7 +130,7 @@ int32 main(int32 argc, char **argv)
     int32 i;
 
     if (argc < 2) {
-        out_str("usage: wavgen.elf <path>\n");
+        out_str("usage: wavgen <path>\n");
         return 2;
     }
     path = argv[1];

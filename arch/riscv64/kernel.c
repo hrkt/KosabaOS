@@ -275,7 +275,7 @@ void kmain(void)
 
     /* どの版のカーネルか 1 行残す (実機・Wasm デモで
      * 焼けている版を確かめるため)。kputs なので klog にも
-     * 残り、dmesg で読み返せる。ブート後は uname.elf が
+     * 残り、dmesg で読み返せる。ブート後は uname が
      * kernel_version syscall (35) で同じ文字列を出す */
     kputs("version: KosabaOS ");
     kputs(KERNEL_VERSION);
@@ -304,7 +304,7 @@ void kmain(void)
 #if BOARD_FEATURE_LCD
     splash_block(3, 1);  /* getty を起こすところまで来た */
 #endif
-    start_user_named("getty.elf");
+    start_user_named("getty");
     kputs("[kernel] kernel console "
           "(u: uprog, s: getty, m: multitask, l: files, "
           "x: fault, p: pages, t: time)\n");
@@ -312,7 +312,7 @@ void kmain(void)
 
 #if BOARD_FEATURE_LCD
     splash_block(4, 1);  /* カーネルコンソールが受け付けられる */
-    /* 帯 (画面下部) は時計 clock.elf の窓なので、カーネルは
+    /* 帯 (画面下部) は時計 clock の窓なので、カーネルは
      * ここでは何も描かない (doc/userland-design.md 決定 4) */
 #endif
 
@@ -324,11 +324,11 @@ void kmain(void)
             vm_fault_demo();   /* 'x' キーでページフォルトのデモ */
         }
         if (c == 'u') {
-            start_user_named("uprog.elf");  /* 'u' キーで実行 */
+            start_user_named("uprog");  /* 'u' キーで実行 */
             continue;
         }
         if (c == 's') {
-            start_user_named("getty.elf");  /* 's' キーで getty
+            start_user_named("getty");  /* 's' キーで getty
                                              * (番人経由で Nish) */
             continue;
         }

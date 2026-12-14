@@ -1,6 +1,6 @@
 /* recv.c -- シリアル経由のファイル受信 (doc/recv-design.md)
  *
- *   run recv.elf <NAME>
+ *   run recv <NAME>
  *
  * コンソール UART から Kermit の芯だけのプロトコル
  * (stop-and-wait + CRC-16) でバイナリを受け取り、
@@ -142,7 +142,7 @@ int32 main(int32 argc, char **argv)
     int64 off;
 
     if (argc < 2) {
-        out_str("usage: run recv.elf <NAME>\n");
+        out_str("usage: run recv <NAME>\n");
         return 2;
     }
     name = argv[1];

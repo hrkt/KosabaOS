@@ -12,7 +12,7 @@
 #               'q' で復帰、カーネル側 echo の再開)
 #   シナリオ D: 'm' でマルチタスクのデモ (協調で ABAB 交互、
 #               プリエンプティブで塊ごとに交互、全タスク完了)
-#   シナリオ E: 'l' でファイル一覧 (hello.txt と uprog.elf)
+#   シナリオ E: 'l' でファイル一覧 (hello.txt と uprog)
 #
 # 使い方: ./test.sh    (このディレクトリで実行)
 # 終了コード: すべて PASS なら 0、どこか FAIL なら 1
@@ -40,7 +40,7 @@ QEMU=${QEMU:-qemu-system-riscv64}
 # 方法で、3 点そろっているときだけ U が有効になる
 IKESU_DIR=${IKESU_DIR:-../../../../ikesu}
 ikesu_have=1
-for f in build/ikesu.elf build/player.wasm testdata/test.mp3; do
+for f in build/ikesu build/player.wasm testdata/test.mp3; do
     if [ ! -f "$IKESU_DIR/$f" ]; then
         ikesu_have=0
     fi
@@ -49,7 +49,7 @@ done
 # nami (シナリオ AC) の素材。nami/build-nami.sh の成果物が
 # そろっているときだけ AC が有効になる (U と同じ扱い)
 nami_have=1
-for f in nami/nami.elf nami/wavgen.elf; do
+for f in nami/nami nami/wavgen; do
     if [ ! -f "$f" ]; then
         nami_have=0
     fi
@@ -58,14 +58,14 @@ done
 # recv (シナリオ AL) の素材。recv/build-recv.sh の成果物が
 # あるときだけ AL が有効になる (AC と同じ扱い)
 recv_have=1
-if [ ! -f recv/recv.elf ]; then
+if [ ! -f recv/recv ]; then
     recv_have=0
 fi
 
 # fnv (シナリオ BG) の素材。fnv/build-fnv.sh の成果物が
 # あるときだけ BG が有効になる (AL と同じ扱い)
 fnv_have=1
-if [ ! -f fnv/fnv.elf ]; then
+if [ ! -f fnv/fnv ]; then
     fnv_have=0
 fi
 
@@ -149,12 +149,12 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run nap.elf 1 &\n
+send run nap 1 &\n
 # 時刻の印 [2] 以降が残るまで実時間で待つ
 wait nish>
 sleep 4
 send dmesg\n
-wait job: done nap.elf
+wait job: done nap
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -204,7 +204,7 @@ quiet 0.3
 EOF
 out=$(strip_ticks < test-c.log)
 check_order "$out" "hello from KosabaOS (S-mode)" \
-    "[kernel] starting uprog.elf" "hello from user mode!" \
+    "[kernel] starting uprog" "hello from user mode!" \
     "data probe: 8 x" "z" \
     "[kernel] back from user program" "w"
 report "C user mode round trip" $?
@@ -235,10 +235,10 @@ wait nish>
 send exit\n
 wait [kernel] back from user program
 send l
-wait uprog.elf
+wait uprog
 EOF
 out=$(strip_ticks < test-e.log)
-check_order "$out" "[fs] files:" "hello.txt" "uprog.elf"
+check_order "$out" "[fs] files:" "hello.txt" "uprog*"
 report "E filesystem listing" $?
 
 echo "== scenario F: shell =="
@@ -252,7 +252,7 @@ wait nish>
 send cat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
 wait nish>
-send run uprog.elf\n
+send run uprog\n
 wait hello from user mode!
 send q
 wait nish>
@@ -260,7 +260,7 @@ send exit\n
 wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-f.log)
-check_order "$out" "Nish, the KosabaOS shell" "nish> " "nish.elf" \
+check_order "$out" "Nish, the KosabaOS shell" "nish> " "nish*" \
     "Hello from the KosabaOS RAM filesystem." "hello from user mode!" \
     "nish> " "[kernel] back from user program"
 report "F shell (ls / cat / run / exit)" $?
@@ -297,7 +297,7 @@ sync vtcon: start
 send \n
 wait nish>
 send lx\177s\n
-wait nish.elf
+wait nish*
 wait nish>
 send cat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
@@ -312,7 +312,7 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-h.log)
 cats=$(printf '%s' "$out" | grep -o 'Hello from the KosabaOS RAM filesystem\.' | wc -l)
-if [ "$cats" -ge 2 ] && printf '%s' "$out" | grep -q 'nish.elf'; then rc=0; else rc=1; fi
+if [ "$cats" -ge 2 ] && printf '%s' "$out" | grep -q 'nish\*'; then rc=0; else rc=1; fi
 report "H line editing (BS / arrows) + history recall" $rc
 
 echo "== scenario I: shell run failure =="
@@ -325,18 +325,18 @@ send run nosuch.elf\n
 wait run: cannot start
 wait nish>
 send run hello.txt\n
-wait run: cannot start
+wait run: permission denied
 wait nish>
 send ls\n
-wait nish.elf
+wait nish*
 wait nish>
 send exit\n
 wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-i.log)
 check_order "$out" "Nish, the KosabaOS shell" "run: cannot start" \
-    "run: cannot start" "nish.elf" "[kernel] back from user program"
-report "I shell run failure (missing / not an ELF)" $?
+    "run: permission denied" "nish*" "[kernel] back from user program"
+report "I shell run failure (missing / not executable)" $?
 
 echo "== scenario J: exec with arguments =="
 drive test-j.log 18 <<'EOF'
@@ -344,7 +344,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run uprog.elf aa bb cc\n
+send run uprog aa bb cc\n
 wait args: aa bb cc
 send q
 wait nish>
@@ -354,7 +354,7 @@ EOF
 out=$(strip_ticks < test-j.log)
 check_order "$out" "Nish, the KosabaOS shell" "hello from user mode!" \
     "args: aa bb cc" "[kernel] back from user program"
-report "J exec args (run uprog.elf aa bb cc)" $?
+report "J exec args (run uprog aa bb cc)" $?
 
 echo "== scenario K: exit status =="
 drive test-k.log 18 <<'EOF'
@@ -362,7 +362,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run uprog.elf\n
+send run uprog\n
 wait hello from user mode!
 send e
 wait run: exit status 7
@@ -503,7 +503,7 @@ check_order "$out" "Nish, the KosabaOS shell" "created work" \
 report "O fs stage 4 (mkdir/cd/pwd, relative paths, ls /sd)" $?
 
 echo "== scenario P: exec multilevel (chain) =="
-# chain.elf が自分を 3 段まで exec し、終了ステータスが 1 段
+# chain が自分を 3 段まで exec し、終了ステータスが 1 段
 # ごとに +1 されて戻ること。一番上は fd を開いたまま子へ行き、
 # 戻った後に続きが読めること (親の fd とメモリの生存)。
 # スタックは再帰で初期分を超えて使い、fault 伸長も見る。
@@ -514,10 +514,10 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run chain.elf 3\n
+send run chain 3\n
 wait run: exit status 6
 wait nish>
-send run chain.elf deep 25\n
+send run chain deep 25\n
 wait run: exit status 9
 wait nish>
 send exit\n
@@ -552,11 +552,11 @@ wait nish>
 send dmesg\n
 wait page: pool total 24064, free 24064
 wait nish>
-send run chain.elf deep 25\n
+send run chain deep 25\n
 wait run: exit status 9
 wait nish>
 send dmesg\n
-wait exec: denied, depth limit: chain.elf
+wait exec: denied, depth limit: chain
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -566,14 +566,14 @@ rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
     "page: pool total 24064, free 24064" \
     "deep denied" "run: exit status 9" \
-    "exec: denied, depth limit: chain.elf" || rc=1
+    "exec: denied, depth limit: chain" || rc=1
 case "$out" in
     *"deep bottom"*) echo "  unexpected: deep bottom (sanity limit not enforced)"; rc=1 ;;
 esac
 report "Q kernel log (dmesg: boot records + exec denial)" $rc
 
 echo "== scenario R: uptime syscall =="
-# uptime.elf が syscall 31 (起動以来のミリ秒) を呼んで、
+# uptime が syscall 31 (起動以来のミリ秒) を呼んで、
 # (1) 2 回の読みが単調 (減らない)、(2) 500ms の待ちで値が
 # その分進む、(3) 起動直後の値が大まかな範囲 (1 時間未満)
 # に収まる、ことをプログラム側で判定して "uptime ok" と
@@ -584,7 +584,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run uptime.elf\n
+send run uptime\n
 wait uptime ok
 wait nish>
 send exit\n
@@ -651,7 +651,7 @@ fi
 report "S wall clock (Goldfish RTC: read / advance / read-only)" $rc
 
 echo "== scenario T: audio syscalls (dummy device) + FP =="
-# atest.elf が audio_open(44100, 1) → 既知の列を分けて
+# atest が audio_open(44100, 1) → 既知の列を分けて
 # audio_write (300 + 300 + 400 = 1000 サンプル) → audio_close
 # し、Nish の dmesg に出る "audio: close" 行の samples と
 # fnv がホスト側の期待値と一致すること。開く前の write /
@@ -660,7 +660,7 @@ echo "== scenario T: audio syscalls (dummy device) + FP =="
 # (カーネルのメッセージは起きた瞬間にコンソールにも出る
 # ので、"audio: close" 行は atest: done より後 = dmesg での
 # 読み返しに当たる出現で照合する)
-# あわせて fptest.elf (lp64d) で、ユーザープログラム開始時に
+# あわせて fptest (lp64d) で、ユーザープログラム開始時に
 # FPU が有効化されており float / double の四則と変換が
 # 実行時の命令として正しく動くことを確認する
 expected_fnv=$(python3 -c '
@@ -676,10 +676,10 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run atest.elf\n
+send run atest\n
 wait atest: done
 wait nish>
-send run fptest.elf\n
+send run fptest\n
 wait fptest: done
 wait nish>
 send dmesg\n
@@ -705,7 +705,7 @@ report "T audio syscalls (fnv via dmesg) + FP arithmetic" $rc
 echo "== scenario U: ikesu join test (optional) =="
 # Ikesu との合流テスト。素材 (Ikesu 側のビルド成果物) が
 # あるときだけ有効で、無いときは SKIP (数えない)。
-# Nish から ikesu.elf で player.wasm を実行し、test.mp3 の
+# Nish から ikesu で player.wasm を実行し、test.mp3 の
 # デコード結果が参照 PCM と一致すること (dmesg の
 # audio: close 行の samples と fnv) を見る。デコードには
 # QEMU 上で十数秒かかるので待ちは長めに取る
@@ -717,7 +717,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run ikesu.elf player.wasm test.mp3\n
+send run ikesu player.wasm test.mp3\n
 wait nish>
 send dmesg\n
 wait audio: close rate=44100 channels=1 samples=170496
@@ -861,46 +861,46 @@ fi
 report "W clock task (wakes advance during Nish input wait)" $rc
 
 echo "== scenario X: job control (bg jobs) =="
-# スケジューラ段3 (doc/jobs-design.md): slow.elf を bg で
+# スケジューラ段3 (doc/jobs-design.md): slow を bg で
 # 走らせるとプロンプトが即戻り、走っている間に echo が
 # 実行でき、jobs に running と見え、fg が完了まで待つ。
 # 終わったジョブは次のプロンプトで Done 通知が出て
 # (status=5 のもの)、回収されると jobs は空になる。
-# crash.elf のフォルトはそのジョブだけを終わらせ
+# crash のフォルトはそのジョブだけを終わらせ
 # (status=-2)、Nish は無事で fg が faulted を報告する。
-# uprog.elf は bg では getc で stopped になり、fg して
+# uprog は bg では getc で stopped になり、fg して
 # 初めて入力が効く。ジョブ 1 と 2 は getty が起動時に
-# 起こす常駐 (clock.elf と vtcon.elf) が使うので、
+# 起こす常駐 (clock と vtcon) が使うので、
 # 利用者のジョブは 3 番から始まる
 drive test-x.log 40 <<'EOF'
 sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run slow.elf 12 &\n
-wait job 3: slow.elf started
+send run slow 12 &\n
+wait job 3: slow started
 wait slow 1/12
 send echo during\n
 wait during
 wait slow 2/12
 send jobs\n
-wait job 3: slow.elf running
+wait job 3: slow running
 wait nish>
 send fg\n
 wait slow done
 wait nish>
-send run slow.elf 2 5 &\n
-wait job 3: slow.elf started
+send run slow 2 5 &\n
+wait job 3: slow started
 wait nish>
 sleep 1.5
 send echo poke\n
-wait job 3: slow.elf done status=5
+wait job 3: slow done status=5
 wait nish>
 send jobs\n
-wait job 1: clock.elf sleeping
+wait job 1: clock sleeping
 wait nish>
-send run crash.elf &\n
-wait job 3: crash.elf started
+send run crash &\n
+wait job 3: crash started
 wait nish>
 send echo alive\n
 wait alive
@@ -908,11 +908,11 @@ wait nish>
 send fg\n
 wait fg: program faulted
 wait nish>
-send run uprog.elf &\n
+send run uprog &\n
 wait hello from user mode!
 sleep 0.5
 send jobs\n
-wait job 3: uprog.elf stopped
+wait job 3: uprog stopped
 wait nish>
 send fg\n
 quiet 0.3
@@ -920,14 +920,14 @@ send z
 quiet 0.3
 send q
 wait nish>
-send run slow.elf 30 &\n
-wait job 3: slow.elf started
+send run slow 30 &\n
+wait job 3: slow started
 wait slow 1/30
 send kill 3\n
 wait killed job 3
 wait nish>
 send jobs\n
-wait job 1: clock.elf sleeping
+wait job 1: clock sleeping
 wait nish>
 send kill 3\n
 wait kill: no such job
@@ -937,14 +937,14 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-x.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "job 3: slow.elf started" "during" \
-    "job 3: slow.elf running" "slow done" \
-    "job 3: slow.elf done status=5" "job 1: clock.elf sleeping" \
-    "job 3: crash.elf started" "alive" \
-    "job 3: crash.elf done status=-2" "fg: program faulted" \
-    "job 3: uprog.elf started" "hello from user mode!" \
-    "job 3: uprog.elf stopped" \
-    "job 3: slow.elf started" "killed job 3" "job 1: clock.elf sleeping" \
+    "job 3: slow started" "during" \
+    "job 3: slow running" "slow done" \
+    "job 3: slow done status=5" "job 1: clock sleeping" \
+    "job 3: crash started" "alive" \
+    "job 3: crash done status=-2" "fg: program faulted" \
+    "job 3: uprog started" "hello from user mode!" \
+    "job 3: uprog stopped" \
+    "job 3: slow started" "killed job 3" "job 1: clock sleeping" \
     "kill: no such job" \
     "[kernel] back from user program"
 report "X job control (bg / jobs / fg / kill / notice / fault isolation)" $?
@@ -954,7 +954,8 @@ echo "== scenario AB: SD exec =="
 # build.sh が user.elf を UPROG.ELF として取り込んである。
 # 絶対パスでの実行と終了ステータスの伝播 (シナリオ K の
 # SD 版)、cwd を /sd に移しての相対名での実行、ELF でない
-# ファイルが "cannot start" で断られることを見る
+# ファイルが実行ビット無し (permission denied) で
+# 断られることを見る
 drive test-ab.log 30 <<'EOF'
 sync clock: start
 sync vtcon: start
@@ -975,7 +976,7 @@ wait nish>
 send cd /\n
 wait nish>
 send run /sd/HELLO.TXT\n
-wait run: cannot start
+wait run: permission denied
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -984,10 +985,10 @@ out=$(strip_ticks < test-ab.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "hello from user mode!" "run: exit status 7" \
     "hello from user mode!" "run: exit status 7" \
-    "run: cannot start" "[kernel] back from user program"
+    "run: permission denied" "[kernel] back from user program"
 report "AB SD exec (absolute + cwd-relative + non-ELF refused)" $?
 echo "== scenario Y: gfx syscalls (drawing, stage A) =="
-# 画面表示の段A (doc/gfx-design.md): gdemo.elf が前面で
+# 画面表示の段A (doc/gfx-design.md): gdemo が前面で
 # gfx_info → clear → rect x2 → text → line を呼び、窓の
 # 情報 (前面の内容領域 318x202) をコンソールに出す。
 # virt では実描画が無いので、照合は dmesg に残る gfx の
@@ -998,7 +999,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run gdemo.elf\n
+send run gdemo\n
 wait gdemo: done
 wait nish>
 send dmesg\n
@@ -1007,7 +1008,7 @@ wait nish>
 send kill 1\n
 wait killed job 1
 wait nish>
-send run gdemo.elf\n
+send run gdemo\n
 wait gdemo: screen 320x240 win 318x226
 wait gdemo: done
 wait nish>
@@ -1029,7 +1030,7 @@ check_order "$out" "Nish, the KosabaOS shell" \
 report "Y gfx syscalls (info/clear/rect/text/line via dmesg)" $?
 
 echo "== scenario Z: gfx windows (stage B) =="
-# 画面表示の段B (doc/gfx-design.md): gjob.elf を 2 本 bg で
+# 画面表示の段B (doc/gfx-design.md): gjob を 2 本 bg で
 # 走らせると、それぞれの窓が開き (open r=3 / r=4。r=1 は
 # 常駐の時計、r=2 は vtcon)、両方が自分の窓へ描き続ける
 # (rect r=3 / r=4 が両方出る)。
@@ -1042,17 +1043,17 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run gjob.elf 12 &\n
-wait job 3: gjob.elf started
+send run gjob 12 &\n
+wait job 3: gjob started
 wait nish>
-send run gjob.elf 12 &\n
-wait job 4: gjob.elf started
+send run gjob 12 &\n
+wait job 4: gjob started
 wait nish>
 send echo during\n
 wait during
 wait nish>
 send jobs\n
-wait job 4: gjob.elf running
+wait job 4: gjob running
 # fg の focus 記録が rect の記録より後になるよう少し走らせる
 wait gjob 4/12
 send fg\n
@@ -1065,9 +1066,9 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-z.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "job 3: gjob.elf started" "job 4: gjob.elf started" "during" \
-    "job 3: gjob.elf running" "job 4: gjob.elf running" \
-    "gfx: open r=3 \"gjob.elf\"" "gfx: open r=4 \"gjob.elf\"" \
+    "job 3: gjob started" "job 4: gjob started" "during" \
+    "job 3: gjob running" "job 4: gjob running" \
+    "gfx: open r=3 \"gjob\"" "gfx: open r=4 \"gjob\"" \
     "gfx: rect r=3" "gfx: rect r=4" \
     "gfx: focus r=4" "gfx: done r=4" "gfx: close r=4" \
     "gfx: focus r=0" \
@@ -1089,7 +1090,7 @@ echo "== scenario AC: nami player (optional) =="
 # ステレオ MP3 の再生も見る (参照は Ikesu 段6 の値:
 # 428544 サンプル / fnv f002ac917546f7dd)
 if [ "$nami_have" -eq 0 ]; then
-    echo "SKIP: AC nami player (materials not found: nami/nami.elf, nami/wavgen.elf)"
+    echo "SKIP: AC nami player (materials not found: nami/nami, nami/wavgen)"
 else
     ac_expect=$(python3 -c '
 import struct
@@ -1193,13 +1194,13 @@ echo "== scenario AD: screensaver (user program) =="
 # 閾値を差し替えたビルド (SAVER_TEST: 4 秒) が要るので、
 # このシナリオ専用にビルドし直して 2 つのセッションで
 # 見る (通常ビルドは最後に戻す)。OS は検出と合図だけで、
-# 表示は saver.elf。virt には LCD が無いので、照合は
+# 表示は saver。virt には LCD が無いので、照合は
 # コンソールの "saver: start" と遷移の klog 行
 # (両環境で同じ形) の順序と有無で行う:
 #   セッション 1: Nish の入力待ちで無入力を続けると
-#     シェルが saver.elf を起こし ("saver: start")、
+#     シェルが saver を起こし ("saver: start")、
 #     dmesg に "saver: on" → "saver: off" の順で残る。
-#     復帰のキーは saver.elf が console_ungetc (58) で
+#     復帰のキーは saver が console_ungetc (58) で
 #     押し戻すので、dmesg そのものを復帰入力として
 #     送る (先頭の d が飲まれずに実行されれば、
 #     dmesg の出力に "saver: off" が現れる)
@@ -1232,8 +1233,8 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run slow.elf 80 &\n
-wait job 3: slow.elf started
+send run slow 80 &\n
+wait job 3: slow started
 wait nish>
 sleep 13
 send dmesg\n
@@ -1246,7 +1247,7 @@ wait [kernel] back from user program
 EOF
     out=$(strip_ticks < test-ad2.log)
     n_on=$(printf '%s' "$out" | grep -ac 'saver: on' || true)
-    check_order "$out" "job 3: slow.elf started" "slow done" || rc=1
+    check_order "$out" "job 3: slow started" "slow done" || rc=1
     if [ "$n_on" -ne 0 ]; then
         echo "  during job: saver on x$n_on (want 0)"
         rc=1
@@ -1257,7 +1258,7 @@ EOF
 fi
 
 echo "== scenario AE: perf counters =="
-# perf.elf が syscall 33 (性能カウンタ読み) を呼んで、
+# perf が syscall 33 (性能カウンタ読み) を呼んで、
 # 100 万回のループの前後で (1) サイクル数が進む、(2) 命令数
 # がループ回数以上増える、(3) 単調 (減らない)、(4) 不正な
 # 種類には -1、をプログラム側で判定して "perf ok" と出す
@@ -1268,7 +1269,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run perf.elf\n
+send run perf\n
 wait perf ok
 wait nish>
 send exit\n
@@ -1285,7 +1286,7 @@ esac
 report "AE perf counters (advance / monotonic / bad kind)" $rc
 
 echo "== scenario AF: seek + positioned write =="
-# seek.elf が syscall 17 (lseek) と位置指定 write を、
+# seek が syscall 17 (lseek) と位置指定 write を、
 # RAM FS と SD (FAT) の両方で試す: 途中への上書き (大きさ
 # 不変)、終端より後ろへの書き込み (間は 0 埋め)、読み側の
 # ランダムアクセス、エラー系 (負になる seek と不正な基準
@@ -1297,7 +1298,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run seek.elf\n
+send run seek\n
 wait seek ok
 wait nish>
 send exit\n
@@ -1314,7 +1315,7 @@ esac
 report "AF seek + positioned write (ram + sd)" $rc
 
 echo "== scenario AG: ima status display =="
-# ima.elf が引数の単語を大文字化して折り返し、gfx_text で
+# ima が引数の単語を大文字化して折り返し、gfx_text で
 # 前面窓に描く (詳細は ima.c / doc/ima-design.md。シナリオ
 # AF は fs-seek ブランチが使っているので、こちらは AG)。
 # virt では実描画が無いので、ima が出す行と dmesg の
@@ -1324,7 +1325,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run ima.elf fs-seek | seek merge\n
+send run ima fs-seek | seek merge\n
 wait ima: done
 wait nish>
 send dmesg\n
@@ -1364,7 +1365,7 @@ check_order "$out" "Nish, the KosabaOS shell" \
 report "AH oled boot display (init + text via dmesg)" $rc
 
 echo "== scenario AI: oled_text syscall =="
-# oled.elf が syscall 48 で文字列を OLED に出す
+# oled が syscall 48 で文字列を OLED に出す
 # (doc/oled-design.md)。virt では klog の oled text 行と
 # コンソールの "oled: done" で判定する
 drive test-ai.log 15 <<'EOF'
@@ -1372,7 +1373,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run oled.elf hello | new display\n
+send run oled hello | new display\n
 wait oled: done
 wait nish>
 send dmesg\n
@@ -1385,10 +1386,10 @@ out=$(strip_ticks < test-ai.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
     "oled: done" 'oled: text "hello"' 'oled: text "new display"' || rc=1
-report "AI oled_text syscall (oled.elf via dmesg)" $rc
+report "AI oled_text syscall (oled via dmesg)" $rc
 
 echo "== scenario AJ: misaligned access =="
-# misalign.elf が境界にそろっていない ld / sd などを実行し、
+# misalign が境界にそろっていない ld / sd などを実行し、
 # 値が正しく読み書きできるかを確認する (詳細は misalign.c /
 # doc/trap-recovery-design.md。AH / AI は oled ブランチの
 # シナリオで、マージ後に間に来るのでこちらは AJ)。
@@ -1399,7 +1400,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run misalign.elf\n
+send run misalign\n
 wait misalign ok
 wait nish>
 send exit\n
@@ -1412,7 +1413,7 @@ check_order "$out" "Nish, the KosabaOS shell" \
 report "AJ misaligned access (emulation smoke)" $rc
 
 echo "== scenario AK: unemulatable trap (forwarding) =="
-# badinsn.elf が違法命令を実行する。virt では最初から S へ
+# badinsn が違法命令を実行する。virt では最初から S へ
 # 届き、K210 では段2 の転送で届く。どちらでも落ちるのは
 # プログラムだけで、Nish が生きて次のプログラムを実行
 # できることを確認する ("SURVIVED" が出たら通り抜けて
@@ -1422,10 +1423,10 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run badinsn.elf\n
+send run badinsn\n
 wait user program fault
 wait nish>
-send run misalign.elf\n
+send run misalign\n
 wait misalign ok
 wait nish>
 send exit\n
@@ -1438,8 +1439,8 @@ check_order "$out" "Nish, the KosabaOS shell" \
 case "$out" in *SURVIVED*) rc=1;; esac
 report "AK unemulatable trap (program dies, shell survives)" $rc
 
-echo "== scenario AL: serial file receive (recv.elf) =="
-# recv.elf がコンソールからフレーム列を受けて /sd へ書く。
+echo "== scenario AL: serial file receive (recv) =="
+# recv がコンソールからフレーム列を受けて /sd へ書く。
 # 送信ストリームは recv/mkstream.py が作る (重複フレーム
 # と CRC 不正 + 再送を 1 回ずつ混ぜてある)。受け側の
 # 印字する DONE の size/fnv が送った payload と一致
@@ -1458,7 +1459,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run recv.elf TEST.BIN\n
+send run recv TEST.BIN\n
 wait RECV1 READY
 sendfile test-al-stream.bin
 wait RECV1 DONE
@@ -1472,7 +1473,7 @@ EOF
     check_order "$out" "RECV1 READY" \
         "RECV1 DONE size=$exp_size fnv=$exp_fnv" "TEST.BIN" || rc=1
     python3 -c "import sys; sys.exit(0 if b'\x06\x00' in open('test-al.log','rb').read() else 1)" || rc=1
-    report "AL serial file receive (recv.elf)" $rc
+    report "AL serial file receive (recv)" $rc
 else
     echo "SKIP: AL (no recv materials)"
 fi
@@ -1512,27 +1513,27 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run slow.elf 20 &\n
-wait job 3: slow.elf started
+send run slow 20 &\n
+wait job 3: slow started
 wait slow 1/20
 sleep 2
 send ps\n
-wait run 3: slow.elf running
+wait run 3: slow running
 wait nish>
 sleep 0.7
 send ps\n
-wait run 3: slow.elf running
+wait run 3: slow running
 wait nish>
 EOF
 out=$(strip_ticks < test-an.log)
 rc=0
 echo "$out" | grep -Eq "task 3: (sleeping|ready) wakes=[0-9]+ cpu=[0-9]+" || rc=1
-echo "$out" | grep -Eq "run 0: nish.elf (running|input) cpu=[0-9]+" || rc=1
-echo "$out" | grep -Eq "run 3: slow\.elf running cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "run 0: nish (running|input) cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "run 3: slow running cpu=[0-9]+" || rc=1
 report "AN task/runner cpu accounting (ps)" $rc
 
 echo "== scenario AO: sleep_ms + getc timeout (top stage 2) =="
-# nap.elf が sleep_ms で寝て、経過がほぼ回数×500ms に
+# nap が sleep_ms で寝て、経過がほぼ回数×500ms に
 # なること。bg では ps に sleeping と出ること。keywait
 # .elf が入力なしで getc タイムアウトを数えること
 # (doc/top-design.md 段2)
@@ -1541,24 +1542,24 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run nap.elf 4 &\n
-wait job 3: nap.elf started
+send run nap 4 &\n
+wait job 3: nap started
 wait nish>
 sleep 0.8
 send ps\n
-wait nap.elf sleeping
+wait nap sleeping
 wait nish>
 wait nap: elapsed
-send run nap.elf 1\n
+send run nap 1\n
 wait nap done
 wait nish>
-send run keywait.elf 2\n
+send run keywait 2\n
 wait keywait done
 wait nish>
 EOF
 out=$(strip_ticks < test-ao.log)
 rc=0
-echo "$out" | grep -Eq "run 3: nap\.elf sleeping cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "run 3: nap sleeping cpu=[0-9]+" || rc=1
 echo "$out" | grep -Eq "nap: elapsed (19|20|21)[0-9][0-9]" || rc=1
 echo "$out" | grep -Eq "nap: elapsed [45][0-9][0-9]" || rc=1
 echo "$out" | grep -q "nap done" || rc=1
@@ -1566,19 +1567,19 @@ echo "$out" | grep -q "keywait timeout 1/2" || rc=1
 echo "$out" | grep -q "keywait done" || rc=1
 report "AO sleep_ms + getc timeout" $rc
 
-echo "== scenario AP: top.elf monitor (stage 3) =="
-# top.elf が SYS_TASKS を回数分描き直し、各行に %CPU を
-# 付けて終わること。裏で slow.elf を走らせ、run 行に
+echo "== scenario AP: top monitor (stage 3) =="
+# top が SYS_TASKS を回数分描き直し、各行に %CPU を
+# 付けて終わること。裏で slow を走らせ、run 行に
 # % が付くことも見る (doc/top-design.md 段3)
 drive test-ap.log 25 <<'EOF'
 sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run slow.elf 30 &\n
-wait job 3: slow.elf started
+send run slow 30 &\n
+wait job 3: slow started
 wait nish>
-send run top.elf 3\n
+send run top 3\n
 wait top - up
 wait top - up
 wait top - up
@@ -1591,13 +1592,13 @@ out=$(strip_ticks < test-ap.log)
 rc=0
 frames=$(echo "$out" | grep -c "top - up")
 [ "$frames" -ge 3 ] || rc=1
-echo "$out" | grep -Eq "run 3: slow\.elf running cpu=[0-9]+ +[0-9]+\.[0-9]%" || rc=1
+echo "$out" | grep -Eq "run 3: slow running cpu=[0-9]+ +[0-9]+\.[0-9]%" || rc=1
 echo "$out" | grep -q "top-done" || rc=1
-report "AP top.elf monitor" $rc
+report "AP top monitor" $rc
 
 
-echo "== scenario AQ: audio volume (syscall 50 / vol.elf) =="
-# 音量シフトの照会・設定が vol.elf 経由ででき、値が
+echo "== scenario AQ: audio volume (syscall 50 / vol) =="
+# 音量シフトの照会・設定が vol 経由ででき、値が
 # プログラムをまたいでカーネルに残ること。不正な引数は
 # 使い方 + ステータス 2 (doc/audio-driver-design.md 追補)
 drive test-aq.log 30 <<'EOF'
@@ -1605,25 +1606,25 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run vol.elf\n
+send run vol\n
 wait vol: shift=1 (1/2)
 wait nish>
-send run vol.elf 3\n
+send run vol 3\n
 wait vol: shift=3 (1/8)
 wait nish>
-send run vol.elf\n
+send run vol\n
 wait vol: shift=3 (1/8)
 wait nish>
-send run vol.elf mute\n
+send run vol mute\n
 wait vol: shift=5 (mute)
 wait nish>
-send run vol.elf\n
+send run vol\n
 wait vol: shift=5 (mute)
 wait nish>
-send run vol.elf 1\n
+send run vol 1\n
 wait vol: shift=1 (1/2)
 wait nish>
-send run vol.elf 9\n
+send run vol 9\n
 wait run: exit status 2
 wait nish>
 EOF
@@ -1640,7 +1641,7 @@ echo "== scenario AR: console output destination (syscall 54) =="
 # `vt lcd` の後は putc が LCD キューへ行き、シリアルには
 # 出ない。`vt serial` で戻すと再び出る。LCD 行きの文字は
 # 55 の drain でしか回収できないので、ここでは「シリアルに
-# 出ないこと」と「戻した後に出ること」だけを見る (vtcon.elf
+# 出ないこと」と「戻した後に出ること」だけを見る (vtcon
 # が来たら drain 側も足す)
 drive test-ar.log 20 <<'EOF'
 sync clock: start
@@ -1669,8 +1670,8 @@ echo "$out" | grep -q "serial-shown" || rc=1
 echo "$out" | grep -q "vt: serial" || rc=1
 report "AR console output destination" $rc
 
-echo "== scenario AS: vtcon drains the LCD queue (vtcon.elf) =="
-# getty が vtcon.elf をスタートアップで起こし、LCD 期間に
+echo "== scenario AS: vtcon drains the LCD queue (vtcon) =="
+# getty が vtcon をスタートアップで起こし、LCD 期間に
 # キューへ入った出力を drain すること。virt では LCD の絵が
 # 見えないので、serial に戻ったときの "vtcon: drained <n>"
 # (n > 0) を観測の口にする。絵そのものの確認は実機 (W5)
@@ -1680,7 +1681,7 @@ sync vtcon: start
 send \n
 wait nish>
 send jobs\n
-wait vtcon.elf
+wait vtcon
 wait nish>
 send vt lcd\n
 quiet 0.3
@@ -1694,7 +1695,7 @@ EOF
 out=$(strip_ticks < test-as.log)
 rc=0
 echo "$out" | grep -q "vtcon: start" || rc=1
-echo "$out" | grep -q "vtcon.elf" || rc=1
+echo "$out" | grep -q "vtcon" || rc=1
 echo "$out" | grep -q "vtcon-check" && rc=1
 echo "$out" | grep -Eq "vtcon: drained [1-9][0-9]*" || rc=1
 report "AS vtcon drains the LCD queue" $rc
@@ -1743,7 +1744,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run ed.elf /sd/EDTEST.TXT\n
+send run ed /sd/EDTEST.TXT\n
 wait ed: new file
 send a\n
 quiet 0.2
@@ -1760,7 +1761,7 @@ wait nish>
 send cat /sd/EDTEST.TXT\n
 wait second line
 wait nish>
-send run ed.elf /sd/EDTEST.TXT\n
+send run ed /sd/EDTEST.TXT\n
 quiet 0.3
 send 1d\n
 quiet 0.2
@@ -1782,7 +1783,7 @@ echo "$out" | grep -q "ed: new file" || rc=1
 report "AU ed line editor" $rc
 
 echo "== scenario AV: pointer events (WM stage 1) =="
-# ptr.elf を起動し、UART にマウスのデバイスフレーム
+# ptr を起動し、UART にマウスのデバイスフレーム
 # (0xFF, ボタン, dx, dy) を流す。先行バイトは UTF-8 に
 # 現れない 0xF5〜0xFF の帯 (かつては 0x80 で、日本語入力が
 # 食われていた。シナリオ BE 参照)。
@@ -1798,7 +1799,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run ptr.elf\n
+send run ptr\n
 wait ptr: start
 send \377\000\012\005
 wait ptr: move 170 125
@@ -1817,7 +1818,7 @@ check_order "$out" "ptr: start" \
 report "AV pointer events" $rc
 
 echo "== scenario AW: oled_line syscall (screen layer stage 2) =="
-# oled.elf line が syscall 56 で 1 行だけ描く
+# oled line が syscall 56 で 1 行だけ描く
 # (doc/screen-layer-design.md 段2)。virt では klog の
 # oled line 行とコンソールの "oled: line done" で判定する
 drive test-aw.log 15 <<'EOF'
@@ -1825,7 +1826,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run oled.elf line 2 hello line\n
+send run oled line 2 hello line\n
 wait oled: line done
 wait nish>
 send dmesg\n
@@ -1838,7 +1839,7 @@ out=$(strip_ticks < test-aw.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
     "oled: line done" 'oled: line 2 "hello line"' || rc=1
-report "AW oled_line syscall (oled.elf via dmesg)" $rc
+report "AW oled_line syscall (oled via dmesg)" $rc
 
 echo "== scenario AY: virtio-blk persistence =="
 # virtio-blk (boards/virt/virtio_blk.c): ホスト側のイメージ
@@ -1878,7 +1879,7 @@ report "AY virtio-blk persistence (write, reboot, read back)" $rc
 
 echo "== scenario AZ: oledcon drains the queue (OLED front) =="
 # /sd/OLEDCON があると、getty が vtcon の代わりに
-# oledcon.elf を起こして行き先を両方 (2) にする (AT の
+# oledcon を起こして行き先を両方 (2) にする (AT の
 # OLED 版)。virt では OLED の絵が見えないので、serial に
 # 戻ったときの "oledcon: drained <n>" (n > 0) を観測の
 # 口にする。あわせて、OLED 前面の起動では vtcon が
@@ -1915,7 +1916,7 @@ echo "$out" | grep -Eq "oledcon: drained [1-9][0-9]*" || rc=1
 report "AZ oledcon drains the queue (OLED front)" $rc
 
 echo "== scenario BA: standard fd + dup2/fd_kind (stderr stage 1) =="
-# fdtest.elf が標準 fd (0/1/2) の初期値と種類、write(2) の
+# fdtest が標準 fd (0/1/2) の初期値と種類、write(2) の
 # コンソール出力、open の 3 番からの割り当て、dup2 で fd 1 を
 # ファイルへ向ける形 (write(1) と putc がファイルへ、write(2)
 # はコンソールに残る)、exec した子への fd 0/1/2 の引き継ぎ、
@@ -1928,7 +1929,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run fdtest.elf\n
+send run fdtest\n
 wait fdtest child stderr
 send ping\n
 wait fdtest ok
@@ -1948,7 +1949,7 @@ esac
 report "BA standard fd + dup2/fd_kind (stderr stage 1)" $rc
 
 echo "== scenario BB: anonymous mmap/munmap (heap stage 1) =="
-# mmaptest.elf が匿名 mmap の確保と読み書き、ゼロ埋め、
+# mmaptest が匿名 mmap の確保と読み書き、ゼロ埋め、
 # munmap 後の VA 再利用 (first-fit)、エラー系 (長さ 0・
 # shared 指定・未知の flags・領域超過・開始アドレスでない
 # munmap・長さ違い)、段あたり 16 件の上限、mmap 領域の
@@ -1962,7 +1963,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run mmaptest.elf\n
+send run mmaptest\n
 wait mmaptest ok
 wait nish>
 send exit\n
@@ -1981,7 +1982,7 @@ esac
 report "BB anonymous mmap/munmap (heap stage 1)" $rc
 
 echo "== scenario BC: Nish redirection (stderr stage 2) =="
-# redirtest.elf は fd 1 へ "redir-out"、fd 2 へ "redir-err" を
+# redirtest は fd 1 へ "redir-out"、fd 2 へ "redir-err" を
 # 出す。> で stdout がファイルへ入り stderr はコンソールに
 # 残ること、2> で逆になること、>> で追記されること、
 # < で stdin がファイルから来ること、複数指定・くっついた
@@ -1996,19 +1997,19 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run redirtest.elf > bc-out.txt\n
+send run redirtest > bc-out.txt\n
 wait redir-err
 wait nish>
 send cat bc-out.txt\n
 wait redir-out
 wait nish>
-send run redirtest.elf 2> bc-err.txt\n
+send run redirtest 2> bc-err.txt\n
 wait redir-out
 wait nish>
 send cat bc-err.txt\n
 wait redir-err
 wait nish>
-send run redirtest.elf >> bc-out.txt\n
+send run redirtest >> bc-out.txt\n
 wait redir-err
 wait nish>
 send cat bc-out.txt\n
@@ -2018,10 +2019,10 @@ wait nish>
 send write bc-in.txt hello-stdin\n
 wait wrote bc-in.txt
 wait nish>
-send run redirtest.elf in < bc-in.txt\n
+send run redirtest in < bc-in.txt\n
 wait redir-in: hello-stdin
 wait nish>
-send run redirtest.elf > bc-both.txt 2> bc-both-err.txt\n
+send run redirtest > bc-both.txt 2> bc-both-err.txt\n
 wait nish>
 send cat bc-both.txt\n
 wait redir-out
@@ -2029,22 +2030,22 @@ wait nish>
 send cat bc-both-err.txt\n
 wait redir-err
 wait nish>
-send run redirtest.elf >bc-att.txt\n
+send run redirtest >bc-att.txt\n
 wait redir-err
 wait nish>
 send cat bc-att.txt\n
 wait redir-out
 wait nish>
-send run redirtest.elf > bc-bg.txt &\n
+send run redirtest > bc-bg.txt &\n
 wait redir-err
 quiet 0.3
 send cat bc-bg.txt\n
 wait redir-out
 wait nish>
-send run redirtest.elf < bc-none.txt\n
+send run redirtest < bc-none.txt\n
 wait run: cannot open bc-none.txt
 wait nish>
-send run redirtest.elf > /no-dir/bc.txt\n
+send run redirtest > /no-dir/bc.txt\n
 wait run: cannot open /no-dir/bc.txt
 wait nish>
 send echo bc-done\n
@@ -2085,10 +2086,10 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run uux.elf wiki KosabaOS\n
+send run uux wiki KosabaOS\n
 wait uux: host bridge not available
 wait nish>
-send run uux.elf\n
+send run uux\n
 wait usage: uux
 wait nish>
 send echo bd-done\n
@@ -2151,7 +2152,7 @@ echo "== scenario BF: FAT read position cache (fattest) =="
 # chain_read が毎回先頭から FAT の鎖をたどり直すと、逐次
 # 読みでも位置に比例して遅くなる (nami の後半の遅れの
 # 主因)。読み位置のクラスタを fat_file に覚える対策の
-# 正しさを fattest.elf で見る: 1 MiB の模様ファイルの
+# 正しさを fattest で見る: 1 MiB の模様ファイルの
 # 逐次読み・前方/後方 seek・読み直し・EOF またぎ・
 # dup2 の複製からの読みを全部照合する。逐次読みの
 # 命令数も fattest seq 行に出る (効き目の物差し)
@@ -2160,7 +2161,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run fattest.elf\n
+send run fattest\n
 wait fattest ok
 wait nish>
 send echo bf-done\n
@@ -2179,8 +2180,8 @@ case "$out" in
 esac
 report "BF FAT read position cache (fattest)" $rc
 
-echo "== scenario BG: fnv command (fnv.elf) =="
-# fnv.elf がファイルの FNV-1a-64 とサイズを出す。期待値は
+echo "== scenario BG: fnv command (fnv) =="
+# fnv がファイルの FNV-1a-64 とサイズを出す。期待値は
 # hello.txt の中身 (fs.c の固定文字列、82 バイト) から
 # ホスト側で独立に計算したもの。複数ファイル指定、存在
 # しないファイル (エラー行 + 終了ステータス 1)、引数なし
@@ -2192,14 +2193,14 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run fnv.elf hello.txt hello.txt\n
+send run fnv hello.txt hello.txt\n
 wait fnv=fd855bfc24090793 size=82 hello.txt
 wait nish>
-send run fnv.elf no-such.txt\n
+send run fnv no-such.txt\n
 wait fnv: cannot open no-such.txt
 wait run: exit status 1
 wait nish>
-send run fnv.elf\n
+send run fnv\n
 wait usage: fnv <path> [path ...]
 wait run: exit status 2
 wait nish>
@@ -2216,13 +2217,13 @@ EOF
         "usage: fnv <path> [path ...]" \
         "run: exit status 2" \
         "[kernel] back from user program" || rc=1
-    report "BG fnv command (fnv.elf)" $rc
+    report "BG fnv command (fnv)" $rc
 else
     echo "SKIP: BG (no fnv materials)"
 fi
 
-echo "== scenario BH: kernel version (boot log + uname.elf) =="
-# ブートログに version: 行が出て、uname.elf が
+echo "== scenario BH: kernel version (boot log + uname) =="
+# ブートログに version: 行が出て、uname が
 # kernel_version syscall (35) で同じ文字列を出すこと。
 # ハッシュ自体は環境依存 (dirty の有無も含む) なので、
 # 形式 (7 桁 16 進、-dirty 付き可、または unknown) と
@@ -2232,7 +2233,7 @@ sync clock: start
 sync vtcon: start
 send \n
 wait nish>
-send run uname.elf\n
+send run uname\n
 wait KosabaOS
 wait nish>
 send exit\n
@@ -2253,7 +2254,7 @@ esac
 check_order "$out" "hello from KosabaOS" \
     "version: KosabaOS" "Nish, the KosabaOS shell" \
     "[kernel] back from user program" || rc=1
-report "BH kernel version (boot log + uname.elf)" $rc
+report "BH kernel version (boot log + uname)" $rc
 
 echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
 # 組み込みでない名前は実行ファイルとして探す: cwd → / →
@@ -2262,7 +2263,7 @@ echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
 # バック、/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
 # 到達、リダイレクト、& 起動、見つからない名前の
 # エラー、組み込みの優先 (echo.elf があっても echo は
-# 組み込み)、run 形式の互換 (run uname / run uname.elf)
+# 組み込み)、run 形式の互換 (run uname / run uname)
 # を見る。使うプログラムは常時埋め込まれる uname / copy /
 # slow だけなので素材に依存しない
 drive test-bi.log 60 <<'EOF'
@@ -2282,7 +2283,7 @@ wait KosabaOS
 wait nish>
 send cd /\n
 wait nish>
-send copy uname.elf /sd/BIUNAME.ELF\n
+send copy uname /sd/BIUNAME.ELF\n
 wait copied
 wait nish>
 send cd bi\n
@@ -2306,7 +2307,7 @@ wait nish>
 send nosuchcmd\n
 wait nosuchcmd: command not found
 wait nish>
-send copy uname.elf echo.elf\n
+send copy uname echo.elf\n
 wait copied
 wait nish>
 send echo bi-builtin\n
@@ -2315,7 +2316,7 @@ wait nish>
 send run uname\n
 wait KosabaOS
 wait nish>
-send run uname.elf\n
+send run uname\n
 wait KosabaOS
 wait nish>
 send echo bi-done\n
@@ -2333,10 +2334,88 @@ rc=0
 # (echo.elf が実行されると KosabaOS の行になる)
 [ "$(echo "$out" | grep -ac '^bi-builtin$')" -eq 1 ] || rc=1
 check_order "$out" "Nish, the KosabaOS shell" \
-    "job " "slow.elf started" "slow done" \
+    "job " "slow started" "slow done" \
     "nosuchcmd: command not found" \
     "bi-done" "[kernel] back from user program" || rc=1
 report "BI sh-style command resolution (no run, no .elf)" $rc
+
+echo "== scenario BJ: execute bit + chmod (mode) =="
+# ファイルのモード (実行ビット、doc/syscalls.md のモードの
+# 節)。ls の * 印、実行ビット無しの permission denied、
+# copy で作ったファイル (既定は実行ビット無し) を
+# chmod +x / -x / 8進で切り替えること、SD では拡張子
+# .ELF だけが実行可能で chmod は断られることを見る。
+# 素材に依存しない uname / copy だけで構成する
+drive test-bj.log 60 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send ls\n
+wait uname*
+wait nish>
+send hello.txt\n
+wait hello.txt: permission denied
+wait nish>
+send copy uname bjprog\n
+wait copied
+wait nish>
+send bjprog\n
+wait bjprog: permission denied
+wait nish>
+send chmod +x bjprog\n
+wait nish>
+send bjprog\n
+wait KosabaOS
+wait nish>
+send chmod -x bjprog\n
+wait nish>
+send bjprog\n
+wait bjprog: permission denied
+wait nish>
+send chmod 755 bjprog\n
+wait nish>
+send bjprog\n
+wait KosabaOS
+wait nish>
+send copy uname /sd/BJPROG\n
+wait copied
+wait nish>
+send run /sd/BJPROG\n
+wait run: permission denied
+wait nish>
+send copy uname /sd/BJPROG.ELF\n
+wait copied
+wait nish>
+send run /sd/BJPROG.ELF\n
+wait KosabaOS
+wait nish>
+send chmod +x /sd/BJPROG\n
+wait chmod: cannot change mode
+wait nish>
+send ls /sd\n
+wait BJPROG.ELF*
+wait nish>
+send echo bj-done\n
+wait bj-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bj.log)
+rc=0
+# ls で hello.txt に * が付いていないこと
+case "$out" in
+    *"hello.txt*"*) echo "  unexpected: hello.txt* in ls"; rc=1 ;;
+esac
+check_order "$out" "Nish, the KosabaOS shell" \
+    "uname*" "hello.txt: permission denied" \
+    "bjprog: permission denied" "KosabaOS" \
+    "bjprog: permission denied" "KosabaOS" \
+    "run: permission denied" "KosabaOS" \
+    "chmod: cannot change mode" "BJPROG.ELF*" \
+    "bj-done" "[kernel] back from user program" || rc=1
+report "BJ execute bit + chmod (mode)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

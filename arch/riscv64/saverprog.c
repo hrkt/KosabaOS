@@ -1,5 +1,5 @@
 /* saverprog.c -- スクリーンセーバー (ユーザープログラム)。
- * 埋め込み名は saver.elf。doc/screensaver-design.md、
+ * 埋め込み名は saver。doc/screensaver-design.md、
  * doc/userland-design.md 決定 4。
  *
  * OS は無入力の検出と切り替えだけを持ち、表示はこの

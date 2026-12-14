@@ -1,7 +1,7 @@
 /* oledcon.c -- OLED 側のコンソールクライアント
  * (画面層の応用、doc/screen-layer-design.md)。
  *
- * vtcon.elf (LCD) の OLED 版。セッションの出力の行き先
+ * vtcon (LCD) の OLED 版。セッションの出力の行き先
  * (syscall 54) が LCD キュー (1) か両方 (2) の間、キュー
  * に溜まった putc 出力を console_read (55) で drain し、
  * 画面層の核 (screen.c) のグリッド (21 桁 x 8 行) へ

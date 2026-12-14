@@ -2,12 +2,12 @@
  * doc/userland-design.md 決定 7 (段4)。
  *
  * カーネルが最初に起こすユーザープログラム。仕事は 2 つ:
- *   1. スタートアップ: 常駐プログラム (時計 clock.elf と
- *      LCD 側の端末 vtcon.elf) をジョブとして起こす (決定 5)。
+ *   1. スタートアップ: 常駐プログラム (時計 clock と
+ *      LCD 側の端末 vtcon) をジョブとして起こす (決定 5)。
  *      あわせて、SD に /sd/VTFRONT があればセッションの出力
  *      先を最初から「両方」にして、液晶を前面として Nish を
  *      起こす (VT 週末版 W3)。SD に /sd/OLEDCON があれば
- *      vtcon の代わりに oledcon.elf を起こし、同じく行き先を
+ *      vtcon の代わりに oledcon を起こし、同じく行き先を
  *      「両方」にして OLED を前面とする (キューを drain する
  *      常駐は 1 つだけ、という約束のため)。行き先が両方ならシリアルも
  *      保守路として生き続ける。マーカーが無ければ従来どおり
@@ -72,8 +72,8 @@ void _start(void)
 
     puts_("getty: start\n");
     /* コンソールのキューを drain する常駐は 1 つだけ。
-     * /sd/OLEDCON があれば OLED 側 (oledcon.elf) を、
-     * 無ければ LCD 側 (vtcon.elf) を起こす */
+     * /sd/OLEDCON があれば OLED 側 (oledcon) を、
+     * 無ければ LCD 側 (vtcon) を起こす */
     {
         long fd = syscall3(SYS_OPEN, (long)"/sd/OLEDCON", 0, 0);
         if (fd >= 0) {
@@ -82,15 +82,15 @@ void _start(void)
         }
     }
     /* スタートアップ (決定 5)。時計とコンソールクライアント */
-    syscall3(SYS_JOB_RUN, (long)"clock.elf", (long)"clock.elf", 0);
+    syscall3(SYS_JOB_RUN, (long)"clock", (long)"clock", 0);
     if (oled_front) {
-        syscall3(SYS_JOB_RUN, (long)"oledcon.elf",
-                 (long)"oledcon.elf", 0);
+        syscall3(SYS_JOB_RUN, (long)"oledcon",
+                 (long)"oledcon", 0);
         syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
         puts_("getty: oled front (/sd/OLEDCON)\n");
     } else {
-        syscall3(SYS_JOB_RUN, (long)"vtcon.elf",
-                 (long)"vtcon.elf", 0);
+        syscall3(SYS_JOB_RUN, (long)"vtcon",
+                 (long)"vtcon", 0);
         /* W3: マーカーがあれば液晶を前面にしてから
          * Nish を起こす */
         long fd = syscall3(SYS_OPEN, (long)"/sd/VTFRONT", 0, 0);
@@ -101,8 +101,8 @@ void _start(void)
         }
     }
     for (;;) {
-        long r = syscall3(SYS_EXEC, (long)"nish.elf",
-                          (long)"nish.elf", 0);
+        long r = syscall3(SYS_EXEC, (long)"nish",
+                          (long)"nish", 0);
         if (r == -2) {
             /* Nish がフォルトで落ちた: 起こし直す */
             faults++;
@@ -115,7 +115,7 @@ void _start(void)
             continue;
         }
         if (r < 0) {
-            puts_("getty: cannot start nish.elf\n");
+            puts_("getty: cannot start nish\n");
             exit_(1);
         }
         /* 正常終了: getty も終わってカーネルコンソールへ */

@@ -1,7 +1,7 @@
 /* mmaptest.c -- 匿名 mmap / munmap の検証用ユーザープログラム
  * (doc/heap-design.md 段1)
  *
- *   run mmaptest.elf
+ *   run mmaptest
  *     1. mmap で 2 ページ確保: ページ整列・領域先頭・
  *        ゼロ埋めを確認して模様を書く。もう 1 ページ確保して
  *        別の場所に付くことも確認する ("mmaptest alloc ok")
@@ -25,7 +25,7 @@
  *     終わる (子モードは 20 番台)。test.sh シナリオ BB が
  *     マーカーの順序と FAIL の不在で判定する
  *
- *   run mmaptest.elf child   (6 の子モード。直接は使わない)
+ *   run mmaptest child   (6 の子モード。直接は使わない)
  */
 
 #define SYS_PUTC 1
@@ -242,8 +242,8 @@ void _start(int argc, char **argv)
 
     /* 6. exec した子は空の割り当て表で始まる。親の r と q は
      * 子が終わってもそのまま残る */
-    r = syscall3(SYS_EXEC, (long)"mmaptest.elf",
-                 (long)"mmaptest.elf child", 0);
+    r = syscall3(SYS_EXEC, (long)"mmaptest",
+                 (long)"mmaptest child", 0);
     if (r != 7) {
         syscall3(SYS_EXIT, fail("child status"), 0, 0);
     }

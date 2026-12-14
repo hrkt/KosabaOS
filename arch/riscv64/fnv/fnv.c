@@ -1,6 +1,6 @@
 /* fnv.c -- ファイルの FNV-1a-64 を出す小さいコマンド
  *
- *   run fnv.elf <path> [path ...]
+ *   run fnv <path> [path ...]
  *
  * 各ファイルについて 1 行出す:
  *   fnv=<16桁16進> size=<バイト数> <path>

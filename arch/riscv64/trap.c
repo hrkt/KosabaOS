@@ -294,6 +294,10 @@ void trap_init(void)
 #define SYS_INPUT_EVENT 57
 #define SYS_CONSOLE_UNGETC 58
 #define SYS_HOST_BRIDGE 59
+/* 60〜 はファイル管理の続き (10〜19 が満杯のため。
+ * doc/syscalls.md のモードの節) */
+#define SYS_CHMOD 60
+#define SYS_FILE_MODE 61
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -613,6 +617,49 @@ static const char *sd_rel(const char *abs)
     return abs[3] == '\0' ? abs + 3 : abs + 4;
 }
 
+/* 名前が .elf / .ELF で終わっているか (大文字小文字は
+ * 問わない)。SD (FAT) にはモードが無いので、拡張子が
+ * 実行ビットの代わりをする (doc/syscalls.md の
+ * モードの節、Linux vfat の showexec 相当) */
+static int has_elf_suffix(const char *name)
+{
+    int n = 0;
+    const char *e;
+    while (name[n] != '\0') {
+        n++;
+    }
+    if (n < 4) {
+        return 0;
+    }
+    e = name + n - 4;
+    return e[0] == '.' &&
+        (e[1] == 'e' || e[1] == 'E') &&
+        (e[2] == 'l' || e[2] == 'L') &&
+        (e[3] == 'f' || e[3] == 'F');
+}
+
+/* 解決済み絶対パスのモード。RAM FS は実物、/sd 配下は
+ * 拡張子から合成する。ファイルが無ければ -1。
+ * file_mode (61) と exec / job_run の実行ビット検査で使う */
+static long mode_of_abs(const char *abs)
+{
+    if (is_sd_abs(abs)) {
+        struct fat_file fat;
+        if (fat_ensure_mounted() != 0 ||
+            fat_find(sd_rel(abs), &fat) != 0) {
+            return -1;
+        }
+        return has_elf_suffix(abs) ? FS_MODE_EXEC : FS_MODE_FILE;
+    }
+    {
+        struct fs_file *f = fs_find(abs + 1);
+        if (f == 0) {
+            return -1;
+        }
+        return (long)f->mode;
+    }
+}
+
 /* SD 書き込みの締め忘れを拾う: テーブルの持ち主が close
  * しないまま終わった書き込み用 fd があれば、目録への
  * 書き戻し (fat_close_write) を済ませる。RAM FS 側は
@@ -780,6 +827,16 @@ static int do_exec(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
         }
+        if (!has_elf_suffix(abs)) {
+            /* SD では拡張子 .ELF が実行ビットの代わり
+             * (モードの節)。データファイルを誤って
+             * 実行しないための区別 */
+            kputs("exec: not executable: ");
+            kputs(name);
+            kputc('\n');
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
         if (sd_open_for_write(&fat)) {
             kputs("exec: sd file open for writing: ");
             kputs(name);
@@ -791,6 +848,15 @@ static int do_exec(uint64_t *frame)
     } else {
         f = fs_find(abs + 1);
         if (f == 0 || f->is_dir) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        if (!(f->mode & FS_MODE_X)) {
+            /* 実行ビットが無いものはコマンドではない
+             * (モードの節)。ELF の形をしていても断る */
+            kputs("exec: not executable: ");
+            kputs(name);
+            kputc('\n');
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
         }
@@ -939,7 +1005,7 @@ static int console_owner = 0;  /* コンソールの持ち主 (0 = 前面) */
  * カーネル自身の kputs は従来どおり UART 固定 */
 static int session_out_mode = 0;
 
-/* LCD 行きの putc を溜めるリング (vtcon.elf が 55 で
+/* LCD 行きの putc を溜めるリング (vtcon が 55 で
  * drain する)。作り手を止めないため、満杯なら捨てて
  * 数えるだけにする (realtime 原則 1) */
 #define LCD_CON_RING_SIZE 4096
@@ -1251,7 +1317,7 @@ static int jobs_any_active(void)
 /* セーバーの判定用: 常駐の基盤ジョブを除いて、通常の
  * ジョブが 1 つでも居るか。基盤ジョブは getty が Nish
  * より先に起こすもの (帯の窓の持ち主 = 時計と、LCD 側の
- * 端末エミュレータ vtcon.elf) で、居ること自体は「人が
+ * 端末エミュレータ vtcon) で、居ること自体は「人が
  * 使っている」合図にならない。基盤が増えたらここに足す */
 static int jobs_any_active_except_residents(void)
 {
@@ -1264,7 +1330,7 @@ static int jobs_any_active_except_residents(void)
         if (strip >= 1 && i == strip - 1) {
             continue;
         }
-        if (str_eq(jobs[i].name, "vtcon.elf")) {
+        if (str_eq(jobs[i].name, "vtcon")) {
             continue;
         }
         return 1;
@@ -1492,14 +1558,17 @@ static void do_job_run(uint64_t *frame)
         /* exec と同じく /sd 上の ELF も対象 (ローダ共有。
          * doc/sd-exec-design.md 決め事5) */
         if (fat_find(sd_rel(abs), &fat) != 0 ||
+            !has_elf_suffix(abs) ||
             sd_open_for_write(&fat)) {
+            /* 実行ビットの扱いは exec と同じ (SD は
+             * 拡張子 .ELF が代わり。モードの節) */
             frame[FRAME_A0] = (uint64_t)-1;
             return;
         }
         from_sd = 1;
     } else {
         f = fs_find(abs + 1);
-        if (f == 0 || f->is_dir) {
+        if (f == 0 || f->is_dir || !(f->mode & FS_MODE_X)) {
             frame[FRAME_A0] = (uint64_t)-1;
             return;
         }
@@ -2257,7 +2326,7 @@ static void ring_enqueue_dma(const unsigned char *buf, uint64_t n)
  * 振幅だと大きすぎるので、投入側で一律に落とす
  * (2026-11-21、ユーザーの希望)。1 = 半分 (約 -6dB)。
  * 2026-11-23 からは syscall 50 (audio_set_volume) で
- * 実行時に変えられる (表口は vol.elf)。既定は 1。
+ * 実行時に変えられる (表口は vol)。既定は 1。
  * FNV の帳簿はユーザーの元のバイト列で数える (write
  * 側) ので、検証値には影響しない。
  * 変数そのものは上の状態変数の並び (BOARD_FEATURE_AUDIO
@@ -2950,14 +3019,17 @@ static int do_syscall(uint64_t *frame)
     case SYS_READDIR: {
         /* a0 = 番号、a1 = 名前バッファ (32 バイト)、
          * a2 = ディレクトリのパス (NULL なら cwd)。
-         * 戻り値: 1 = ファイル、2 = ディレクトリ、0 = 終わり、
-         * -1 = そのディレクトリは無い (段4 で拡張)。
+         * 戻り値: 1 = ファイル、2 = ディレクトリ、
+         * 3 = 実行ビットのあるファイル、0 = 終わり、
+         * -1 = そのディレクトリは無い (段4 で拡張、
+         * 3 は実行ビット追加で。ls の * 印用)。
          * バッファには要素名だけが入る */
         char dirbuf[PATH_MAX];
         char abs[PATH_MAX];
         char namebuf[32];
         uint64_t len = 0;
         int is_dir = 0;
+        int is_exec = 0;
         if (frame[FRAME_A2] != 0) {
             if (copy_user_string(frame[FRAME_A2], dirbuf,
                                  sizeof(dirbuf)) != 0 ||
@@ -2983,6 +3055,8 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
             is_dir = d;
+            /* SD は拡張子 .ELF が実行ビットの代わり */
+            is_exec = !d && has_elf_suffix(namebuf);
         } else {
             if (!fs_is_dir(abs + 1) ||
                 fs_child(abs + 1, (int)frame[FRAME_A0], namebuf,
@@ -2994,6 +3068,9 @@ static int do_syscall(uint64_t *frame)
                                       : (uint64_t)-1;
                 break;
             }
+            is_exec = !is_dir &&
+                (fs_child_mode(abs + 1, (int)frame[FRAME_A0]) &
+                 FS_MODE_X) != 0;
         }
         while (namebuf[len] != '\0') {
             len++;
@@ -3004,7 +3081,7 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        frame[FRAME_A0] = is_dir ? 2 : 1;
+        frame[FRAME_A0] = is_dir ? 2 : (is_exec ? 3 : 1);
         break;
     }
     case SYS_EXEC:
@@ -3245,7 +3322,7 @@ static int do_syscall(uint64_t *frame)
         /* カーネルのバージョン文字列 (doc/syscalls.md の
          * 35 番)。getcwd と同じ流儀で、NUL 込みの長さを
          * 返す。ブートログの version: 行と同じ文字列で、
-         * uname.elf がブート後の確認に使う */
+         * uname がブート後の確認に使う */
         const char *ver = KERNEL_VERSION;
         uint64_t len = 0;
         while (ver[len] != '\0') {
@@ -3259,6 +3336,41 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         frame[FRAME_A0] = len;
+        break;
+    }
+    case SYS_CHMOD: {
+        /* モード設定 (60、doc/syscalls.md のモードの節)。
+         * RAM FS のみ。FAT にはモードが無いので /sd 配下は
+         * -1 (実行可否は拡張子 .ELF で決まる) */
+        char name[PATH_MAX];
+        char abs[PATH_MAX];
+        struct fs_file *f;
+        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            resolve_path(name, abs) != 0 ||
+            frame[FRAME_A1] > 0777 || is_sd_abs(abs)) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        f = fs_find(abs + 1);
+        if (f == 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        f->mode = (uint32_t)frame[FRAME_A1];
+        frame[FRAME_A0] = 0;
+        break;
+    }
+    case SYS_FILE_MODE: {
+        /* モード照会 (61)。Nish のコマンド解決が実行できる
+         * 候補かを知るための口。/sd 配下は拡張子から合成 */
+        char name[PATH_MAX];
+        char abs[PATH_MAX];
+        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            resolve_path(name, abs) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = (uint64_t)mode_of_abs(abs);
         break;
     }
     case SYS_CREATE: {
@@ -3855,7 +3967,7 @@ static int do_syscall(uint64_t *frame)
          * 仕様は doc/syscalls.md の 54 番 */
         int64_t v = (int64_t)frame[FRAME_A0];
         if (v < 0) {
-            /* 問い合わせはどの走者からでも呼べる (vtcon.elf
+            /* 問い合わせはどの走者からでも呼べる (vtcon
              * が行き先を知るための口)。設定だけ前面限定 */
             frame[FRAME_A0] = (uint64_t)session_out_mode;
         } else if (cur_runner != 0) {
