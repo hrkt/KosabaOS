@@ -1,12 +1,12 @@
 /* keywait.c -- getc タイムアウト (a1) の検証用プログラム
  *
- *   run keywait.elf [回数]
+ *   run keywait [回数]
  *     400ms のタイムアウト付き getc を回数分くり返し、
  *     タイムアウトするたびに "keywait timeout i/N"、
  *     文字が来たら "keywait got <c>" と出して終わる。
  *     全部タイムアウトしたら "keywait done"。
  *
- * top.elf が「1 秒ごとに描き直し、q で終わる」ために
+ * top が「1 秒ごとに描き直し、q で終わる」ために
  * 必要な待ち方 (test.sh シナリオ AN、doc/top-design.md)。
  */
 

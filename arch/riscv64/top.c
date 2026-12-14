@@ -1,6 +1,6 @@
 /* top.c -- Unix の top 風モニタ (doc/top-design.md 段3)
  *
- *   run top.elf [回数]
+ *   run top [回数]
  *     1 秒ごとに SYS_TASKS (11) を読み直し、前回との
  *     cpu= の差分から %CPU を出して描き直す。q で終了。
  *     回数を渡すと、その回数だけ描いて終わる (テスト用)。

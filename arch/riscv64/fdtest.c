@@ -1,7 +1,7 @@
 /* fdtest.c -- 標準 fd (0/1/2) と dup2 / fd_kind の検証用
  * ユーザープログラム (doc/stderr-design.md 段1)
  *
- *   run fdtest.elf
+ *   run fdtest
  *     1. fd_kind: 0 = コンソール入力 (1)、1/2 = コンソール
  *        出力 (2)、未使用と範囲外は -1
  *     2. write(2) がコンソールに出る ("fdtest stderr ok")
@@ -26,7 +26,7 @@
  *     終わる (子モードは 20 番台)。test.sh シナリオ BA が
  *     マーカーの順序と FAIL の不在で判定する
  *
- *   run fdtest.elf child   (5 の子モード。直接は使わない)
+ *   run fdtest child   (5 の子モード。直接は使わない)
  */
 
 #define SYS_PUTC 1
@@ -227,8 +227,8 @@ void _start(int argc, char **argv)
         syscall3(SYS_DUP2, fd, 1, 0) != 1) {
         syscall3(SYS_EXIT, fail("prepare inherit"), 0, 0);
     }
-    r = syscall3(SYS_EXEC, (long)"fdtest.elf",
-                 (long)"fdtest.elf child", 0);
+    r = syscall3(SYS_EXEC, (long)"fdtest",
+                 (long)"fdtest child", 0);
     if (syscall3(SYS_DUP2, 7, 1, 0) != 1) {
         syscall3(SYS_EXIT, fail("restore fd1"), 0, 0);
     }

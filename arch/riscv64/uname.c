@@ -1,6 +1,6 @@
 /* uname.c -- カーネルのバージョンを出す小さいコマンド
  *
- *   run uname.elf
+ *   run uname
  *     KosabaOS <バージョン> と 1 行出す。バージョンは
  *     ビルド時の git の短いハッシュ (汚れていれば
  *     -dirty 付き) で、kernel_version syscall (35) で

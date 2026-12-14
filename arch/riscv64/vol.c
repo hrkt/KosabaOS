@@ -2,9 +2,9 @@
  * 変えたりするユーザープログラム
  * (doc/audio-driver-design.md、syscall 50)
  *
- *   run vol.elf        現在のシフトを出す
- *   run vol.elf N      シフトを N (0〜5) に変える
- *   run vol.elf mute   ミュートにする (N = 5 と同じ)
+ *   run vol        現在のシフトを出す
+ *   run vol N      シフトを N (0〜5) に変える
+ *   run vol mute   ミュートにする (N = 5 と同じ)
  *
  * シフト n は振幅 1/2^n (0 = 等倍、1 = 半分、2 = 1/4、
  * 3 = 1/8、4 = 1/16)。5 はミュート (全サンプル 0) で、

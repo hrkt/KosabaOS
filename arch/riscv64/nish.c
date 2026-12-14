@@ -13,17 +13,20 @@
  *   cat <名前>      ファイルの中身を表示
  *   write <名前> <本文>  ファイルを作って本文を書く
  *   rm <名前>       ファイルを消す
+ *   chmod <+x|-x|8進> <名前>  ファイルのモードを変える
  *   mkdir <名前>    ディレクトリを作る
  *   rmdir <名前>    空のディレクトリを消す
  *   cd <名前>       ディレクトリを移る (省略時は /)
  *   pwd             現在のディレクトリを表示
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
- *     Unix の sh 風に、run も .elf も省略できる。名前の
- *     解決は「組み込みコマンドが優先。次に実行ファイルを
- *     cwd → / → /sd の順に、名前そのまま → 名前.elf の
- *     順で探す」(/sd は 8.3 名の大文字化で当たるので
- *     小文字で打ってもよい)。パスを含む指定はそのまま
- *     使う (.elf の補完だけ付く)
+ *     Unix の sh 風に run は省略できる。名前の解決は
+ *     「組み込みコマンドが優先。次に実行ビットのある
+ *     ファイルを cwd → / → /sd の順に、名前そのまま →
+ *     名前.elf の順で探す」(/sd は 8.3 名の大文字化で
+ *     当たるので小文字で打ってもよい。旧い名前.elf の
+ *     形も互換で受ける)。パスを含む指定はそのまま使う。
+ *     実在するが実行ビットが無い名前は permission
+ *     denied になる (chmod +x で実行可能にできる)
  *   <名前> [引数..] &   バックグラウンドで実行
  *   <名前> [引数..] > <ファイル>    標準出力をファイルへ
  *   <名前> [引数..] >> <ファイル>   標準出力をファイルへ追記
@@ -32,7 +35,7 @@
  *     リダイレクトはプログラム実行だけに付く (組み込み
  *     コマンドには付かない)。複数指定可、パイプは無い
  *   run <名前> [引数..]  上と同じ実行の旧い書き方 (互換用)。
- *     .elf の補完と探す場所の拡張は run でも効く
+ *     解決の仕方は裸の形式と同じ
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
  *   kill <番号>     ジョブを強制終了する
@@ -73,6 +76,8 @@
 #define SYS_CONSOLE_SET_OUT 54
 #define SYS_CONSOLE_READ 55
 #define SYS_KLOG_READ 30
+#define SYS_CHMOD 60
+#define SYS_FILE_MODE 61
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
@@ -171,10 +176,10 @@ static void redraw(const char *buf)
     puts_("\033[K");  /* 行末までの残りを消す */
 }
 
-/* セーバーの合図 (saver_query 52) が来ていたら saver.elf
+/* セーバーの合図 (saver_query 52) が来ていたら saver
  * を起こして前面で待つ (doc/screensaver-design.md)。
- * 表示は saver.elf の仕事で、シェルは起動係に徹する。
- * キーが押されると saver.elf が終わり、ここへ戻る */
+ * 表示は saver の仕事で、シェルは起動係に徹する。
+ * キーが押されると saver が終わり、ここへ戻る */
 static void maybe_start_saver(const char *buf)
 {
     long no;
@@ -182,8 +187,8 @@ static void maybe_start_saver(const char *buf)
     if (syscall3(SYS_SAVER_QUERY, 0, 0, 0) != 1) {
         return;
     }
-    no = syscall3(SYS_JOB_RUN, (long)"saver.elf",
-                  (long)"saver.elf", 0);
+    no = syscall3(SYS_JOB_RUN, (long)"saver",
+                  (long)"saver", 0);
     if (no > 0) {
         syscall3(SYS_JOB_WAIT, no, 0, 0);
         job_notified_mask &= ~(1 << (int)no);
@@ -357,7 +362,9 @@ static void readline(char *buf)
 /* --- コマンド ------------------------------------------------------- */
 
 /* ls [dir]: dir の中身を 1 行 1 件で出す。ディレクトリには
- * 末尾に '/' を付ける。dir を省略したら cwd を見る */
+ * 末尾に '/'、実行ビットのあるファイルには末尾に '*' を
+ * 付ける (readdir の戻り値 2 / 3)。dir を省略したら
+ * cwd を見る */
 static void cmd_ls(const char *arg)
 {
     char name[32];
@@ -379,6 +386,8 @@ static void cmd_ls(const char *arg)
         puts_(name);
         if (r == 2) {
             putc_('/');
+        } else if (r == 3) {
+            putc_('*');  /* 実行ビットのあるファイル */
         }
         putc_('\n');
         shown = 1;
@@ -541,13 +550,13 @@ static int job_line_named(const char *buf, long s, long e,
     return k + m >= e || buf[k + m] == ' ';
 }
 
-/* 行 [s, e) が常駐の基盤ジョブ (clock.elf と vtcon.elf)
+/* 行 [s, e) が常駐の基盤ジョブ (clock と vtcon)
  * の行かどうか。どちらも終わらないので、素の fg の対象
  * から外すのが目的。基盤が増えたらここに足す */
 static int job_line_is_resident(const char *buf, long s, long e)
 {
-    return job_line_named(buf, s, e, "clock.elf") ||
-        job_line_named(buf, s, e, "vtcon.elf");
+    return job_line_named(buf, s, e, "clock") ||
+        job_line_named(buf, s, e, "vtcon");
 }
 
 /* fg の対象の既定: 一番大きい番号の、終わっていないジョブ。
@@ -1006,25 +1015,29 @@ static int redir_apply(struct redir redirs[3], int saved[3],
  * パスを含む指定 (/sd/FOO や ./foo) は場所の検索をせず、
  * そのまま → .elf 補完の順だけ試す (Unix の sh と同じく、
  * パスを書いたらその場所を指すという約束)。
- * 存在の確認は open してすぐ close する形。読み取り専用
- * の open は中身を変えないし、ディレクトリは open が
- * 失敗するので候補から自然に外れる。ELF かどうかの判定は
- * 従来どおり exec 側に任せる (hello.txt のような実在する
- * 非 ELF は「起動できない」になる) */
+ * 候補の判定は file_mode (61) で行い、実行ビットのある
+ * ものだけをコマンドとする (doc/syscalls.md のモードの
+ * 節)。実在するが実行ビットが無いものは候補から外して
+ * 探し続け、最後まで実行できるものが無ければ
+ * permission denied として区別する (bash と同じ流儀)。
+ * 旧い run wc.elf の形は、.elf を外した名前も候補に
+ * 入れることで互換を保つ (埋め込みプログラムの名前から
+ * .elf を外したため) */
 
-/* 候補が実在するファイルか (open できたら閉じて 1) */
-static int file_exists(const char *path)
+/* 候補の判定: 1 = 実行できる、0 = 無い、
+ * -1 = あるが実行ビットが無い */
+static int candidate_kind(const char *path)
 {
-    long fd = syscall3(SYS_OPEN, (long)path, 0, 0);
-    if (fd < 0) {
+    long mode = syscall3(SYS_FILE_MODE, (long)path, 0, 0);
+    if (mode < 0) {
         return 0;
     }
-    syscall3(SYS_CLOSE, fd, 0, 0);
-    return 1;
+    return (mode & 0111) != 0 ? 1 : -1;
 }
 
 /* 名前が .elf で終わっているか (大文字小文字は問わない。
- * 付いている名前へ二重に補完しないため) */
+ * 付いている名前へ二重に補完しないためと、旧名の互換で
+ * 外した形も試すため) */
 static int has_elf_suffix(const char *name)
 {
     int n = strlen_(name);
@@ -1039,8 +1052,8 @@ static int has_elf_suffix(const char *name)
         (e[3] == 'f' || e[3] == 'F');
 }
 
-/* prefix + name + suffix を out へ組み立て、実在すれば 1。
- * 収まらない候補は試さない */
+/* prefix + name + suffix を out へ組み立てて判定する。
+ * 収まらない候補は試さない (無い扱い) */
 static int try_candidate(char *out, int out_max, const char *prefix,
     const char *name, const char *suffix)
 {
@@ -1060,15 +1073,48 @@ static int try_candidate(char *out, int out_max, const char *prefix,
         out[i++] = *p;
     }
     out[i] = '\0';
-    return file_exists(out);
+    return candidate_kind(out);
+}
+
+/* 1 つの場所 (prefix) で名前の候補を試す。実行できる
+ * ものがあれば out に入れて 1。あるが実行できないもの
+ * しか無ければ -1、無ければ 0 */
+static int try_in_dir(char *out, int out_max, const char *prefix,
+    const char *name)
+{
+    int r = try_candidate(out, out_max, prefix, name, "");
+    int denied = (r < 0);
+    if (r > 0) {
+        return 1;
+    }
+    if (has_elf_suffix(name)) {
+        /* 旧名 (wc.elf) の互換: .elf を外した形も試す */
+        char bare[LINE_MAX];
+        int n = strlen_(name) - 4;
+        int i;
+        for (i = 0; i < n; i++) {
+            bare[i] = name[i];
+        }
+        bare[n] = '\0';
+        r = try_candidate(out, out_max, prefix, bare, "");
+    } else {
+        /* SD 上の FOO.ELF 等への補完 */
+        r = try_candidate(out, out_max, prefix, name, ".elf");
+    }
+    if (r > 0) {
+        return 1;
+    }
+    return (denied || r < 0) ? -1 : 0;
 }
 
 /* コマンド名 name を実行ファイルのパスへ解決して out へ
- * 書く。見つかれば 1、無ければ 0 */
+ * 書く。実行できるものがあれば 1、実在するが実行ビット
+ * が無いものしか無ければ -1、無ければ 0 */
 static int resolve_command(const char *name, char *out, int out_max)
 {
     static const char *const dirs[] = { "", "/", "/sd/" };
     int has_slash = 0;
+    int denied = 0;
     int d;
     const char *p;
 
@@ -1078,22 +1124,19 @@ static int resolve_command(const char *name, char *out, int out_max)
         }
     }
     if (has_slash) {
-        if (try_candidate(out, out_max, "", name, "")) {
-            return 1;
-        }
-        return !has_elf_suffix(name) &&
-            try_candidate(out, out_max, "", name, ".elf");
+        return try_in_dir(out, out_max, "", name);
     }
     for (d = 0; d < 3; d++) {
-        if (try_candidate(out, out_max, dirs[d], name, "")) {
+        int r = try_in_dir(out, out_max, dirs[d], name);
+        if (r > 0) {
             return 1;
         }
-        if (!has_elf_suffix(name) &&
-            try_candidate(out, out_max, dirs[d], name, ".elf")) {
-            return 1;
+        if (r < 0) {
+            denied = 1;  /* 後ろの場所に実行できるものが
+                          * あるかもしれないので探し続ける */
         }
     }
-    return 0;
+    return denied ? -1 : 0;
 }
 
 /* プログラム実行の本体。arg は「プログラム名＋渡したい
@@ -1149,15 +1192,22 @@ static void cmd_run(char *arg, int via_run)
 
     /* 解決できなければ実行しない。リダイレクト先の
      * ファイルも作らない (打鍵ミスで空ファイルが増える
-     * より、こちらが素直だと思う) */
-    if (!resolve_command(name, path, sizeof(path))) {
-        if (via_run) {
-            puts_("run: cannot start\n");
-        } else {
-            puts_(name);
-            puts_(": command not found\n");
+     * より、こちらが素直だと思う)。実在するが実行ビット
+     * が無い場合は permission denied と区別する */
+    {
+        int resolved = resolve_command(name, path, sizeof(path));
+        if (resolved <= 0) {
+            if (resolved < 0) {
+                puts_(who);
+                puts_(": permission denied\n");
+            } else if (via_run) {
+                puts_("run: cannot start\n");
+            } else {
+                puts_(name);
+                puts_(": command not found\n");
+            }
+            return;
         }
-        return;
     }
 
     if (redir_apply(redirs, saved, who) != 0) {
@@ -1194,6 +1244,59 @@ static void cmd_run(char *arg, int via_run)
         puts_(": exit status ");
         put_dec_(r);
         putc_('\n');
+    }
+}
+
+/* chmod <+x|-x|8進> <名前>: ファイルのモードを変える
+ * (chmod 60 / file_mode 61、doc/syscalls.md のモードの
+ * 節)。コンパイラの出力に実行ビットを立てるのが主な
+ * 用途。/sd 配下は FAT にモードが無いので失敗する */
+static void cmd_chmod(char *arg)
+{
+    char *name = arg;
+    long mode;
+    int i;
+
+    while (*name != '\0' && *name != ' ') {
+        name++;
+    }
+    if (*name != ' ') {
+        puts_("usage: chmod <+x|-x|mode> <name>\n");
+        return;
+    }
+    *name = '\0';
+    name++;
+    while (*name == ' ') {
+        name++;
+    }
+    if (*name == '\0') {
+        puts_("usage: chmod <+x|-x|mode> <name>\n");
+        return;
+    }
+    if (streq(arg, "+x") || streq(arg, "-x")) {
+        mode = syscall3(SYS_FILE_MODE, (long)name, 0, 0);
+        if (mode < 0) {
+            puts_("chmod: no such file\n");
+            return;
+        }
+        mode = arg[0] == '+' ? (mode | 0111) : (mode & ~0111);
+    } else {
+        /* 8 進のモード (755 等)。0〜7 以外が混ざれば誤り */
+        mode = 0;
+        for (i = 0; arg[i] != '\0'; i++) {
+            if (arg[i] < '0' || arg[i] > '7') {
+                puts_("usage: chmod <+x|-x|mode> <name>\n");
+                return;
+            }
+            mode = mode * 8 + (arg[i] - '0');
+        }
+        if (i == 0 || mode > 0777) {
+            puts_("usage: chmod <+x|-x|mode> <name>\n");
+            return;
+        }
+    }
+    if (syscall3(SYS_CHMOD, (long)name, mode, 0) < 0) {
+        puts_("chmod: cannot change mode\n");
     }
 }
 
@@ -1300,11 +1403,12 @@ void _start(void)
             puts_("cat <name>      show a file\n");
             puts_("write <n> <t>   create a file with text\n");
             puts_("rm <name>       remove a file\n");
+            puts_("chmod <+x|-x|mode> <name>  change file mode\n");
             puts_("mkdir <name>    make a directory\n");
             puts_("rmdir <name>    remove an empty directory\n");
             puts_("cd <name>       change directory (default: /)\n");
             puts_("pwd             print working directory\n");
-            puts_("<name> [..]     run a program (.elf may be omitted)\n");
+            puts_("<name> [..]     run a program (needs execute bit)\n");
             puts_("                searched in cwd, /, /sd in this order\n");
             puts_("<name> [..] &   run in background\n");
             puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
@@ -1337,6 +1441,8 @@ void _start(void)
             cmd_write(arg);
         } else if (streq(line, "rm")) {
             cmd_rm(arg);
+        } else if (streq(line, "chmod")) {
+            cmd_chmod(arg);
         } else if (streq(line, "run")) {
             cmd_run(arg, 1);
         } else if (streq(line, "jobs")) {

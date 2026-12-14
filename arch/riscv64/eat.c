@@ -12,7 +12,7 @@
  * 目的 (test-k210.py の K11)。virt のプール (24064 枚)
  * では 12 段くらいでは枯渇しない。
  *
- *   run eat.elf 12
+ *   run eat 12
  *     底 (0) まで届けば "eat bottom" と出てステータス 0。
  *     途中で枯渇した段は "eat: exec failed" と出して
  *     ステータス 33 で終わり、上の段はそれをそのまま
@@ -64,7 +64,7 @@ static int atoi_(const char *s)
     return v;
 }
 
-/* 数を文字列にする ("eat.elf 11" のような exec 用引数を作る) */
+/* 数を文字列にする ("eat 11" のような exec 用引数を作る) */
 static void itoa_(int v, char *buf)
 {
     char tmp[12];
@@ -103,7 +103,7 @@ static void run_eat(int n)
         char num[12];
         char args[24];
         int i = 0;
-        const char *p = "eat.elf ";
+        const char *p = "eat ";
         long r;
 
         while (*p != '\0') {
@@ -118,7 +118,7 @@ static void run_eat(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"eat.elf", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"eat", (long)args, 0);
         if (r < 0) {
             /* プール枯渇で子のページが取れなかった段 */
             puts_("eat: exec failed\n");

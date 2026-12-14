@@ -498,7 +498,7 @@ int proc_list(char *buf, unsigned long max)
  *
  * スケジューラ段2 (doc/scheduler-plan.md) で生まれた常駐
  * カーネルタスク。当初は時刻表示 (帯の描画) が仕事だった
- * が、表示はユーザープログラム clock.elf へ出た
+ * が、表示はユーザープログラム clock へ出た
  * (doc/userland-design.md 決定 1)。残った仕事はスケジューラ
  * 生存の証拠になるウォッチドッグの餌やりと、セーバーの
  * 検出の駆動だけ。席の番号とログの "clock:" の印字は、
@@ -520,7 +520,7 @@ static void clock_body(void)
         lkput_dec(tasks[current].wakes);
         lkputc('\n');
         /* スクリーンセーバー (doc/screensaver-design.md) の
-         * 検出も毎秒ここで回す。表示は saver.elf の仕事 */
+         * 検出も毎秒ここで回す。表示は saver の仕事 */
         saver_tick();
     }
 }

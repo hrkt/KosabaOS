@@ -1,13 +1,13 @@
 /* uux.c -- ホストブリッジ経由で外部サービスを引く
  * ユーザープログラム (doc/host-bridge-design.md 段1)
  *
- *   run uux.elf wiki <語>
+ *   run uux wiki <語>
  *     リクエスト行 "wiki <語>\n" を syscall 59
  *     (host_bridge) でホスト側 (Wasm デモの JS) へ送り、
  *     応答の本文を標準出力へ出す。サービスの振り分けは
  *     ホスト側の仕事で、ここは引数を空白でつないで
  *     送るだけ。Nish のリダイレクトでファイルへも流せる
- *     (run uux.elf wiki KosabaOS > out.txt)。
+ *     (run uux wiki KosabaOS > out.txt)。
  *
  *   ホストブリッジが無い環境 (実機・本物の QEMU) では
  *   "uux: host bridge not available" を標準エラーへ出して

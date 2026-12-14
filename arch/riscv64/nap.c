@@ -1,11 +1,11 @@
 /* nap.c -- sleep_ms (34) の検証用ユーザープログラム
  *
- *   run nap.elf [回数]
+ *   run nap [回数]
  *     1 回 500ms を sleep_ms で寝て、起きるたびに
  *     "nap i/N" と出す。最後に開始からの経過 (uptime の
  *     差) を "nap: elapsed <ms>" と出して終わる。
  *
- * ポーリングで待つ slow.elf と違い、こちらは syscall で
+ * ポーリングで待つ slow と違い、こちらは syscall で
  * 寝るので CPU 積算がほぼ増えないはず (test.sh シナリオ
  * AN、doc/top-design.md 段2)。
  */

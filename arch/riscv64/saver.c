@@ -3,7 +3,7 @@
  *
  * 置き時計として点けっぱなしにしたときの LCD の残像
  * 対策。OS の仕事は無入力の検出と切り替えだけに痩せ、
- * 表示はユーザープログラム saver.elf の仕事になった
+ * 表示はユーザープログラム saver の仕事になった
  * (doc/userland-design.md 決定 4)。かつての二段構え
  * (帯の漂い・全面の大きな時刻) は、カーネルが時計表示を
  * 持っていた時代の形である。
@@ -81,7 +81,7 @@ int saver_query(void)
     }
     /* 環境: 通常のジョブが走っている間は起こさない
      * (常駐の基盤ジョブ = 帯の窓の持ち主の時計と
-     * vtcon.elf は trap_saver_env の側で数から
+     * vtcon は trap_saver_env の側で数から
      * 外れている) */
     if (trap_saver_env() & TRAP_SAVER_JOBS_PRESENT) {
         return 0;
