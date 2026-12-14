@@ -118,7 +118,7 @@ static void run_eat(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"eat", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"/test/eat", (long)args, 0);
         if (r < 0) {
             /* プール枯渇で子のページが取れなかった段 */
             puts_("eat: exec failed\n");

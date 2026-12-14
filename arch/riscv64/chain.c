@@ -199,7 +199,7 @@ static void mode_count(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"chain", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"/test/chain", (long)args, 0);
         if (r < 0) {
             puts_("chain ");
             put_dec_(n);
@@ -261,7 +261,7 @@ static void mode_deep(int n)
         }
         args[i] = '\0';
 
-        r = syscall3(SYS_EXEC, (long)"chain", (long)args, 0);
+        r = syscall3(SYS_EXEC, (long)"/test/chain", (long)args, 0);
         if (r < 0) {
             /* sanity 上限に達した段: ここで打ち止めになる */
             puts_("deep denied\n");

@@ -149,12 +149,12 @@ drive test-a.log 14 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run nap 1 &\n
+send run /test/nap 1 &\n
 # 時刻の印 [2] 以降が残るまで実時間で待つ
 wait nish>
 sleep 4
 send dmesg\n
-wait job: done nap
+wait job: done /test/nap
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -202,7 +202,7 @@ quiet 0.3
 EOF
 out=$(strip_ticks < test-c.log)
 check_order "$out" "hello from KosabaOS (S-mode)" \
-    "[kernel] starting uprog" "hello from user mode!" \
+    "[kernel] starting sbin/uprog" "hello from user mode!" \
     "data probe: 8 x" "z" \
     "[kernel] back from user program" "w"
 report "C user mode round trip" $?
@@ -234,7 +234,7 @@ send l
 wait uprog
 EOF
 out=$(strip_ticks < test-e.log)
-check_order "$out" "[fs] files:" "hello.txt" "uprog*"
+check_order "$out" "[fs] files:" "hello.txt" "sbin/uprog*"
 report "E filesystem listing" $?
 
 echo "== scenario F: shell =="
@@ -242,12 +242,12 @@ drive test-f.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls\n
+send ls /bin\n
 wait nish>
 send cat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
 wait nish>
-send run uprog\n
+send run /sbin/uprog\n
 wait hello from user mode!
 send q
 wait nish>
@@ -290,7 +290,7 @@ wait nish>
 send \n
 wait nish>
 send lx\177s\n
-wait nish*
+wait bin/
 wait nish>
 send cat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
@@ -305,7 +305,7 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-h.log)
 cats=$(printf '%s' "$out" | grep -o 'Hello from the KosabaOS RAM filesystem\.' | wc -l)
-if [ "$cats" -ge 2 ] && printf '%s' "$out" | grep -q 'nish\*'; then rc=0; else rc=1; fi
+if [ "$cats" -ge 2 ] && printf '%s' "$out" | grep -q 'bin/'; then rc=0; else rc=1; fi
 report "H line editing (BS / arrows) + history recall" $rc
 
 echo "== scenario I: shell run failure =="
@@ -319,7 +319,7 @@ wait nish>
 send run hello.txt\n
 wait run: permission denied
 wait nish>
-send ls\n
+send ls /bin\n
 wait nish*
 wait nish>
 send exit\n
@@ -335,7 +335,7 @@ drive test-j.log 18 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run uprog aa bb cc\n
+send run /sbin/uprog aa bb cc\n
 wait args: aa bb cc
 send q
 wait nish>
@@ -352,7 +352,7 @@ drive test-k.log 18 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run uprog\n
+send run /sbin/uprog\n
 wait hello from user mode!
 send e
 wait run: exit status 7
@@ -499,10 +499,10 @@ drive test-p.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run chain 3\n
+send run /test/chain 3\n
 wait run: exit status 6
 wait nish>
-send run chain deep 25\n
+send run /test/chain deep 25\n
 wait run: exit status 9
 wait nish>
 send exit\n
@@ -536,11 +536,11 @@ wait nish>
 send dmesg\n
 wait page: pool total 24064, free 24064
 wait nish>
-send run chain deep 25\n
+send run /test/chain deep 25\n
 wait run: exit status 9
 wait nish>
 send dmesg\n
-wait exec: denied, depth limit: chain
+wait exec: denied, depth limit: /test/chain
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -550,7 +550,7 @@ rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
     "page: pool total 24064, free 24064" \
     "deep denied" "run: exit status 9" \
-    "exec: denied, depth limit: chain" || rc=1
+    "exec: denied, depth limit: /test/chain" || rc=1
 case "$out" in
     *"deep bottom"*) echo "  unexpected: deep bottom (sanity limit not enforced)"; rc=1 ;;
 esac
@@ -657,10 +657,10 @@ drive test-t.log 22 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run atest\n
+send run /test/atest\n
 wait atest: done
 wait nish>
-send run fptest\n
+send run /test/fptest\n
 wait fptest: done
 wait nish>
 send dmesg\n
@@ -697,7 +697,7 @@ else
 wait nish>
 send \n
 wait nish>
-send run ikesu player.wasm test.mp3\n
+send run ikesu /test/player.wasm /test/test.mp3\n
 wait nish>
 send dmesg\n
 wait audio: close rate=44100 channels=1 samples=170496
@@ -853,30 +853,30 @@ drive test-x.log 40 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run slow 12 &\n
-wait job 3: slow started
+send run /test/slow 12 &\n
+wait job 3: /test/slow started
 wait slow 1/12
 send echo during\n
 wait during
 wait slow 2/12
 send jobs\n
-wait job 3: slow running
+wait job 3: /test/slow running
 wait nish>
 send fg\n
 wait slow done
 wait nish>
-send run slow 2 5 &\n
-wait job 3: slow started
+send run /test/slow 2 5 &\n
+wait job 3: /test/slow started
 wait nish>
 sleep 1.5
 send echo poke\n
-wait job 3: slow done status=5
+wait job 3: /test/slow done status=5
 wait nish>
 send jobs\n
-wait job 1: clock sleeping
+wait job 1: /sbin/clock sleeping
 wait nish>
-send run crash &\n
-wait job 3: crash started
+send run /test/crash &\n
+wait job 3: /test/crash started
 wait nish>
 send echo alive\n
 wait alive
@@ -884,11 +884,11 @@ wait nish>
 send fg\n
 wait fg: program faulted
 wait nish>
-send run uprog &\n
+send run /sbin/uprog &\n
 wait hello from user mode!
 sleep 0.5
 send jobs\n
-wait job 3: uprog stopped
+wait job 3: /sbin/uprog stopped
 wait nish>
 send fg\n
 quiet 0.3
@@ -896,14 +896,14 @@ send z
 quiet 0.3
 send q
 wait nish>
-send run slow 30 &\n
-wait job 3: slow started
+send run /test/slow 30 &\n
+wait job 3: /test/slow started
 wait slow 1/30
 send kill 3\n
 wait killed job 3
 wait nish>
 send jobs\n
-wait job 1: clock sleeping
+wait job 1: /sbin/clock sleeping
 wait nish>
 send kill 3\n
 wait kill: no such job
@@ -913,14 +913,14 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-x.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "job 3: slow started" "during" \
-    "job 3: slow running" "slow done" \
-    "job 3: slow done status=5" "job 1: clock sleeping" \
-    "job 3: crash started" "alive" \
-    "job 3: crash done status=-2" "fg: program faulted" \
-    "job 3: uprog started" "hello from user mode!" \
-    "job 3: uprog stopped" \
-    "job 3: slow started" "killed job 3" "job 1: clock sleeping" \
+    "job 3: /test/slow started" "during" \
+    "job 3: /test/slow running" "slow done" \
+    "job 3: /test/slow done status=5" "job 1: /sbin/clock sleeping" \
+    "job 3: /test/crash started" "alive" \
+    "job 3: /test/crash done status=-2" "fg: program faulted" \
+    "job 3: /sbin/uprog started" "hello from user mode!" \
+    "job 3: /sbin/uprog stopped" \
+    "job 3: /test/slow started" "killed job 3" "job 1: /sbin/clock sleeping" \
     "kill: no such job" \
     "[kernel] back from user program"
 report "X job control (bg / jobs / fg / kill / notice / fault isolation)" $?
@@ -973,7 +973,7 @@ drive test-y.log 26 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run gdemo\n
+send run /test/gdemo\n
 wait gdemo: done
 wait nish>
 send dmesg\n
@@ -982,7 +982,7 @@ wait nish>
 send kill 1\n
 wait killed job 1
 wait nish>
-send run gdemo\n
+send run /test/gdemo\n
 wait gdemo: screen 320x240 win 318x226
 wait gdemo: done
 wait nish>
@@ -1016,17 +1016,17 @@ drive test-z.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run gjob 12 &\n
-wait job 3: gjob started
+send run /test/gjob 12 &\n
+wait job 3: /test/gjob started
 wait nish>
-send run gjob 12 &\n
-wait job 4: gjob started
+send run /test/gjob 12 &\n
+wait job 4: /test/gjob started
 wait nish>
 send echo during\n
 wait during
 wait nish>
 send jobs\n
-wait job 4: gjob running
+wait job 4: /test/gjob running
 # fg の focus 記録が rect の記録より後になるよう少し走らせる
 wait gjob 4/12
 send fg\n
@@ -1039,9 +1039,9 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-z.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "job 3: gjob started" "job 4: gjob started" "during" \
-    "job 3: gjob running" "job 4: gjob running" \
-    "gfx: open r=3 \"gjob\"" "gfx: open r=4 \"gjob\"" \
+    "job 3: /test/gjob started" "job 4: /test/gjob started" "during" \
+    "job 3: /test/gjob running" "job 4: /test/gjob running" \
+    "gfx: open r=3 \"/test/gjob\"" "gfx: open r=4 \"/test/gjob\"" \
     "gfx: rect r=3" "gfx: rect r=4" \
     "gfx: focus r=4" "gfx: done r=4" "gfx: close r=4" \
     "gfx: focus r=0" \
@@ -1203,8 +1203,8 @@ EOF
 wait nish>
 send \n
 wait nish>
-send run slow 80 &\n
-wait job 3: slow started
+send run /test/slow 80 &\n
+wait job 3: /test/slow started
 wait nish>
 sleep 13
 send dmesg\n
@@ -1217,7 +1217,7 @@ wait [kernel] back from user program
 EOF
     out=$(strip_ticks < test-ad2.log)
     n_on=$(printf '%s' "$out" | grep -ac 'saver: on' || true)
-    check_order "$out" "job 3: slow started" "slow done" || rc=1
+    check_order "$out" "job 3: /test/slow started" "slow done" || rc=1
     if [ "$n_on" -ne 0 ]; then
         echo "  during job: saver on x$n_on (want 0)"
         rc=1
@@ -1266,7 +1266,7 @@ drive test-af.log 15 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run seek\n
+send run /test/seek\n
 wait seek ok
 wait nish>
 send exit\n
@@ -1364,7 +1364,7 @@ drive test-aj.log 15 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run misalign\n
+send run /test/misalign\n
 wait misalign ok
 wait nish>
 send exit\n
@@ -1386,10 +1386,10 @@ drive test-ak.log 15 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run badinsn\n
+send run /test/badinsn\n
 wait user program fault
 wait nish>
-send run misalign\n
+send run /test/misalign\n
 wait misalign ok
 wait nish>
 send exit\n
@@ -1473,23 +1473,23 @@ drive test-an.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run slow 20 &\n
-wait job 3: slow started
+send run /test/slow 20 &\n
+wait job 3: /test/slow started
 wait slow 1/20
 sleep 2
 send ps\n
-wait run 3: slow running
+wait run 3: /test/slow running
 wait nish>
 sleep 0.7
 send ps\n
-wait run 3: slow running
+wait run 3: /test/slow running
 wait nish>
 EOF
 out=$(strip_ticks < test-an.log)
 rc=0
 echo "$out" | grep -Eq "task 3: (sleeping|ready) wakes=[0-9]+ cpu=[0-9]+" || rc=1
 echo "$out" | grep -Eq "run 0: nish (running|input) cpu=[0-9]+" || rc=1
-echo "$out" | grep -Eq "run 3: slow running cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "run 3: /test/slow running cpu=[0-9]+" || rc=1
 report "AN task/runner cpu accounting (ps)" $rc
 
 echo "== scenario AO: sleep_ms + getc timeout (top stage 2) =="
@@ -1501,24 +1501,24 @@ drive test-ao.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run nap 4 &\n
-wait job 3: nap started
+send run /test/nap 4 &\n
+wait job 3: /test/nap started
 wait nish>
 sleep 0.8
 send ps\n
 wait nap sleeping
 wait nish>
 wait nap: elapsed
-send run nap 1\n
+send run /test/nap 1\n
 wait nap done
 wait nish>
-send run keywait 2\n
+send run /test/keywait 2\n
 wait keywait done
 wait nish>
 EOF
 out=$(strip_ticks < test-ao.log)
 rc=0
-echo "$out" | grep -Eq "run 3: nap sleeping cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "run 3: /test/nap sleeping cpu=[0-9]+" || rc=1
 echo "$out" | grep -Eq "nap: elapsed (19|20|21)[0-9][0-9]" || rc=1
 echo "$out" | grep -Eq "nap: elapsed [45][0-9][0-9]" || rc=1
 echo "$out" | grep -q "nap done" || rc=1
@@ -1534,8 +1534,8 @@ drive test-ap.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run slow 30 &\n
-wait job 3: slow started
+send run /test/slow 30 &\n
+wait job 3: /test/slow started
 wait nish>
 send run top 3\n
 wait top - up
@@ -1550,7 +1550,7 @@ out=$(strip_ticks < test-ap.log)
 rc=0
 frames=$(echo "$out" | grep -c "top - up")
 [ "$frames" -ge 3 ] || rc=1
-echo "$out" | grep -Eq "run 3: slow running cpu=[0-9]+ +[0-9]+\.[0-9]%" || rc=1
+echo "$out" | grep -Eq "run 3: /test/slow running cpu=[0-9]+ +[0-9]+\.[0-9]%" || rc=1
 echo "$out" | grep -q "top-done" || rc=1
 report "AP top monitor" $rc
 
@@ -1892,7 +1892,7 @@ drive test-ba.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run fdtest\n
+send run /test/fdtest\n
 wait fdtest child stderr
 send ping\n
 wait fdtest ok
@@ -1925,7 +1925,7 @@ drive test-bb.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run mmaptest\n
+send run /test/mmaptest\n
 wait mmaptest ok
 wait nish>
 send exit\n
@@ -1958,19 +1958,19 @@ drive test-bc.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run redirtest > bc-out.txt\n
+send run /test/redirtest > bc-out.txt\n
 wait redir-err
 wait nish>
 send cat bc-out.txt\n
 wait redir-out
 wait nish>
-send run redirtest 2> bc-err.txt\n
+send run /test/redirtest 2> bc-err.txt\n
 wait redir-out
 wait nish>
 send cat bc-err.txt\n
 wait redir-err
 wait nish>
-send run redirtest >> bc-out.txt\n
+send run /test/redirtest >> bc-out.txt\n
 wait redir-err
 wait nish>
 send cat bc-out.txt\n
@@ -1980,10 +1980,10 @@ wait nish>
 send write bc-in.txt hello-stdin\n
 wait wrote bc-in.txt
 wait nish>
-send run redirtest in < bc-in.txt\n
+send run /test/redirtest in < bc-in.txt\n
 wait redir-in: hello-stdin
 wait nish>
-send run redirtest > bc-both.txt 2> bc-both-err.txt\n
+send run /test/redirtest > bc-both.txt 2> bc-both-err.txt\n
 wait nish>
 send cat bc-both.txt\n
 wait redir-out
@@ -1991,22 +1991,22 @@ wait nish>
 send cat bc-both-err.txt\n
 wait redir-err
 wait nish>
-send run redirtest >bc-att.txt\n
+send run /test/redirtest >bc-att.txt\n
 wait redir-err
 wait nish>
 send cat bc-att.txt\n
 wait redir-out
 wait nish>
-send run redirtest > bc-bg.txt &\n
+send run /test/redirtest > bc-bg.txt &\n
 wait redir-err
 quiet 0.3
 send cat bc-bg.txt\n
 wait redir-out
 wait nish>
-send run redirtest < bc-none.txt\n
+send run /test/redirtest < bc-none.txt\n
 wait run: cannot open bc-none.txt
 wait nish>
-send run redirtest > /no-dir/bc.txt\n
+send run /test/redirtest > /no-dir/bc.txt\n
 wait run: cannot open /no-dir/bc.txt
 wait nish>
 send echo bc-done\n
@@ -2119,7 +2119,7 @@ drive test-bf.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run fattest\n
+send run /test/fattest\n
 wait fattest ok
 wait nish>
 send echo bf-done\n
@@ -2213,10 +2213,10 @@ check_order "$out" "hello from KosabaOS" \
 report "BH kernel version (boot log + uname)" $rc
 
 echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
-# 組み込みでない名前は実行ファイルとして探す: cwd → / →
-# /sd の順、各場所で名前そのまま → 名前.elf。run なし・
-# .elf なしの実行、cwd を移した先からの / へのフォール
-# バック、/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
+# 組み込みでない名前は実行ファイルとして探す: cwd →
+# /bin → /sd の順、各場所で名前そのまま → 名前.elf。
+# run なし・.elf なしの実行、cwd を移した先からの
+# /bin へのフォールバック、/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
 # 到達、リダイレクト、& 起動、見つからない名前の
 # エラー、組み込みの優先 (echo.elf があっても echo は
 # 組み込み)、run 形式の互換 (run uname / run uname)
@@ -2238,7 +2238,7 @@ wait KosabaOS
 wait nish>
 send cd /\n
 wait nish>
-send copy uname /sd/BIUNAME.ELF\n
+send copy /bin/uname /sd/BIUNAME.ELF\n
 wait copied
 wait nish>
 send cd bi\n
@@ -2253,7 +2253,7 @@ wait nish>
 send cat bi-out.txt\n
 wait KosabaOS
 wait nish>
-send slow &\n
+send /test/slow &\n
 wait started
 wait nish>
 send fg\n
@@ -2262,7 +2262,7 @@ wait nish>
 send nosuchcmd\n
 wait nosuchcmd: command not found
 wait nish>
-send copy uname echo.elf\n
+send copy /bin/uname echo.elf\n
 wait copied
 wait nish>
 send echo bi-builtin\n
@@ -2305,13 +2305,13 @@ drive test-bj.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls\n
+send ls /bin\n
 wait uname*
 wait nish>
 send hello.txt\n
 wait hello.txt: permission denied
 wait nish>
-send copy uname bjprog\n
+send copy /bin/uname bjprog\n
 wait copied
 wait nish>
 send bjprog\n
@@ -2332,13 +2332,13 @@ wait nish>
 send bjprog\n
 wait KosabaOS
 wait nish>
-send copy uname /sd/BJPROG\n
+send copy /bin/uname /sd/BJPROG\n
 wait copied
 wait nish>
 send run /sd/BJPROG\n
 wait run: permission denied
 wait nish>
-send copy uname /sd/BJPROG.ELF\n
+send copy /bin/uname /sd/BJPROG.ELF\n
 wait copied
 wait nish>
 send run /sd/BJPROG.ELF\n
@@ -2383,8 +2383,8 @@ wait nish>
 send \n
 wait nish>
 send jobs\n
-wait job 1: clock
-wait job 2: vtcon
+wait job 1: /sbin/clock
+wait job 2: /sbin/vtcon
 wait nish>
 send dmesg\n
 wait getty: start
@@ -2424,7 +2424,7 @@ wait nish>
 send wm once\n
 wait wm: fb claim failed
 wait nish>
-send gdemo\n
+send /test/gdemo\n
 wait gdemo: done
 wait nish>
 send kill 3\n
@@ -2433,7 +2433,7 @@ wait nish>
 send wm once\n
 wait wm: desktop drawn
 wait nish>
-send gdemo\n
+send /test/gdemo\n
 wait gdemo: done
 wait nish>
 send dmesg\n
@@ -2482,21 +2482,21 @@ wait sd/
 wait nish>
 send cat /dev/null\n
 wait nish>
-send devtest\n
+send /test/devtest\n
 wait devtest console
 wait devtest ok
 wait nish>
-send redirtest > /dev/null\n
+send /test/redirtest > /dev/null\n
 wait redir-err
 wait nish>
-send redirtest 2> /dev/null\n
+send /test/redirtest 2> /dev/null\n
 wait redir-out
 wait nish>
-send redirtest > /dev/console\n
+send /test/redirtest > /dev/console\n
 wait redir-out
 wait redir-err
 wait nish>
-send redirtest >> /dev/null\n
+send /test/redirtest >> /dev/null\n
 wait redir-err
 wait nish>
 send cd /dev\n
@@ -2504,7 +2504,7 @@ wait nish>
 send pwd\n
 wait /dev
 wait nish>
-send redirtest > null\n
+send /test/redirtest > null\n
 wait redir-err
 wait nish>
 send cd ..\n
@@ -2538,6 +2538,68 @@ check_order "$out" "console" "null" "zero" "dev/" "sd/" \
     "devtest ok" "permission denied" \
     "[kernel] back from user program" || rc=1
 report "BM /dev device files stage 1" $rc
+
+echo "== scenario BN: program layout (/bin /sbin /test) =="
+# 埋め込みプログラムの配置整理 (2026-12-15)。ルートの
+# ls は hello.txt とディレクトリだけになり、普段使う
+# コマンドは /bin から裸で打て、起動・常駐系 (/sbin)
+# とテスト用 (/test) は裸では見つからず、パス指定で
+# 打てること。cd /test すれば cwd 検索で裸でも打てる
+drive test-bn.log 60 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send ls /\n
+wait hello.txt
+wait bin/
+wait sbin/
+wait test/
+wait dev/
+wait sd/
+wait nish>
+send ls /bin\n
+wait nish*
+wait uptime*
+wait uname*
+wait nish>
+send uname\n
+wait KosabaOS
+wait nish>
+send uptime\n
+wait uptime ok
+wait nish>
+send clock\n
+wait clock: command not found
+wait nish>
+send fdtest\n
+wait fdtest: command not found
+wait nish>
+send /test/fdtest\n
+wait fdtest child stderr
+send ping\n
+wait fdtest ok
+wait nish>
+send cd /test\n
+wait nish>
+send devtest\n
+wait devtest ok
+wait nish>
+send cd /\n
+wait nish>
+send echo bn-done\n
+wait bn-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bn.log)
+rc=0
+check_order "$out" "hello.txt" "bin/" "sbin/" "test/" \
+    "dev/" "sd/" "nish*" "uptime*" "uname*" \
+    "clock: command not found" \
+    "fdtest: command not found" "fdtest ok" "devtest ok" \
+    "bn-done" "[kernel] back from user program" || rc=1
+report "BN program layout (/bin /sbin /test)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

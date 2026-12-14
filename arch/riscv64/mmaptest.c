@@ -242,7 +242,7 @@ void _start(int argc, char **argv)
 
     /* 6. exec した子は空の割り当て表で始まる。親の r と q は
      * 子が終わってもそのまま残る */
-    r = syscall3(SYS_EXEC, (long)"mmaptest",
+    r = syscall3(SYS_EXEC, (long)"/test/mmaptest",
                  (long)"mmaptest child", 0);
     if (r != 7) {
         syscall3(SYS_EXIT, fail("child status"), 0, 0);

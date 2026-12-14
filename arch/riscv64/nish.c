@@ -21,7 +21,7 @@
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
  *     Unix の sh 風に run は省略できる。名前の解決は
  *     「組み込みコマンドが優先。次に実行ビットのある
- *     ファイルを cwd → / → /sd の順に、名前そのまま →
+ *     ファイルを cwd → /bin → /sd の順に、名前そのまま →
  *     名前.elf の順で探す」(/sd は 8.3 名の大文字化で
  *     当たるので小文字で打ってもよい。旧い名前.elf の
  *     形も互換で受ける)。パスを含む指定はそのまま使う。
@@ -187,7 +187,7 @@ static void maybe_start_saver(const char *buf)
     if (syscall3(SYS_SAVER_QUERY, 0, 0, 0) != 1) {
         return;
     }
-    no = syscall3(SYS_JOB_RUN, (long)"saver",
+    no = syscall3(SYS_JOB_RUN, (long)"/sbin/saver",
                   (long)"saver", 0);
     if (no > 0) {
         syscall3(SYS_JOB_WAIT, no, 0, 0);
@@ -550,13 +550,14 @@ static int job_line_named(const char *buf, long s, long e,
     return k + m >= e || buf[k + m] == ' ';
 }
 
-/* 行 [s, e) が常駐の基盤ジョブ (clock と vtcon)
+/* 行 [s, e) が常駐の基盤ジョブ (/sbin/clock と
+ * /sbin/vtcon。ジョブ名は起動時のパスそのまま)
  * の行かどうか。どちらも終わらないので、素の fg の対象
  * から外すのが目的。基盤が増えたらここに足す */
 static int job_line_is_resident(const char *buf, long s, long e)
 {
-    return job_line_named(buf, s, e, "clock") ||
-        job_line_named(buf, s, e, "vtcon");
+    return job_line_named(buf, s, e, "/sbin/clock") ||
+        job_line_named(buf, s, e, "/sbin/vtcon");
 }
 
 /* fg の対象の既定: 一番大きい番号の、終わっていないジョブ。
@@ -1078,7 +1079,7 @@ static int redir_apply(struct redir redirs[3], int saved[3],
 
 /* --- コマンド名の解決 (sh 風の使い勝手) -----------------------
  * 組み込みでない名前は実行ファイルとして探す。順序は
- *   cwd → / (埋め込みプログラムの置き場所) → /sd
+ *   cwd → /bin (普段使うコマンドの置き場所) → /sd
  * で、各場所で「名前そのまま → 名前.elf」の順に試す。
  * こうすると wc hello.txt のように run も .elf もなしで
  * 打てるし、cwd を移っても埋め込みプログラムや SD 上の
@@ -1087,6 +1088,9 @@ static int redir_apply(struct redir redirs[3], int saved[3],
  * パスを含む指定 (/sd/FOO や ./foo) は場所の検索をせず、
  * そのまま → .elf 補完の順だけ試す (Unix の sh と同じく、
  * パスを書いたらその場所を指すという約束)。
+ * /sbin (起動・常駐系) と /test (テスト用) は検索に
+ * 入れない。裸で打つものではないので、パスで指定する
+ * か cd してから打つ形にする (2026-12-15 の配置整理)。
  * 候補の判定は file_mode (61) で行い、実行ビットのある
  * ものだけをコマンドとする (doc/syscalls.md のモードの
  * 節)。実在するが実行ビットが無いものは候補から外して
@@ -1184,7 +1188,7 @@ static int try_in_dir(char *out, int out_max, const char *prefix,
  * が無いものしか無ければ -1、無ければ 0 */
 static int resolve_command(const char *name, char *out, int out_max)
 {
-    static const char *const dirs[] = { "", "/", "/sd/" };
+    static const char *const dirs[] = { "", "/bin/", "/sd/" };
     int has_slash = 0;
     int denied = 0;
     int d;
@@ -1481,7 +1485,7 @@ void _start(void)
             puts_("cd <name>       change directory (default: /)\n");
             puts_("pwd             print working directory\n");
             puts_("<name> [..]     run a program (needs execute bit)\n");
-            puts_("                searched in cwd, /, /sd in this order\n");
+            puts_("                searched in cwd, /bin, /sd in this order\n");
             puts_("<name> [..] &   run in background\n");
             puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
             puts_("<name> [..] 2> <file>  stderr to a file\n");

@@ -227,7 +227,7 @@ void _start(int argc, char **argv)
         syscall3(SYS_DUP2, fd, 1, 0) != 1) {
         syscall3(SYS_EXIT, fail("prepare inherit"), 0, 0);
     }
-    r = syscall3(SYS_EXEC, (long)"fdtest",
+    r = syscall3(SYS_EXEC, (long)"/test/fdtest",
                  (long)"fdtest child", 0);
     if (syscall3(SYS_DUP2, 7, 1, 0) != 1) {
         syscall3(SYS_EXIT, fail("restore fd1"), 0, 0);

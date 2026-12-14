@@ -96,14 +96,14 @@ void _start(void)
         }
     }
     /* スタートアップ (決定 5)。時計とコンソールクライアント */
-    syscall3(SYS_JOB_RUN, (long)"clock", (long)"clock", 0);
+    syscall3(SYS_JOB_RUN, (long)"/sbin/clock", (long)"clock", 0);
     if (oled_front) {
-        syscall3(SYS_JOB_RUN, (long)"oledcon",
+        syscall3(SYS_JOB_RUN, (long)"/sbin/oledcon",
                  (long)"oledcon", 0);
         syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
         log_("getty: oled front (/sd/OLEDCON)\n");
     } else {
-        syscall3(SYS_JOB_RUN, (long)"vtcon",
+        syscall3(SYS_JOB_RUN, (long)"/sbin/vtcon",
                  (long)"vtcon", 0);
         /* W3: マーカーがあれば液晶を前面にしてから
          * Nish を起こす */
@@ -121,7 +121,7 @@ void _start(void)
      * なり、窓の配置やジョブ番号が後からずれない */
     syscall3(SYS_SLEEP_MS, 50, 0, 0);
     for (;;) {
-        long r = syscall3(SYS_EXEC, (long)"nish",
+        long r = syscall3(SYS_EXEC, (long)"/bin/nish",
                           (long)"nish", 0);
         if (r == -2) {
             /* Nish がフォルトで落ちた: 起こし直す */
