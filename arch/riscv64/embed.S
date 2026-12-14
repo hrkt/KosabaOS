@@ -265,6 +265,17 @@ recv_prog_start:
 recv_prog_end:
 #endif
 
+/* fnv (ファイルの FNV-1a-64) の素材。IwaC 製のビルド
+ * 成果物を build.sh が写してきたときだけ (-DFNV_EMBED)
+ * 取り込む */
+#ifdef FNV_EMBED
+    .globl fnv_prog_start
+    .globl fnv_prog_end
+fnv_prog_start:
+    .incbin "fnv.elf"
+fnv_prog_end:
+#endif
+
 /* karei (シンセ音源) の素材。IwaC 製のビルド成果物を
  * build.sh が写してきたときだけ (-DKAREI_EMBED) 取り込む
  * (doc/karei-design.md) */

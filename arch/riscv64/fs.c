@@ -113,6 +113,11 @@ extern unsigned char gjob_prog_end[];
 extern unsigned char recv_prog_start[];
 extern unsigned char recv_prog_end[];
 #endif
+#ifdef FNV_EMBED
+/* fnv の素材 (IwaC 製、build.sh が写してきたときだけ) */
+extern unsigned char fnv_prog_start[];
+extern unsigned char fnv_prog_end[];
+#endif
 #ifdef KAREI_EMBED
 /* karei の素材 (IwaC 製、build.sh が写してきたときだけ) */
 extern unsigned char karei_prog_start[];
@@ -655,6 +660,10 @@ void fs_init(void)
 #ifdef RECV_EMBED
     fs_add("recv.elf", recv_prog_start,
            (uint64_t)(recv_prog_end - recv_prog_start));
+#endif
+#ifdef FNV_EMBED
+    fs_add("fnv.elf", fnv_prog_start,
+           (uint64_t)(fnv_prog_end - fnv_prog_start));
 #endif
 #ifdef KAREI_EMBED
     /* karei はコマンド名そのもの (nami と同じ流儀):
