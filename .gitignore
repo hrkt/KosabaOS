@@ -20,3 +20,4 @@ arch/riscv64/test-*.log
 arch/riscv64/.test-select-run.sh
 __pycache__/
 test-vblk.img
+test-rootfs.img

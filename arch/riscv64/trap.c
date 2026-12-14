@@ -520,18 +520,11 @@ static void fd_inherit_std(struct fd_entry *dst, struct fd_entry *src)
     }
 }
 
-/* パスが固定マウント /sd の配下かどうか (doc/sd-design.md) */
-static int is_sd_path(const char *name)
-{
-    return name[0] == '/' && name[1] == 's' && name[2] == 'd' &&
-           name[3] == '/';
-}
-
 /* --- デバイスファイル /dev (doc/dev-design.md 段1) -------------------
  * バイト列を流すものだけを /dev のファイルとして開けるように
  * し、制御は専用 syscall に残す中間系。/dev は RAM FS の
- * 実ファイルではなく、/sd と同じ固定マウントとして名前で
- * 振り分ける。段1 は状態を持たない console / null / zero
+ * 実ファイルではなく、マウント表 (下記) の 1 件として
+ * 名前で振り分ける。段1 は状態を持たない console / null / zero
  * だけなので、デバイス表は静的な名前表で足りる (klog /
  * audio は段2 / 段3 で、位置やセッションの整理と一緒に) */
 static const struct {
@@ -643,88 +636,159 @@ static int resolve_path(const char *in, char *out)
     return 0;
 }
 
-/* 解決済み絶対パスが /sd の配下か ("/sd" 自身を含む) */
-static int is_sd_abs(const char *abs)
-{
-    return str_eq(abs, "/sd") || is_sd_path(abs);
-}
+/* --- マウント表 (doc/rootfs-design.md 5 節、段1) ---------------------
+ * 論理的に見せる仕組みのうち、ディレクトリの付け替えは
+ * マウントで扱う。表はカーネル内の固定表で、mount syscall は
+ * 当面入れない (ボリュームが 1 つ、利用者が 1 人で、実行中に
+ * 付け替える需要がまだ無いため)。
+ *   /     RAM FS (復旧用の幹)
+ *   /dev  デバイスファイル (doc/dev-design.md)
+ *   /sd   FAT ボリュームそのもの (ユーザーの置き場)
+ *   /usr  FAT 上の KOSABA/ 配下 (システムツリー)
+ * 振り分けは classify() 1 関数へ集約し、open から exec まで
+ * 全部が同じ経路を通る。以前は /sd と /dev の接頭辞判定が
+ * 各 syscall に散らばっていた。 */
 
-/* /sd を外した FAT 側の相対パス ("/sd" → ""、"/sd/X" → "X") */
-static const char *sd_rel(const char *abs)
-{
-    return abs[3] == '\0' ? abs + 3 : abs + 4;
-}
+enum mount_kind {
+    MOUNT_RAM,
+    MOUNT_DEV,
+    MOUNT_FAT,
+};
 
-/* 解決済み絶対パスが /dev の配下か ("/dev" 自身を含む) */
-static int is_dev_abs(const char *abs)
+struct mount {
+    const char *point;    /* "/usr" 等。"/" は RAM FS */
+    int kind;             /* enum mount_kind */
+    const char *fat_base; /* FAT のときの基点 ("" / "KOSABA") */
+    int flags;            /* 将来の読み取り専用等 (当面 0) */
+};
+
+static const struct mount mounts[] = {
+    { "/",    MOUNT_RAM, 0,        0 },
+    { "/dev", MOUNT_DEV, 0,        0 },
+    { "/sd",  MOUNT_FAT, "",       0 },
+    { "/usr", MOUNT_FAT, "KOSABA", 0 },
+};
+#define MOUNT_COUNT 4
+
+/* classify の結果。rel は相手へ渡す相対パスで、
+ * RAM なら先頭の '/' を外した形 (ルートは "")、
+ * DEV ならデバイス名 ("/dev" 自身は "")、
+ * FAT なら基点込みのボリューム内パス
+ * ("/usr/bin/wm" → "KOSABA/bin/wm"、"/usr" → "KOSABA"、
+ *  "/sd" → "") になる */
+struct classified {
+    const struct mount *mnt;
+    char rel[PATH_MAX + 16];
+    int is_point;  /* パスがマウント点自身か */
+};
+
+/* 正規化済み絶対パスをマウント表で振り分ける。要素の境界で
+ * 一致するマウント点のうち最も長いものを選ぶので、
+ * "/usrlocal" のような前方一致だけの名前は RAM FS 側に
+ * 落ちる。cwd は論理パスのまま持ち、物理配置
+ * (/sd/KOSABA) はここでだけ現れる */
+static void classify(const char *abs, struct classified *c)
 {
-    return str_eq(abs, "/dev") ||
-           (abs[0] == '/' && abs[1] == 'd' && abs[2] == 'e' &&
-            abs[3] == 'v' && abs[4] == '/');
+    const struct mount *best = &mounts[0];
+    int best_len = 1;  /* "/" の長さ */
+    int i, n = 0;
+    const char *rest;
+
+    for (i = 1; i < MOUNT_COUNT; i++) {
+        const char *point = mounts[i].point;
+        int len = 0, same = 1, k;
+        while (point[len] != '\0') {
+            len++;
+        }
+        for (k = 0; k < len; k++) {
+            if (abs[k] != point[k]) {
+                same = 0;
+                break;
+            }
+        }
+        /* 要素の境界で一致すること (点自身か、次が '/') */
+        if (same && (abs[len] == '\0' || abs[len] == '/') &&
+            len > best_len) {
+            best = &mounts[i];
+            best_len = len;
+        }
+    }
+    c->mnt = best;
+    c->is_point = (abs[best_len] == '\0');
+    rest = c->is_point ? "" : abs + best_len + 1;
+    if (best->kind == MOUNT_FAT) {
+        const char *base = best->fat_base;
+        while (base[n] != '\0') {
+            c->rel[n] = base[n];
+            n++;
+        }
+        if (rest[0] != '\0') {
+            if (n > 0) {
+                c->rel[n++] = '/';
+            }
+            for (i = 0; rest[i] != '\0'; i++) {
+                c->rel[n++] = rest[i];
+            }
+        }
+        c->rel[n] = '\0';
+    } else if (best->kind == MOUNT_DEV) {
+        for (i = 0; rest[i] != '\0'; i++) {
+            c->rel[n++] = rest[i];
+        }
+        c->rel[n] = '\0';
+    } else {
+        /* RAM FS: 先頭の '/' を外した形 (ルートは "") */
+        for (i = 1; abs[i] != '\0'; i++) {
+            c->rel[n++] = abs[i];
+        }
+        c->rel[n] = '\0';
+        c->is_point = (abs[1] == '\0');
+    }
 }
 
 /* /dev/<名前> が実在するデバイスなら DEV_* を、でなければ
- * -1 を返す ("/dev" 自身やサブディレクトリ形は -1) */
-static int dev_lookup(const char *abs)
+ * -1 を返す。引数は classify 済みの相対名で、余分な要素が
+ * 付いていれば str_eq が落ちる */
+static int dev_lookup(const char *rel)
 {
     int i;
-    if (!is_dev_abs(abs) || abs[4] == '\0') {
-        return -1;
-    }
     for (i = 0; i < DEV_COUNT; i++) {
-        /* abs + 5 が名前そのものと一致するか (余分な要素が
-         * 付いていれば str_eq が落ちる) */
-        if (str_eq(abs + 5, dev_table[i].name)) {
+        if (str_eq(rel, dev_table[i].name)) {
             return dev_table[i].id;
         }
     }
     return -1;
 }
 
-/* 名前が .elf / .ELF で終わっているか (大文字小文字は
- * 問わない)。SD (FAT) にはモードが無いので、拡張子が
- * 実行ビットの代わりをする (doc/syscalls.md の
- * モードの節、Linux vfat の showexec 相当) */
-static int has_elf_suffix(const char *name)
-{
-    int n = 0;
-    const char *e;
-    while (name[n] != '\0') {
-        n++;
-    }
-    if (n < 4) {
-        return 0;
-    }
-    e = name + n - 4;
-    return e[0] == '.' &&
-        (e[1] == 'e' || e[1] == 'E') &&
-        (e[2] == 'l' || e[2] == 'L') &&
-        (e[3] == 'f' || e[3] == 'F');
-}
-
-/* 解決済み絶対パスのモード。RAM FS は実物、/sd 配下は
- * 拡張子から合成する。ファイルが無ければ -1。
- * file_mode (61) と exec / job_run の実行ビット検査で使う */
+/* 解決済み絶対パスのモード。RAM FS は実物、FAT 配下は
+ * 別名 .ELF の判定から合成する。マウント点自身は、メディアや
+ * KOSABA/ が無くても 0755 のディレクトリとして見せる
+ * (配下の操作は失敗として返す。空に見せると「中身が消えた」
+ * のか「カードが無い」のか区別できないため)。
+ * file_mode (61) と Nish のコマンド解決で使う */
 static long mode_of_abs(const char *abs)
 {
-    if (str_eq(abs, "/") || str_eq(abs, "/sd") ||
-        str_eq(abs, "/dev")) {
-        return FS_MODE_DIR;  /* 固定マウント点とルート */
+    struct classified c;
+    classify(abs, &c);
+    if (c.is_point) {
+        return FS_MODE_DIR;  /* ルートとマウント点 */
     }
-    if (is_dev_abs(abs)) {
+    if (c.mnt->kind == MOUNT_DEV) {
         /* デバイスは 0666 (実行ビットなし)。無い名前は -1 */
-        return dev_lookup(abs) >= 0 ? 0666 : -1;
+        return dev_lookup(c.rel) >= 0 ? 0666 : -1;
     }
-    if (is_sd_abs(abs)) {
-        struct fat_file fat;
-        if (fat_ensure_mounted() != 0 ||
-            fat_find(sd_rel(abs), &fat) != 0) {
+    if (c.mnt->kind == MOUNT_FAT) {
+        int is_dir, is_exec;
+        if (fat_stat(c.rel, &is_dir, &is_exec) != 0) {
             return -1;
         }
-        return has_elf_suffix(abs) ? FS_MODE_EXEC : FS_MODE_FILE;
+        if (is_dir) {
+            return FS_MODE_DIR;
+        }
+        return is_exec ? FS_MODE_EXEC : FS_MODE_FILE;
     }
     {
-        struct fs_file *f = fs_find(abs + 1);
+        struct fs_file *f = fs_find(c.rel);
         if (f == 0) {
             return -1;
         }
@@ -890,19 +954,25 @@ static int do_exec(uint64_t *frame)
         tokens[0] = name;  /* 引数が無ければ argv[0] = プログラム名 */
         argc = 1;
     }
-    if (is_sd_abs(abs)) {
-        /* /sd 上の ELF も実行できる (doc/sd-exec-design.md)。
-         * ディレクトリは fat_find が -1 にする (RAM 側の
-         * is_dir の弾き方と揃う)。書き込み用に開かれている
-         * ファイルは、目録への書き戻しが close まで済んで
-         * いないので実行しない (決め事4) */
-        if (fat_find(sd_rel(abs), &fat) != 0) {
+    {
+        struct classified c;
+        classify(abs, &c);
+        if (c.mnt->kind == MOUNT_FAT) {
+        /* FAT 上の ELF も実行できる (doc/sd-exec-design.md)。
+         * /sd 配下でも /usr 配下でも同じ経路で、論理名
+         * (/usr/bin/wm) のまま当たる。ディレクトリは
+         * fat_find が -1 にする (RAM 側の is_dir の弾き方と
+         * 揃う)。書き込み用に開かれているファイルは、目録への
+         * 書き戻しが close まで済んでいないので実行しない
+         * (決め事4) */
+        if (fat_find(c.rel, &fat) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
         }
-        if (!has_elf_suffix(abs)) {
-            /* SD では拡張子 .ELF が実行ビットの代わり
-             * (モードの節)。データファイルを誤って
+        if (!fat.is_exec) {
+            /* FAT では 8.3 別名の拡張子 .ELF が実行ビットの
+             * 代わり (モードの節)。論理名に拡張子が無くても
+             * 別名側で判定する。データファイルを誤って
              * 実行しないための区別 */
             kputs("exec: not executable: ");
             kputs(name);
@@ -918,8 +988,8 @@ static int do_exec(uint64_t *frame)
             return 0;
         }
         from_sd = 1;
-    } else {
-        f = fs_find(abs + 1);
+        } else if (c.mnt->kind == MOUNT_RAM) {
+        f = fs_find(c.rel);
         if (f == 0 || f->is_dir) {
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
@@ -930,6 +1000,11 @@ static int do_exec(uint64_t *frame)
             kputs("exec: not executable: ");
             kputs(name);
             kputc('\n');
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        } else {
+            /* /dev 配下は実行できない */
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
         }
@@ -1639,22 +1714,28 @@ static void do_job_run(uint64_t *frame)
         tokens[0] = name;
         argc = 1;
     }
-    if (is_sd_abs(abs)) {
-        /* exec と同じく /sd 上の ELF も対象 (ローダ共有。
-         * doc/sd-exec-design.md 決め事5) */
-        if (fat_find(sd_rel(abs), &fat) != 0 ||
-            !has_elf_suffix(abs) ||
-            sd_open_for_write(&fat)) {
-            /* 実行ビットの扱いは exec と同じ (SD は
-             * 拡張子 .ELF が代わり。モードの節) */
-            frame[FRAME_A0] = (uint64_t)-1;
-            return;
-        }
-        from_sd = 1;
-    } else {
-        f = fs_find(abs + 1);
-        if (f == 0 || f->is_dir || !(f->mode & FS_MODE_X)) {
-            frame[FRAME_A0] = (uint64_t)-1;
+    {
+        struct classified c;
+        classify(abs, &c);
+        if (c.mnt->kind == MOUNT_FAT) {
+            /* exec と同じく FAT 上の ELF も対象 (ローダ共有。
+             * doc/sd-exec-design.md 決め事5)。/usr 配下も同じ */
+            if (fat_find(c.rel, &fat) != 0 || !fat.is_exec ||
+                sd_open_for_write(&fat)) {
+                /* 実行ビットの扱いは exec と同じ (FAT は
+                 * 別名 .ELF が代わり。モードの節) */
+                frame[FRAME_A0] = (uint64_t)-1;
+                return;
+            }
+            from_sd = 1;
+        } else if (c.mnt->kind == MOUNT_RAM) {
+            f = fs_find(c.rel);
+            if (f == 0 || f->is_dir || !(f->mode & FS_MODE_X)) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                return;
+            }
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;  /* /dev は実行できない */
             return;
         }
     }
@@ -3008,29 +3089,33 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_dev_abs(abs)) {
-            dev = dev_lookup(abs);
-            if (dev < 0) {
-                /* /dev 自身 (ディレクトリ) と無い名前 */
+        {
+            struct classified c;
+            classify(abs, &c);
+            if (c.mnt->kind == MOUNT_DEV) {
+                dev = c.is_point ? -1 : dev_lookup(c.rel);
+                if (dev < 0) {
+                    /* /dev 自身 (ディレクトリ) と無い名前 */
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
+            } else if (access != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
-            }
-        } else if (access != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
-            break;
-        } else if (is_sd_abs(abs)) {
-            /* /sd は固定マウント。mount 点を外して FAT 側へ */
-            if (fat_ensure_mounted() != 0 ||
-                fat_find(sd_rel(abs), &fat) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
-                break;
-            }
-            is_sd = 1;
-        } else {
-            f = fs_find(abs + 1);
-            if (f == 0 || f->is_dir) {
-                frame[FRAME_A0] = (uint64_t)-1;
-                break;
+            } else if (c.mnt->kind == MOUNT_FAT) {
+                /* マウント点の基点を付けた FAT 側パスへ。
+                 * /usr/bin/wm も /sd/KOSABA/bin/wm も同じ実体 */
+                if (fat_find(c.rel, &fat) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
+                is_sd = 1;
+            } else {
+                f = fs_find(c.rel);
+                if (f == 0 || f->is_dir) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
             }
         }
         /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
@@ -3210,7 +3295,10 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (str_eq(abs, "/dev")) {
+        {
+            struct classified c;
+            classify(abs, &c);
+        if (c.mnt->kind == MOUNT_DEV && c.is_point) {
             /* デバイス表をそのまま列挙する。戻り値は当面
              * 1 (ファイル)。区別が要るようになったら
              * 戻り値 4 を設計し直す (doc/dev-design.md) */
@@ -3233,15 +3321,18 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = 1;
             break;
         }
-        if (is_dev_abs(abs)) {
+        if (c.mnt->kind == MOUNT_DEV) {
             frame[FRAME_A0] = (uint64_t)-1;  /* デバイスはディレクトリでない */
             break;
         }
-        if (is_sd_abs(abs)) {
+        if (c.mnt->kind == MOUNT_FAT) {
             uint64_t sz;
-            int d = 0;
-            int r = fat_list(sd_rel(abs), (int)frame[FRAME_A0],
-                             namebuf, &sz, &d);
+            int d = 0, x = 0;
+            /* /usr 自身は KOSABA/ の列挙。メディアや KOSABA/ が
+             * 無ければ fat_list が -1 を返し、配下は失敗として
+             * 見える (マウント点自体は ls / に常に出る) */
+            int r = fat_list(c.rel, (int)frame[FRAME_A0],
+                             namebuf, &sz, &d, &x);
             if (r < 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
@@ -3251,14 +3342,15 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
             is_dir = d;
-            /* SD は拡張子 .ELF が実行ビットの代わり */
-            is_exec = !d && has_elf_suffix(namebuf);
+            /* 表示名は LFN の綴り、実行判定は別名 .ELF */
+            is_exec = x;
         } else if (str_eq(abs, "/") &&
                    fs_child("", (int)frame[FRAME_A0], namebuf,
                             sizeof(namebuf), &is_dir) != 1) {
-            /* ルートの列挙の末尾に、固定マウントの dev / sd
-             * を合成の子として足す (実体は RAM FS に無い)。
-             * RAM FS の子を数え直して、その後ろに置く */
+            /* ルートの列挙の末尾に、マウント表のルート直下の
+             * 点 (dev / sd / usr) を合成の子として足す (実体は
+             * RAM FS に無い)。RAM FS の子を数え直して、その
+             * 後ろに表の順で置く */
             int count = 0;
             int syn;
             char dummy[32];
@@ -3268,8 +3360,10 @@ static int do_syscall(uint64_t *frame)
                 count++;
             }
             syn = (int)frame[FRAME_A0] - count;
-            if (syn == 0 || syn == 1) {
-                const char *nm = syn == 0 ? "dev" : "sd";
+            if (syn >= 0 && syn < MOUNT_COUNT - 1) {
+                /* mounts[0] は "/" 自身。残りが合成の子で、
+                 * 名前は点の先頭 '/' を外した形 */
+                const char *nm = mounts[syn + 1].point + 1;
                 int k = 0;
                 while (nm[k] != '\0') {
                     namebuf[k] = nm[k];
@@ -3283,19 +3377,20 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
         } else {
-            if (!fs_is_dir(abs + 1) ||
-                fs_child(abs + 1, (int)frame[FRAME_A0], namebuf,
+            if (!fs_is_dir(c.rel) ||
+                fs_child(c.rel, (int)frame[FRAME_A0], namebuf,
                          sizeof(namebuf), &is_dir) != 1) {
                 /* ディレクトリが無ければ -1、子が尽きたら 0。
                  * fs_is_dir で区別する */
-                frame[FRAME_A0] = fs_is_dir(abs + 1)
+                frame[FRAME_A0] = fs_is_dir(c.rel)
                                       ? 0
                                       : (uint64_t)-1;
                 break;
             }
             is_exec = !is_dir &&
-                (fs_child_mode(abs + 1, (int)frame[FRAME_A0]) &
+                (fs_child_mode(c.rel, (int)frame[FRAME_A0]) &
                  FS_MODE_X) != 0;
+        }
         }
         while (namebuf[len] != '\0') {
             len++;
@@ -3368,18 +3463,24 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
-            /* 固定マウントはカーネルの名前空間。消せない */
+        {
+            struct classified c;
+            classify(abs, &c);
+        if (c.mnt->kind == MOUNT_DEV ||
+            (c.mnt->kind == MOUNT_FAT && c.is_point)) {
+            /* マウント点と /dev 配下はカーネルの名前空間。
+             * 消せない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_sd_abs(abs)) {
-            /* SD 側も消せる (書き込み対応、段3)。開いている
+        if (c.mnt->kind == MOUNT_FAT) {
+            /* FAT 側も消せる (書き込み対応、段3)。/usr 配下も
+             * 同じで、LFN 項も一緒に消える。開いている
              * ファイルは消せない割り切りは RAM 側と同じで、
              * 照合は目録項の位置 (fat_find が埋める) で行う */
             struct fat_file target;
             int l, open_found = 0;
-            if (fat_find(sd_rel(abs), &target) != 0) {
+            if (fat_find(c.rel, &target) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
@@ -3419,10 +3520,10 @@ static int do_syscall(uint64_t *frame)
             }
             frame[FRAME_A0] = open_found
                                   ? (uint64_t)-1
-                                  : (uint64_t)fat_unlink(sd_rel(abs));
+                                  : (uint64_t)fat_unlink(c.rel);
             break;
         }
-        f = fs_find(abs + 1);
+        f = fs_find(c.rel);
         if (f == 0 || f->is_dir) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -3462,7 +3563,8 @@ static int do_syscall(uint64_t *frame)
                 break;
             }
         }
-        frame[FRAME_A0] = (uint64_t)fs_unlink(abs + 1);
+        frame[FRAME_A0] = (uint64_t)fs_unlink(c.rel);
+        }
         break;
     }
     case SYS_MKDIR: {
@@ -3473,17 +3575,21 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
-            frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
-            break;
+        {
+            struct classified c;
+            classify(abs, &c);
+            if (c.mnt->kind == MOUNT_DEV ||
+                (c.mnt->kind == MOUNT_FAT && c.is_point)) {
+                frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
+            } else if (c.mnt->kind == MOUNT_FAT) {
+                /* FAT 側にも作れる (書き込み対応、段3)。
+                 * 中身は "." と ".." だけの空ディレクトリ。
+                 * 新規作成は 8.3 名のみ */
+                frame[FRAME_A0] = (uint64_t)fat_mkdir(c.rel);
+            } else {
+                frame[FRAME_A0] = (uint64_t)fs_mkdir(c.rel);
+            }
         }
-        if (is_sd_abs(abs)) {
-            /* SD 側にも作れる (書き込み対応、段3)。
-             * 中身は "." と ".." だけの空ディレクトリ */
-            frame[FRAME_A0] = (uint64_t)fat_mkdir(sd_rel(abs));
-            break;
-        }
-        frame[FRAME_A0] = (uint64_t)fs_mkdir(abs + 1);
         break;
     }
     case SYS_RMDIR: {
@@ -3498,20 +3604,23 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;  /* 自分の cwd は消せない */
             break;
         }
-        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
-            frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
-            break;
+        {
+            struct classified c;
+            classify(abs, &c);
+            if (c.mnt->kind == MOUNT_DEV ||
+                (c.mnt->kind == MOUNT_FAT && c.is_point)) {
+                frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
+            } else if (c.mnt->kind == MOUNT_FAT) {
+                /* FAT 側も消せる (fat_rmdir)。自分の cwd の
+                 * 点検は上で RAM 側と共通に済ませてある。他の
+                 * 走者の cwd や、cwd の祖先にあたるディレクトリは
+                 * RAM FS と同じく未対策 (割り切り。経緯は
+                 * doc/sd-write-design.md の追補) */
+                frame[FRAME_A0] = (uint64_t)fat_rmdir(c.rel);
+            } else {
+                frame[FRAME_A0] = (uint64_t)fs_rmdir(c.rel);
+            }
         }
-        if (is_sd_abs(abs)) {
-            /* SD 側も消せる (fat_rmdir)。自分の cwd の点検は
-             * 上で RAM 側と共通に済ませてある。他の走者の
-             * cwd や、cwd の祖先にあたるディレクトリは
-             * RAM FS と同じく未対策 (割り切り。経緯は
-             * doc/sd-write-design.md の追補) */
-            frame[FRAME_A0] = (uint64_t)fat_rmdir(sd_rel(abs));
-            break;
-        }
-        frame[FRAME_A0] = (uint64_t)fs_rmdir(abs + 1);
         break;
     }
     case SYS_CHDIR: {
@@ -3522,21 +3631,28 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (str_eq(abs, "/dev")) {
-            /* デバイスの置き場所へも入れる (相対名で開ける) */
-        } else if (is_sd_abs(abs)) {
-            /* /sd の中へも入れる (読み取り専用でも居場所には
-             * なれる)。実在するディレクトリかを FAT 側で見る */
-            char nm[16];
-            uint64_t sz;
-            int d;
-            if (fat_list(sd_rel(abs), 0, nm, &sz, &d) < 0) {
+        {
+            struct classified c;
+            classify(abs, &c);
+            if (c.mnt->kind == MOUNT_DEV && c.is_point) {
+                /* デバイスの置き場所へも入れる (相対名で開ける) */
+            } else if (c.mnt->kind == MOUNT_FAT) {
+                /* FAT の中へも入れる (/sd でも /usr でも。
+                 * cwd は論理パスのまま持つので、cd /usr/bin
+                 * して cd ../.. で / へ戻る)。実在する
+                 * ディレクトリかを FAT 側で見る。メディアや
+                 * KOSABA/ が無ければ /usr 自身も失敗する */
+                int is_dir, is_exec;
+                if (fat_stat(c.rel, &is_dir, &is_exec) != 0 ||
+                    !is_dir) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
+            } else if (c.mnt->kind != MOUNT_RAM ||
+                       !fs_is_dir(c.rel)) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
-        } else if (!fs_is_dir(abs + 1)) {
-            frame[FRAME_A0] = (uint64_t)-1;
-            break;
         }
         proc_set_cwd(abs);
         frame[FRAME_A0] = 0;
@@ -3580,19 +3696,24 @@ static int do_syscall(uint64_t *frame)
     }
     case SYS_CHMOD: {
         /* モード設定 (60、doc/syscalls.md のモードの節)。
-         * RAM FS のみ。FAT にはモードが無いので /sd 配下は
-         * -1 (実行可否は拡張子 .ELF で決まる) */
+         * RAM FS のみ。FAT にはモードが無いので /sd・/usr
+         * 配下は -1 (実行可否は別名 .ELF で決まる) */
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct fs_file *f;
+        struct classified c;
         if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
-            frame[FRAME_A1] > 0777 || is_sd_abs(abs) ||
-            is_dev_abs(abs)) {
+            frame[FRAME_A1] > 0777) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        f = fs_find(abs + 1);
+        classify(abs, &c);
+        if (c.mnt->kind != MOUNT_RAM || c.is_point) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        f = fs_find(c.rel);
         if (f == 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -3603,7 +3724,7 @@ static int do_syscall(uint64_t *frame)
     }
     case SYS_FILE_MODE: {
         /* モード照会 (61)。Nish のコマンド解決が実行できる
-         * 候補かを知るための口。/sd 配下は拡張子から合成 */
+         * 候補かを知るための口。FAT 配下は別名から合成 */
         char name[PATH_MAX];
         char abs[PATH_MAX];
         if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
@@ -3639,27 +3760,36 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
-            /* デバイスは create では開けない (切り捨ての
-             * 意味が無い)。書き専用 open を使う約束で、
-             * Nish のリダイレクトもそちらへ寄せてある */
-            frame[FRAME_A0] = (uint64_t)-1;
-            break;
-        }
-        if (is_sd_abs(abs)) {
-            /* /sd にも作れる (書き込み対応、doc/sd-write-
-             * design.md 段3)。意味づけは RAM 側と同じ
-             * (同名は空に切り捨て、親が無いと -1) */
-            if (fat_create(sd_rel(abs), &fat, append) != 0) {
+        {
+            struct classified c;
+            classify(abs, &c);
+            if (c.mnt->kind == MOUNT_DEV ||
+                (c.mnt->kind == MOUNT_FAT && c.is_point)) {
+                /* デバイスとマウント点は create では開けない
+                 * (切り捨ての意味が無い)。デバイスは書き専用
+                 * open を使う約束で、Nish のリダイレクトも
+                 * そちらへ寄せてある */
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
-            is_sd = 1;
-        } else {
-            f = fs_create(abs + 1, append);
-            if (f == 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
-                break;
+            if (c.mnt->kind == MOUNT_FAT) {
+                /* FAT にも作れる (書き込み対応、doc/sd-write-
+                 * design.md 段3)。/usr 配下への書き込みは
+                 * rootfs 更新の経路になる。意味づけは RAM 側と
+                 * 同じ (同名は空に切り捨て、親が無いと -1)。
+                 * 既存 LFN ファイルの切り捨て・追記は LFN を
+                 * 保ち、新規作成は 8.3 名のみ */
+                if (fat_create(c.rel, &fat, append) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
+                is_sd = 1;
+            } else {
+                f = fs_create(c.rel, append);
+                if (f == 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    break;
+                }
             }
         }
         /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */

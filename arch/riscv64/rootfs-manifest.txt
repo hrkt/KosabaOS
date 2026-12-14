@@ -19,7 +19,8 @@
 # 対象ボード: all = 全ボード、virt = virt のみ
 #   (ikesu 素材は K210 のデータ領域に収まらないため)。
 #
-# 成果物は arch/riscv64/ 直下のビルド生成物を指す。
+# 成果物は arch/riscv64/ 直下のビルド生成物か、
+# man/ 配下のページ本文を指す。
 # @hello は fs.c の hello.txt と同じ本文を生成側で作る印。
 #
 # 段0では中身は現行埋め込みの複製で、挙動は変えない。
@@ -46,6 +47,7 @@ bin/karei    karei.elf    exec optional:karei  all
 bin/smfplay  smfplay.elf  exec optional:smfplay all
 bin/nami     nami.elf     exec optional:nami   all
 bin/ikesu    ikesu.elf    exec optional:ikesu  virt
+bin/man      man.elf      exec required        all
 
 # --- /usr/sbin: 起動・常駐系 ---
 sbin/uprog   user.elf     exec required        all
@@ -81,3 +83,9 @@ test/test.mp3  test.mp3      file optional:ikesu  virt
 
 # --- /usr/share: データ ---
 share/hello.txt @hello       file required       all
+# man ページ (段1の試行。まず数件。ページは RAM FS の
+# 枠を使わずディスク側に置く実証を兼ねる)
+share/man/wm.txt    man/wm.txt    file required all
+share/man/fnv.txt   man/fnv.txt   file required all
+share/man/uname.txt man/uname.txt file required all
+share/man/man.txt   man/man.txt   file required all

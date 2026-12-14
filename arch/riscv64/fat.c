@@ -7,8 +7,12 @@
  * チェーン (fs.c) と同じ考え方を、ディスクの形式のまま
  * たどるのがこのドライバの仕事。
  *
- * 割り切り (設計どおり): FAT32 のみ、名前は 8.3 形式のみ
- * (LFN は読み飛ばす)、同時に相手にするのは 1 ボリューム。
+ * 割り切り (設計どおり): FAT32 のみ、同時に相手にするのは
+ * 1 ボリューム。名前は VFAT LFN の読みに対応し (表示と
+ * 照合は長い名前と 8.3 別名の両方)、ゲスト側の新規作成は
+ * 8.3 名のみで LFN エントリは作らない (読み側先行、
+ * doc/rootfs-design.md 4 節)。削除では対応する LFN 項も
+ * 一緒に消す。
  * マウントは遅延 (最初の利用時)。
  *
  * 書き込み対応 (doc/sd-write-design.md): 段1 で blkdev の
@@ -420,14 +424,22 @@ struct dir_entry {
     uint32_t first_cluster;
     uint64_t size;
     int is_dir;
+    int is_exec;       /* 8.3 別名の拡張子が .ELF か */
+    char name[32];     /* 表示名 (LFN があればその綴り) */
+    char alias[13];    /* 8.3 別名の "NAME.EXT" 形 */
+    uint64_t lfn_off;  /* 対応する LFN 項の先頭位置 (削除用) */
+    int lfn_count;     /* 対応する LFN 項の数 (無ければ 0) */
 };
 
 /* パスから要素を 1 つ取り出す。区切り '/' と '.' 要素は
- * 読み飛ばす。要素があれば 1 (out は NUL 終端)、無ければ 0 */
+ * 読み飛ばす。要素があれば 1 (out は NUL 終端)、無ければ 0。
+ * 要素が out に収まらないときは空文字列にして 1 を返す
+ * (切り捨てた名前で別のファイルに当たらないため) */
 static int next_component(const char **cursor, char *out, int max)
 {
     const char *p = *cursor;
     int n = 0;
+    int too_long = 0;
 
     for (;;) {
         while (*p == '/') {
@@ -438,14 +450,21 @@ static int next_component(const char **cursor, char *out, int max)
             return 0;
         }
         n = 0;
+        too_long = 0;
         while (*p != '\0' && *p != '/') {
             if (n < max - 1) {
                 out[n++] = *p;
+            } else {
+                too_long = 1;
             }
             p++;
         }
         out[n] = '\0';
         *cursor = p;
+        if (too_long) {
+            out[0] = '\0';
+            return 1;
+        }
         if (!(n == 1 && out[0] == '.')) {
             return 1;  /* '.' 要素は飛ばして次へ */
         }
@@ -453,7 +472,8 @@ static int next_component(const char **cursor, char *out, int max)
 }
 
 /* 要素名を 8.3 の 11 バイト (空白詰め、大文字) にする。
- * 形が合わなければ -1 */
+ * 形が合わなければ -1。ゲスト側の新規作成はこの形のみで、
+ * LFN エントリは作らない (読み側先行) */
 static int to_83(const char *comp, char out[11])
 {
     int i = 0, j;
@@ -494,17 +514,242 @@ static int to_83(const char *comp, char out[11])
     return 0;
 }
 
-/* ディレクトリの鎖から、8.3 名が一致する項目を探す。
- * off_out があれば、見つけた項のバイト位置も返す
- * (書き込み側がその項を書き戻すために使う) */
-static int find_in_dir2(uint32_t dir_cluster, const char name83[11],
-                        struct dir_entry *out, uint64_t *off_out)
+/* 名前の照合。大文字小文字は区別しない (FAT の流儀)。
+ * ASCII 以外のバイト (UTF-8) はそのまま比べる */
+static int name_eq_ci(const char *a, const char *b)
+{
+    int i = 0;
+    for (;;) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (char)(ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (char)(cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+        if (ca == '\0') {
+            return 1;
+        }
+        i++;
+    }
+}
+
+/* 8.3 項の名前 11 バイトを "NAME.EXT" 形へ戻す */
+static void alias_display(const unsigned char *e, char out[13])
+{
+    int i, n = 0;
+    for (i = 0; i < 8 && e[i] != ' '; i++) {
+        out[n++] = (char)e[i];
+    }
+    if (e[8] != ' ') {
+        out[n++] = '.';
+        for (i = 8; i < 11 && e[i] != ' '; i++) {
+            out[n++] = (char)e[i];
+        }
+    }
+    out[n] = '\0';
+}
+
+/* LFN のチェックサム (8.3 名 11 バイトから決まる値)。
+ * 対応の壊れた LFN を見分けるために使う */
+static unsigned char lfn_checksum(const unsigned char *name83)
+{
+    unsigned char sum = 0;
+    int i;
+    for (i = 0; i < 11; i++) {
+        sum = (unsigned char)(((sum & 1) << 7) + (sum >> 1) +
+                              name83[i]);
+    }
+    return sum;
+}
+
+/* LFN 項列の組み立て状態。ディレクトリ上では、最後の断片
+ * (0x40 付き) から逆順に並び、直後に 8.3 項が来る。
+ * 断片は 1 項あたり UTF-16 で 13 文字分を持つ */
+struct lfn_state {
+    uint16_t units[20 * 13];
+    int valid;         /* 途中まで正しく並んでいるか */
+    int complete;      /* 断片 1 まで受け取ったか */
+    int next_seq;      /* 次に来るべき断片番号 */
+    int frag_count;    /* 断片の総数 */
+    unsigned char checksum;
+    uint64_t start_off;
+};
+
+static void lfn_reset(struct lfn_state *st)
+{
+    st->valid = 0;
+    st->complete = 0;
+    st->next_seq = 0;
+    st->frag_count = 0;
+    st->checksum = 0;
+    st->start_off = 0;
+}
+
+/* LFN 項を 1 つ食わせる。並びが壊れていたら valid を落とし、
+ * 後続の 8.3 項は別名表示に落とす */
+static void lfn_feed(struct lfn_state *st, const unsigned char *e,
+                     uint64_t pos)
+{
+    static const unsigned char offs[13] = {
+        1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30
+    };
+    int seq = e[0] & 0x1F;
+    int i;
+
+    if (e[0] & 0x40) {
+        /* 最後の断片が先頭に来る。ここから組み立て直す */
+        lfn_reset(st);
+        if (seq < 1 || seq > 20 || e[12] != 0 ||
+            rd16(e + 26) != 0) {
+            return;
+        }
+        st->valid = 1;
+        st->frag_count = seq;
+        st->next_seq = seq;
+        st->checksum = e[13];
+        st->start_off = pos;
+    }
+    if (!st->valid || seq != st->next_seq ||
+        e[13] != st->checksum || e[12] != 0 ||
+        rd16(e + 26) != 0) {
+        st->valid = 0;
+        st->complete = 0;
+        return;
+    }
+    for (i = 0; i < 13; i++) {
+        st->units[(seq - 1) * 13 + i] = rd16(e + offs[i]);
+    }
+    st->next_seq--;
+    if (seq == 1) {
+        st->complete = 1;
+    }
+}
+
+/* 組み立てた LFN を UTF-8 の表示名へ変換する。要素名の
+ * 上限 31 文字に収まらない・空・'/' や制御文字を含む形は
+ * -1 として、呼び出し側が別名表示に落とす。長い曲名等が
+ * ここに当たるが、別名では開ける形を残す */
+static int lfn_to_name(const struct lfn_state *st, char out[32])
+{
+    int i, n = 0;
+    int total = st->frag_count * 13;
+
+    for (i = 0; i < total; i++) {
+        uint32_t cp = st->units[i];
+        char enc[4];
+        int elen, k;
+        if (cp == 0x0000) {
+            break;  /* 終端。後ろは 0xFFFF 詰め */
+        }
+        if (cp == 0xFFFF) {
+            return -1;  /* 終端より前に詰めが来たら壊れている */
+        }
+        if (cp >= 0xD800 && cp <= 0xDBFF &&
+            i + 1 < total &&
+            st->units[i + 1] >= 0xDC00 &&
+            st->units[i + 1] <= 0xDFFF) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) +
+                 (st->units[i + 1] - 0xDC00);
+            i++;
+        } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+            return -1;  /* 対にならないサロゲート */
+        }
+        if (cp < 0x20 || cp == '/') {
+            return -1;
+        }
+        if (cp < 0x80) {
+            enc[0] = (char)cp;
+            elen = 1;
+        } else if (cp < 0x800) {
+            enc[0] = (char)(0xC0 | (cp >> 6));
+            enc[1] = (char)(0x80 | (cp & 0x3F));
+            elen = 2;
+        } else if (cp < 0x10000) {
+            enc[0] = (char)(0xE0 | (cp >> 12));
+            enc[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            enc[2] = (char)(0x80 | (cp & 0x3F));
+            elen = 3;
+        } else {
+            enc[0] = (char)(0xF0 | (cp >> 18));
+            enc[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            enc[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            enc[3] = (char)(0x80 | (cp & 0x3F));
+            elen = 4;
+        }
+        if (n + elen > 31) {
+            return -1;
+        }
+        for (k = 0; k < elen; k++) {
+            out[n++] = enc[k];
+        }
+    }
+    out[n] = '\0';
+    if (n == 0 ||
+        (n == 1 && out[0] == '.') ||
+        (n == 2 && out[0] == '.' && out[1] == '.')) {
+        return -1;
+    }
+    return 0;
+}
+
+/* 8.3 項 1 つと、その前に並んだ LFN の状態から dir_entry を
+ * 作る。LFN が完成していてチェックサムが合えば表示名は
+ * LFN の綴り、でなければ別名表示に落とす */
+static void entry_fill(const unsigned char *e,
+                       const struct lfn_state *st,
+                       struct dir_entry *out)
+{
+    int i;
+    out->first_cluster =
+        ((uint32_t)rd16(e + 20) << 16) | rd16(e + 26);
+    out->size = rd32(e + 28);
+    out->is_dir = (e[11] & 0x10) != 0;
+    /* 実行可否は別名の拡張子で決める (LFN の論理名には
+     * 拡張子が無いことがあるため) */
+    out->is_exec = !out->is_dir &&
+        (e[8] == 'E' || e[8] == 'e') &&
+        (e[9] == 'L' || e[9] == 'l') &&
+        (e[10] == 'F' || e[10] == 'f');
+    alias_display(e, out->alias);
+    out->lfn_off = 0;
+    out->lfn_count = 0;
+    if (st->valid && st->complete &&
+        st->checksum == lfn_checksum(e) &&
+        lfn_to_name(st, out->name) == 0) {
+        out->lfn_off = st->start_off;
+        out->lfn_count = st->frag_count;
+    } else {
+        for (i = 0; out->alias[i] != '\0'; i++) {
+            out->name[i] = out->alias[i];
+        }
+        out->name[i] = '\0';
+        /* チェックサムが合う LFN なら、表示に使えなくても
+         * 削除時に一緒に消す対象として覚える */
+        if (st->valid && st->complete &&
+            st->checksum == lfn_checksum(e)) {
+            out->lfn_off = st->start_off;
+            out->lfn_count = st->frag_count;
+        }
+    }
+}
+
+/* ディレクトリの鎖から、要素名が一致する項目を探す。
+ * 照合は LFN の表示名と 8.3 別名の両方に当たり、大文字
+ * 小文字は区別しない。off_out があれば、見つけた 8.3 項の
+ * バイト位置も返す (書き込み側がその項を書き戻すため) */
+static int find_in_dir_comp(uint32_t dir_cluster, const char *comp,
+                            struct dir_entry *out, uint64_t *off_out)
 {
     unsigned char e[32];
     uint64_t pos = 0;
+    struct lfn_state st;
 
+    lfn_reset(&st);
     for (;;) {
-        int i, same = 1;
         uint64_t cur = pos;
         if (chain_read(dir_cluster, pos, e, 32,
                        0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
@@ -515,35 +760,27 @@ static int find_in_dir2(uint32_t dir_cluster, const char name83[11],
             return -1;  /* ここから先は未使用 */
         }
         if (e[0] == 0xE5) {
-            continue;  /* 削除済み */
-        }
-        if (e[11] == 0x0F || (e[11] & 0x08)) {
-            continue;  /* LFN とボリュームラベルは相手にしない */
-        }
-        for (i = 0; i < 11; i++) {
-            if (e[i] != (unsigned char)name83[i]) {
-                same = 0;
-                break;
-            }
-        }
-        if (!same) {
+            lfn_reset(&st);  /* 削除済み。LFN の対応も切れる */
             continue;
         }
-        out->first_cluster =
-            ((uint32_t)rd16(e + 20) << 16) | rd16(e + 26);
-        out->size = rd32(e + 28);
-        out->is_dir = (e[11] & 0x10) != 0;
-        if (off_out != 0) {
-            *off_out = cur;
+        if (e[11] == 0x0F) {
+            lfn_feed(&st, e, cur);
+            continue;
         }
-        return 0;
+        if (e[11] & 0x08) {
+            lfn_reset(&st);  /* ボリュームラベル */
+            continue;
+        }
+        entry_fill(e, &st, out);
+        lfn_reset(&st);
+        if (name_eq_ci(comp, out->name) ||
+            name_eq_ci(comp, out->alias)) {
+            if (off_out != 0) {
+                *off_out = cur;
+            }
+            return 0;
+        }
     }
-}
-
-static int find_in_dir(uint32_t dir_cluster, const char name83[11],
-                       struct dir_entry *out)
-{
-    return find_in_dir2(dir_cluster, name83, out, 0);
 }
 
 /* パスのディレクトリ部分をたどって、対象ディレクトリの
@@ -553,17 +790,15 @@ static int resolve_dir(const char *path, uint32_t *dir_cluster)
 {
     uint32_t cur = root_cluster;
     const char *cursor = path;
-    char comp[16];
+    char comp[32];
     int depth = 0;
 
     while (next_component(&cursor, comp, sizeof(comp))) {
-        char name83[11];
         struct dir_entry e;
-        if (++depth > 8) {
-            return -1;  /* 深さ上限 (設計どおり) */
+        if (++depth > 16) {
+            return -1;  /* 深さ上限 */
         }
-        if (to_83(comp, name83) != 0 ||
-            find_in_dir(cur, name83, &e) != 0 || !e.is_dir) {
+        if (find_in_dir_comp(cur, comp, &e, 0) != 0 || !e.is_dir) {
             return -1;
         }
         cur = e.first_cluster;
@@ -572,91 +807,110 @@ static int resolve_dir(const char *path, uint32_t *dir_cluster)
     return 0;
 }
 
-int fat_find(const char *path, struct fat_file *out)
+/* パスを要素ごとにたどり、最後の要素の項を返す。
+ * "" (ルート) は is_dir の項として成功する */
+static int fat_lookup(const char *path, struct dir_entry *out,
+                      uint32_t *dir_cluster_out, uint64_t *off_out)
 {
-    /* パスを要素に割って持ち、最後の要素だけをファイル
-     * として探し、それより前はディレクトリとしてたどる */
-    char buf[128];
-    char *comps[10];
-    int ncomp = 0, i, n = 0;
     uint32_t cur;
+    const char *cursor = path;
+    char comp[32];
+    int depth = 0;
 
     if (fat_ensure_mounted() != 0) {
         return -1;
     }
-    /* cur の初期値はマウントの後で読む。マウント前は
-     * root_cluster がまだ 0 で、最初の呼び出しが fat_find
-     * だと根を外す (trap.c 経由では先にマウントされるため
-     * 隠れていた。ホスト検証で発見、2026-11-07) */
     cur = root_cluster;
-    while (path[n] != '\0' && n < (int)sizeof(buf) - 1) {
-        buf[n] = path[n];
-        n++;
+    if (!next_component(&cursor, comp, sizeof(comp))) {
+        /* ルート自体 */
+        out->first_cluster = root_cluster;
+        out->size = 0;
+        out->is_dir = 1;
+        out->is_exec = 0;
+        out->name[0] = '\0';
+        out->alias[0] = '\0';
+        out->lfn_off = 0;
+        out->lfn_count = 0;
+        if (dir_cluster_out != 0) {
+            *dir_cluster_out = root_cluster;
+        }
+        if (off_out != 0) {
+            *off_out = 0;
+        }
+        return 0;
     }
-    buf[n] = '\0';
-    i = 0;
-    while (buf[i] != '\0' && ncomp < 10) {
-        while (buf[i] == '/') {
-            i++;
-        }
-        if (buf[i] == '\0') {
-            break;
-        }
-        comps[ncomp++] = &buf[i];
-        while (buf[i] != '\0' && buf[i] != '/') {
-            i++;
-        }
-        if (buf[i] == '/') {
-            buf[i] = '\0';
-            i++;
-        }
-    }
-    /* '.' 要素を詰める (next_component と同じ扱い) */
-    {
-        int r, w = 0;
-        for (r = 0; r < ncomp; r++) {
-            if (!(comps[r][0] == '.' && comps[r][1] == '\0')) {
-                comps[w++] = comps[r];
-            }
-        }
-        ncomp = w;
-    }
-    if (ncomp == 0) {
-        return -1;  /* ルート自体はファイルではない */
-    }
-    for (i = 0; i < ncomp; i++) {
-        char name83[11];
-        struct dir_entry e;
+    for (;;) {
+        char next[32];
+        const char *save = cursor;
+        int has_next;
         uint64_t off = 0;
-        if (to_83(comps[i], name83) != 0 ||
-            find_in_dir2(cur, name83, &e, &off) != 0) {
+        if (++depth > 16) {
             return -1;
         }
-        if (i == ncomp - 1) {
-            if (e.is_dir) {
-                return -1;  /* ディレクトリは開けない */
+        if (find_in_dir_comp(cur, comp, out, &off) != 0) {
+            return -1;
+        }
+        has_next = next_component(&cursor, next, sizeof(next));
+        if (!has_next) {
+            if (dir_cluster_out != 0) {
+                *dir_cluster_out = cur;
             }
-            out->first_cluster = e.first_cluster;
-            out->size = e.size;
-            /* 目録項の位置も記録する (書き込み側と unlink の
-             * 照合用。読み取り専用の利用では使わない) */
-            out->dir_cluster = cur;
-            out->dir_off = off;
-            out->tail_cluster = 0;
-            out->capacity = 0;
-            out->has_dir = 1;
-            out->dirty = 0;
-            out->read_cluster = 0;
-            out->read_index = 0;
-            out->read_cache_valid = 0;
+            if (off_out != 0) {
+                *off_out = off;
+            }
             return 0;
         }
-        if (!e.is_dir) {
+        (void)save;
+        if (!out->is_dir) {
             return -1;  /* 途中がファイルだった */
         }
-        cur = e.first_cluster;
+        cur = out->first_cluster;
+        {
+            int i;
+            for (i = 0; next[i] != '\0'; i++) {
+                comp[i] = next[i];
+            }
+            comp[i] = '\0';
+        }
     }
-    return -1;
+}
+
+int fat_find(const char *path, struct fat_file *out)
+{
+    struct dir_entry e;
+    uint32_t dir_cluster;
+    uint64_t off;
+
+    if (fat_lookup(path, &e, &dir_cluster, &off) != 0 ||
+        e.is_dir) {
+        return -1;  /* 無いか、ディレクトリは開けない */
+    }
+    out->first_cluster = e.first_cluster;
+    out->size = e.size;
+    /* 目録項の位置も記録する (書き込み側と unlink の
+     * 照合用。読み取り専用の利用では使わない) */
+    out->dir_cluster = dir_cluster;
+    out->dir_off = off;
+    out->tail_cluster = 0;
+    out->capacity = 0;
+    out->has_dir = 1;
+    out->dirty = 0;
+    out->read_cluster = 0;
+    out->read_index = 0;
+    out->read_cache_valid = 0;
+    out->is_exec = e.is_exec;
+    return 0;
+}
+
+int fat_stat(const char *path, int *is_dir, int *is_exec)
+{
+    struct dir_entry e;
+    if (fat_lookup(path, &e, 0, 0) != 0) {
+        return -1;
+    }
+    *is_dir = e.is_dir;
+    *is_exec = e.is_exec;
+    return 0;
 }
 
 uint64_t fat_read_at(struct fat_file *f, uint64_t pos,
@@ -666,12 +920,13 @@ uint64_t fat_read_at(struct fat_file *f, uint64_t pos,
 }
 
 int fat_list(const char *dir_path, int index, char *name,
-             uint64_t *size_out, int *is_dir)
+             uint64_t *size_out, int *is_dir, int *is_exec)
 {
     uint32_t dir_cluster;
     unsigned char e[32];
     uint64_t pos = 0;
     int seen = 0;
+    struct lfn_state st;
 
     if (fat_ensure_mounted() != 0) {
         return -1;
@@ -679,8 +934,11 @@ int fat_list(const char *dir_path, int index, char *name,
     if (resolve_dir(dir_path, &dir_cluster) != 0) {
         return -1;
     }
+    lfn_reset(&st);
     for (;;) {
-        int i, n = 0;
+        struct dir_entry ent;
+        uint64_t cur = pos;
+        int i;
         if (chain_read(dir_cluster, pos, e, 32,
                        0xFFFFFFFFFFFFFFFFULL, 0) < 32) {
             return 0;
@@ -689,28 +947,33 @@ int fat_list(const char *dir_path, int index, char *name,
         if (e[0] == 0x00) {
             return 0;
         }
-        if (e[0] == 0xE5 || e[11] == 0x0F || (e[11] & 0x08)) {
+        if (e[0] == 0xE5) {
+            lfn_reset(&st);
             continue;
         }
+        if (e[11] == 0x0F) {
+            lfn_feed(&st, e, cur);
+            continue;
+        }
+        if (e[11] & 0x08) {
+            lfn_reset(&st);  /* ボリュームラベル */
+            continue;
+        }
+        entry_fill(e, &st, &ent);
+        lfn_reset(&st);
         if (e[0] == '.') {
             continue;  /* '.' と '..' は一覧に出さない */
         }
         if (seen++ != index) {
             continue;
         }
-        /* 8.3 名を "NAME.EXT" の文字列に戻す */
-        for (i = 0; i < 8 && e[i] != ' '; i++) {
-            name[n++] = (char)e[i];
+        for (i = 0; ent.name[i] != '\0'; i++) {
+            name[i] = ent.name[i];
         }
-        if (e[8] != ' ') {
-            name[n++] = '.';
-            for (i = 8; i < 11 && e[i] != ' '; i++) {
-                name[n++] = (char)e[i];
-            }
-        }
-        name[n] = '\0';
-        *size_out = rd32(e + 28);
-        *is_dir = (e[11] & 0x10) != 0;
+        name[i] = '\0';
+        *size_out = ent.size;
+        *is_dir = ent.is_dir;
+        *is_exec = ent.is_exec;
         return 1;
     }
 }
@@ -1010,23 +1273,30 @@ static void build_entry(unsigned char ent[32], const char name83[11],
  * 決める。同名ファイルがあれば *exist にその内容を入れて
  * 0 を返す (呼び出し側が切り捨て等を判断する)。無ければ
  * 空きスロット (必要なら鎖を伸ばす) の位置を返して 1。
- * 失敗は -1 */
+ * 失敗は -1。
+ * 既存の判定は LFN と別名の両方で見る。こうしないと、
+ * LFN "wm" (別名 WM.ELF) の隣に 8.3 の "WM" を作って
+ * 論理名が二重になる。既存 LFN ファイルへの切り捨て・
+ * 追記は項をそのまま使うので LFN は保たれる。新規作成は
+ * 8.3 名のみで、長い名前の新規作成は -1 (読み側先行) */
 static int prepare_slot(const char *path, uint32_t *dir_cluster_out,
                         char name83[11], uint64_t *off_out,
                         struct dir_entry *exist)
 {
-    char dirpart[128], last[40];
+    char dirpart[160], last[40];
     uint32_t dir_cluster;
 
     if (split_parent(path, dirpart, sizeof(dirpart),
                      last, sizeof(last)) != 0 ||
-        to_83(last, name83) != 0 ||
         resolve_dir(dirpart, &dir_cluster) != 0) {
         return -1;
     }
     *dir_cluster_out = dir_cluster;
-    if (find_in_dir2(dir_cluster, name83, exist, off_out) == 0) {
-        return 0;  /* 既にある */
+    if (find_in_dir_comp(dir_cluster, last, exist, off_out) == 0) {
+        return 0;  /* 既にある (LFN / 別名のどちらで当たっても) */
+    }
+    if (to_83(last, name83) != 0) {
+        return -1;  /* 新規作成は 8.3 名のみ */
     }
     if (find_free_slot(dir_cluster, off_out) == 1) {
         /* 満杯: 1 クラスタ伸ばして、その先頭を使う */
@@ -1072,6 +1342,7 @@ int fat_create(const char *path, struct fat_file *out, int append)
         out->read_cluster = 0;
         out->read_index = 0;
         out->read_cache_valid = 0;
+        out->is_exec = exist.is_exec;
         return 0;
     }
     if (r == 0) {
@@ -1112,6 +1383,9 @@ int fat_create(const char *path, struct fat_file *out, int append)
     out->read_cluster = 0;
     out->read_index = 0;
     out->read_cache_valid = 0;
+    /* 既存を切り捨てた場合は別名の判定、新規は作った名前の判定 */
+    out->is_exec = (r == 0) ? exist.is_exec
+        : (name83[8] == 'E' && name83[9] == 'L' && name83[10] == 'F');
     return 0;
 }
 
@@ -1237,34 +1511,54 @@ int fat_close_write(struct fat_file *f)
     return 0;
 }
 
+/* 項と、対応する LFN 項を一緒に削除済みにする。
+ * LFN を先に消すのは、中断したときに「別名だけのファイルが
+ * 残る」側へ被害を寄せるため。8.3 項を先に消すと、残った
+ * LFN が次にそのスロットへ作られた別ファイルへ化けて
+ * 付くおそれがある (チェックサムが偶然合った場合) */
+static int delete_entry(uint32_t dir_cluster,
+                        const struct dir_entry *e, uint64_t off)
+{
+    unsigned char ent[32];
+    int i;
+    for (i = 0; i < e->lfn_count; i++) {
+        uint64_t loff = e->lfn_off + (uint64_t)i * 32;
+        if (entry_read(dir_cluster, loff, ent) != 0) {
+            return -1;
+        }
+        ent[0] = 0xE5;
+        if (entry_write(dir_cluster, loff, ent) != 0) {
+            return -1;
+        }
+    }
+    if (entry_read(dir_cluster, off, ent) != 0) {
+        return -1;
+    }
+    ent[0] = 0xE5;
+    return entry_write(dir_cluster, off, ent);
+}
+
 int fat_unlink(const char *path)
 {
-    char dirpart[128], last[40];
-    char name83[11];
+    char dirpart[160], last[40];
     uint32_t dir_cluster;
     struct dir_entry e;
     uint64_t off;
-    unsigned char ent[32];
 
     if (fat_ensure_mounted() != 0 ||
         split_parent(path, dirpart, sizeof(dirpart),
                      last, sizeof(last)) != 0 ||
-        to_83(last, name83) != 0 ||
         resolve_dir(dirpart, &dir_cluster) != 0 ||
-        find_in_dir2(dir_cluster, name83, &e, &off) != 0) {
+        find_in_dir_comp(dir_cluster, last, &e, &off) != 0) {
         return -1;
     }
     if (e.is_dir) {
         return -1;  /* ディレクトリは unlink しない */
     }
-    /* 項を先に消す。中断したときの被害は「鎖が迷子になる」
-     * 側に寄せ、生きている項が解放済みクラスタを指す形は
-     * 作らない */
-    if (entry_read(dir_cluster, off, ent) != 0) {
-        return -1;
-    }
-    ent[0] = 0xE5;
-    if (entry_write(dir_cluster, off, ent) != 0) {
+    /* 項を先に消す (LFN も一緒に)。中断したときの被害は
+     * 「鎖が迷子になる」側に寄せ、生きている項が解放済み
+     * クラスタを指す形は作らない */
+    if (delete_entry(dir_cluster, &e, off) != 0) {
         return -1;
     }
     free_chain(e.first_cluster);
@@ -1276,20 +1570,17 @@ int fat_unlink(const char *path)
 
 int fat_rmdir(const char *path)
 {
-    char dirpart[128], last[40];
-    char name83[11];
+    char dirpart[160], last[40];
     uint32_t dir_cluster;
     struct dir_entry e;
     uint64_t off;
-    unsigned char ent[32];
     uint64_t pos;
 
     if (fat_ensure_mounted() != 0 ||
         split_parent(path, dirpart, sizeof(dirpart),
                      last, sizeof(last)) != 0 ||
-        to_83(last, name83) != 0 ||
         resolve_dir(dirpart, &dir_cluster) != 0 ||
-        find_in_dir2(dir_cluster, name83, &e, &off) != 0) {
+        find_in_dir_comp(dir_cluster, last, &e, &off) != 0) {
         return -1;
     }
     if (!e.is_dir) {
@@ -1320,13 +1611,9 @@ int fat_rmdir(const char *path)
         }
         return -1;  /* 中身がある */
     }
-    /* 順序は fat_unlink と同じ: 項を先に消してから鎖を返し、
-     * 最後に FAT の書き戻しと FSInfo の更新 */
-    if (entry_read(dir_cluster, off, ent) != 0) {
-        return -1;
-    }
-    ent[0] = 0xE5;
-    if (entry_write(dir_cluster, off, ent) != 0) {
+    /* 順序は fat_unlink と同じ: 項を先に消してから鎖を返し
+     * (LFN も一緒に)、最後に FAT の書き戻しと FSInfo の更新 */
+    if (delete_entry(dir_cluster, &e, off) != 0) {
         return -1;
     }
     free_chain(e.first_cluster);

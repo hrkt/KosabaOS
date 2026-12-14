@@ -2556,6 +2556,7 @@ wait sbin/
 wait test/
 wait dev/
 wait sd/
+wait usr/
 wait nish>
 send ls /bin\n
 wait nish*
@@ -2595,11 +2596,151 @@ EOF
 out=$(strip_ticks < test-bn.log)
 rc=0
 check_order "$out" "hello.txt" "bin/" "sbin/" "test/" \
-    "dev/" "sd/" "nish*" "uptime*" "uname*" \
+    "dev/" "sd/" "usr/" "nish*" "uptime*" "uname*" \
     "clock: command not found" \
     "fdtest: command not found" "fdtest ok" "devtest ok" \
     "bn-done" "[kernel] back from user program" || rc=1
 report "BN program layout (/bin /sbin /test)" $rc
+
+
+echo "== scenario BO: rootfs stage 1 (mount table + LFN + man) =="
+# rootfs 段1 (doc/rootfs-design.md 5・6 節)。マウント表で
+# /usr が FAT 上の KOSABA/ を指し、LFN 読みで ls /usr/bin に
+# 小文字・拡張子なしの論理名が出て、長い名前と 8.3 別名の
+# 両方で開け・実行できること。検索は cwd → /bin →
+# /usr/bin → /sd で、ディスク側だけにある man が裸で打て、
+# 同名では RAM FS の /bin が勝つこと。KOSABA/ が無い
+# ramdisk では ls / に usr/ が見えて配下は失敗し、man は
+# 見つからないこと。rootfs イメージは段0の生成物
+# (make_rootfs.py) を virtio-blk で付ける。test.sh 全体を
+# rootfs 付きで回す形は段2の範囲
+if ! python3 make_rootfs.py > test-bo-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bo-rootfs.log)"
+    report "BO rootfs stage 1 (mount + LFN + man)" 1
+else
+cp rootfs.img test-rootfs.img
+drive test-bo1.log 30 <<'EOF'
+wait nish>
+send ls /\n
+wait hello.txt
+wait dev/
+wait sd/
+wait usr/
+wait nish>
+send ls /usr\n
+wait ls: no such directory
+wait nish>
+send man wm\n
+wait man: command not found
+wait nish>
+send echo bo-nodisk\n
+wait bo-nodisk
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+drive test-bo2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send ls /\n
+wait usr/
+wait nish>
+send ls /usr\n
+wait MANIFEST.TXT
+wait VERSION.TXT
+wait bin/
+wait sbin/
+wait share/
+wait test/
+wait nish>
+send ls /usr/bin\n
+wait man*
+wait wm*
+wait nish>
+send ls /usr/share/man\n
+wait fnv.txt
+wait wm.txt
+wait nish>
+send man wm\n
+wait wm - window manager
+wait SYNOPSIS
+wait nish>
+send man nosuchpage\n
+wait man: no manual entry for nosuchpage
+wait nish>
+send cat /usr/share/man/WM.TXT\n
+wait wm - window manager
+wait nish>
+send cat /sd/KOSABA/share/man/wm.txt\n
+wait wm - window manager
+wait nish>
+send /usr/bin/WM.ELF once\n
+wait wm: desktop drawn
+wait nish>
+send /usr/test/redirtest\n
+wait redir-out
+wait redir-err
+wait nish>
+send cd /usr/bin\n
+wait nish>
+send pwd\n
+wait /usr/bin
+wait nish>
+send cd ../..\n
+wait nish>
+send pwd\n
+wait nish>
+send mkdir /usr\n
+wait mkdir: cannot create
+wait nish>
+send rm /usr\n
+wait rm: cannot remove
+wait nish>
+send write /usr/bin/uname not-an-elf\n
+wait wrote /usr/bin/uname
+wait nish>
+send uname\n
+wait KosabaOS
+wait nish>
+send /usr/bin/uname\n
+wait cannot start
+wait nish>
+send rm /usr/share/man/fnv.txt\n
+wait removed /usr/share/man/fnv.txt
+wait nish>
+send cat /usr/share/man/FNV.TXT\n
+wait cat: no such file
+wait nish>
+send ls /usr/share/man\n
+wait man.txt
+wait wm.txt
+wait nish>
+send echo bo-done\n
+wait bo-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out1=$(strip_ticks < test-bo1.log)
+out2=$(strip_ticks < test-bo2.log)
+rc=0
+check_order "$out1" "hello.txt" "dev/" "sd/" "usr/" \
+    "ls: no such directory" "man: command not found" \
+    "bo-nodisk" "[kernel] back from user program" || rc=1
+# wm ページの見出しは man / 別名 cat / /sd 経由 cat の 3 回
+[ "$(echo "$out2" | grep -c "wm - window manager")" -eq 3 ] || rc=1
+# ls の fnv.txt 行は削除前の 1 回だけ
+# (削除後の ls には出ない。LFN 項も一緒に消える)
+[ "$(echo "$out2" | grep -c "^  fnv.txt$")" -eq 1 ] || rc=1
+check_order "$out2" "usr/" "MANIFEST.TXT" "bin/" "man*" \
+    "wm*" "wm - window manager" \
+    "man: no manual entry for nosuchpage" \
+    "wm: desktop drawn" "redir-out" "/usr/bin" \
+    "mkdir: cannot create" "rm: cannot remove" \
+    "wrote /usr/bin/uname" "KosabaOS" "cannot start" \
+    "removed /usr/share/man/fnv.txt" "cat: no such file" \
+    "bo-done" "[kernel] back from user program" || rc=1
+report "BO rootfs stage 1 (mount + LFN + man)" $rc
+fi
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
