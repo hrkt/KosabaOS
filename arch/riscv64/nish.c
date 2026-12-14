@@ -17,14 +17,22 @@
  *   rmdir <名前>    空のディレクトリを消す
  *   cd <名前>       ディレクトリを移る (省略時は /)
  *   pwd             現在のディレクトリを表示
- *   run <名前>      プログラムを実行 (終わると戻ってくる)
- *   run <名前> &    プログラムをバックグラウンドで実行
- *   run <名前> > <ファイル>    標準出力をファイルへ
- *   run <名前> >> <ファイル>   標準出力をファイルへ追記
- *   run <名前> 2> <ファイル>   標準エラーをファイルへ
- *   run <名前> < <ファイル>    標準入力をファイルから
- *     リダイレクトは run 経由の実行だけに付く (組み込み
+ *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
+ *     Unix の sh 風に、run も .elf も省略できる。名前の
+ *     解決は「組み込みコマンドが優先。次に実行ファイルを
+ *     cwd → / → /sd の順に、名前そのまま → 名前.elf の
+ *     順で探す」(/sd は 8.3 名の大文字化で当たるので
+ *     小文字で打ってもよい)。パスを含む指定はそのまま
+ *     使う (.elf の補完だけ付く)
+ *   <名前> [引数..] &   バックグラウンドで実行
+ *   <名前> [引数..] > <ファイル>    標準出力をファイルへ
+ *   <名前> [引数..] >> <ファイル>   標準出力をファイルへ追記
+ *   <名前> [引数..] 2> <ファイル>   標準エラーをファイルへ
+ *   <名前> [引数..] < <ファイル>    標準入力をファイルから
+ *     リダイレクトはプログラム実行だけに付く (組み込み
  *     コマンドには付かない)。複数指定可、パイプは無い
+ *   run <名前> [引数..]  上と同じ実行の旧い書き方 (互換用)。
+ *     .elf の補完と探す場所の拡張は run でも効く
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
  *   kill <番号>     ジョブを強制終了する
@@ -702,13 +710,13 @@ static void cmd_kill(char *arg)
 }
 
 /* --- リダイレクト (stderr 段2、doc/stderr-design.md) ---------
- * run の引数並びの中の > >> 2> 2>> < を解釈する。形は
- * Unix の素直なもの: run prog > out / >out / 2> err /
+ * コマンド並びの中の > >> 2> 2>> < を解釈する。形は
+ * Unix の素直なもの: prog > out / >out / 2> err /
  * < in / 複数指定可。演算子の前の数字 (0/1/2) が対象 fd で、
  * 省略時は > が 1、< が 0。同じ fd へ複数指定したら
  * 最後が勝つ (先に指定したファイルは作られない)。
  * 2>&1 の形はまだ無い。組み込みコマンド (ls や echo 等)
- * へのリダイレクトは対象外で、run 経由の実行だけに付く。
+ * へのリダイレクトは対象外で、プログラム実行だけに付く。
  * パイプは無い。
  *
  * やり方は「元の fd 0/1/2 を空き番号へ退避 → ファイルを
@@ -745,13 +753,13 @@ static void cmd_add_word(char *cmd, int *cmdlen, const char *word,
     cmd[*cmdlen] = '\0';
 }
 
-/* run の引数並びを、リダイレクトを取り除いたコマンド並び
+/* コマンド並びを、リダイレクトを取り除いたコマンド並び
  * (cmd、プログラム名＋引数) と fd ごとの指定 (redirs) と
  * バックグラウンド指定 (bg) に分ける。arg は書き換える
  * (語の区切りを NUL にする)。構文エラーならメッセージを
  * 出して -1 */
 static int parse_run(char *arg, char *cmd, struct redir redirs[3],
-    int *bg)
+    int *bg, const char *who)
 {
     int cmdlen = 0;
     int len = strlen_(arg);
@@ -817,7 +825,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
             }
             if (tok[k] == '<') {
                 if (tok[k + 1] == '<') {
-                    puts_("run: << is not supported\n");
+                    puts_(who); puts_(": << is not supported\n");
                     return -1;
                 }
                 mode = REDIR_READ;
@@ -831,7 +839,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
             }
             rest = tok + k + oplen;
             if (*rest == '&') {
-                puts_("run: >& is not supported yet\n");
+                puts_(who); puts_(": >& is not supported yet\n");
                 return -1;
             }
             if (*rest != '\0') {
@@ -847,7 +855,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                     namelen++;
                 }
                 if (namelen == 0) {
-                    puts_("run: missing file name after ");
+                    puts_(who); puts_(": missing file name after ");
                     putc_(mode == REDIR_READ ? '<' : '>');
                     putc_('\n');
                     return -1;
@@ -866,7 +874,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                 p++;
             }
             if (*p == '\0') {
-                puts_("run: missing file name after ");
+                puts_(who); puts_(": missing file name after ");
                 putc_(mode == REDIR_READ ? '<' : '>');
                 putc_('\n');
                 return -1;
@@ -888,7 +896,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                 namelen++;
             }
             if (namelen == 0) {
-                puts_("run: missing file name after ");
+                puts_(who); puts_(": missing file name after ");
                 putc_(mode == REDIR_READ ? '<' : '>');
                 putc_('\n');
                 return -1;
@@ -928,7 +936,8 @@ static void redir_restore(int saved[3])
  * 空き番号 (7 から下へ探す。MAX_FD = 8) へ退避し、
  * saved に残す。開けない先があれば、差し替えを全部
  * 戻してからエラーを出し -1 を返す (実行しない) */
-static int redir_apply(struct redir redirs[3], int saved[3])
+static int redir_apply(struct redir redirs[3], int saved[3],
+    const char *who)
 {
     int fd;
 
@@ -950,7 +959,7 @@ static int redir_apply(struct redir redirs[3], int saved[3])
         if (slot < 3 ||
             syscall3(SYS_DUP2, fd, slot, 0) != slot) {
             redir_restore(saved);
-            puts_("run: no free fd for redirection\n");
+            puts_(who); puts_(": no free fd for redirection\n");
             return -1;
         }
         saved[fd] = slot;
@@ -975,7 +984,7 @@ static int redir_apply(struct redir redirs[3], int saved[3])
         }
         if (f < 0) {
             redir_restore(saved);
-            puts_("run: cannot open ");
+            puts_(who); puts_(": cannot open ");
             puts_(redirs[fd].path);
             putc_('\n');
             return -1;
@@ -986,63 +995,203 @@ static int redir_apply(struct redir redirs[3], int saved[3])
     return 0;
 }
 
-/* run の引数は「プログラム名＋渡したい引数」の並び全体に、
- * リダイレクトと末尾の & が混ざり得る。parse_run で
- * リダイレクトを取り除いた並びを作り、名前だけを切り出して
- * a0 に、並び全体を a1 に渡すと、子は argv として受け取る
- * (入口の約束、doc/syscalls.md)。末尾に & が付いていたら
- * バックグラウンド起動 (job_run) */
-static void cmd_run(char *arg)
+/* --- コマンド名の解決 (sh 風の使い勝手) -----------------------
+ * 組み込みでない名前は実行ファイルとして探す。順序は
+ *   cwd → / (埋め込みプログラムの置き場所) → /sd
+ * で、各場所で「名前そのまま → 名前.elf」の順に試す。
+ * こうすると wc hello.txt のように run も .elf もなしで
+ * 打てるし、cwd を移っても埋め込みプログラムや SD 上の
+ * プログラムに届く。/sd は FAT の 8.3 名変換で大文字化
+ * されるので、小文字で打っても FOO.ELF に当たる。
+ * パスを含む指定 (/sd/FOO や ./foo) は場所の検索をせず、
+ * そのまま → .elf 補完の順だけ試す (Unix の sh と同じく、
+ * パスを書いたらその場所を指すという約束)。
+ * 存在の確認は open してすぐ close する形。読み取り専用
+ * の open は中身を変えないし、ディレクトリは open が
+ * 失敗するので候補から自然に外れる。ELF かどうかの判定は
+ * 従来どおり exec 側に任せる (hello.txt のような実在する
+ * 非 ELF は「起動できない」になる) */
+
+/* 候補が実在するファイルか (open できたら閉じて 1) */
+static int file_exists(const char *path)
+{
+    long fd = syscall3(SYS_OPEN, (long)path, 0, 0);
+    if (fd < 0) {
+        return 0;
+    }
+    syscall3(SYS_CLOSE, fd, 0, 0);
+    return 1;
+}
+
+/* 名前が .elf で終わっているか (大文字小文字は問わない。
+ * 付いている名前へ二重に補完しないため) */
+static int has_elf_suffix(const char *name)
+{
+    int n = strlen_(name);
+    const char *e;
+    if (n < 4) {
+        return 0;
+    }
+    e = name + n - 4;
+    return e[0] == '.' &&
+        (e[1] == 'e' || e[1] == 'E') &&
+        (e[2] == 'l' || e[2] == 'L') &&
+        (e[3] == 'f' || e[3] == 'F');
+}
+
+/* prefix + name + suffix を out へ組み立て、実在すれば 1。
+ * 収まらない候補は試さない */
+static int try_candidate(char *out, int out_max, const char *prefix,
+    const char *name, const char *suffix)
+{
+    int len = strlen_(prefix) + strlen_(name) + strlen_(suffix);
+    int i = 0;
+    const char *p;
+    if (len >= out_max) {
+        return 0;
+    }
+    for (p = prefix; *p != '\0'; p++) {
+        out[i++] = *p;
+    }
+    for (p = name; *p != '\0'; p++) {
+        out[i++] = *p;
+    }
+    for (p = suffix; *p != '\0'; p++) {
+        out[i++] = *p;
+    }
+    out[i] = '\0';
+    return file_exists(out);
+}
+
+/* コマンド名 name を実行ファイルのパスへ解決して out へ
+ * 書く。見つかれば 1、無ければ 0 */
+static int resolve_command(const char *name, char *out, int out_max)
+{
+    static const char *const dirs[] = { "", "/", "/sd/" };
+    int has_slash = 0;
+    int d;
+    const char *p;
+
+    for (p = name; *p != '\0'; p++) {
+        if (*p == '/') {
+            has_slash = 1;
+        }
+    }
+    if (has_slash) {
+        if (try_candidate(out, out_max, "", name, "")) {
+            return 1;
+        }
+        return !has_elf_suffix(name) &&
+            try_candidate(out, out_max, "", name, ".elf");
+    }
+    for (d = 0; d < 3; d++) {
+        if (try_candidate(out, out_max, dirs[d], name, "")) {
+            return 1;
+        }
+        if (!has_elf_suffix(name) &&
+            try_candidate(out, out_max, dirs[d], name, ".elf")) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* プログラム実行の本体。arg は「プログラム名＋渡したい
+ * 引数」の並び全体に、リダイレクトと末尾の & が混ざり
+ * 得る。parse_run でリダイレクトを取り除いた並びを作り、
+ * 名前を resolve_command で実行ファイルのパスへ解決して
+ * a0 に、並び全体を a1 に渡すと、子は argv として
+ * 受け取る (入口の約束、doc/syscalls.md)。argv[0] は
+ * 打ったとおりの名前のままになる (Unix の sh と同じで、
+ * getprogname 系が見る名前も打った形になる)。末尾に &
+ * が付いていたらバックグラウンド起動 (job_run)。
+ * via_run は旧い run 形式で来たかどうか。エラーの出し方
+ * を従来の "run: ..." のままにするための区別で、解決の
+ * 仕方はどちらの形式でも同じ */
+static void cmd_run(char *arg, int via_run)
 {
     char cmd[LINE_MAX];
     char name[LINE_MAX];
+    char path[LINE_MAX + 16];
     struct redir redirs[3];
     int saved[3];
     int bg;
     int i = 0;
     long r;
+    const char *who;
 
-    if (parse_run(arg, cmd, redirs, &bg) != 0) {
+    /* エラー表示の頭は、run 形式なら "run"、裸の形式なら
+     * コマンド名そのもの (wc: command not found の形)。
+     * 名前は parse 前に先頭の語から拾う */
+    while (arg[i] != '\0' && arg[i] != ' ' && arg[i] != '<' &&
+           arg[i] != '>' && i < LINE_MAX - 1) {
+        name[i] = arg[i];
+        i++;
+    }
+    name[i] = '\0';
+    who = via_run ? "run" : name;
+
+    if (parse_run(arg, cmd, redirs, &bg, who) != 0) {
         return;
     }
     if (cmd[0] == '\0') {
-        puts_("run: cannot start\n");
+        puts_(who);
+        puts_(": cannot start\n");
         return;
     }
+    i = 0;
     while (cmd[i] != '\0' && cmd[i] != ' ') {
         name[i] = cmd[i];
         i++;
     }
     name[i] = '\0';
+    who = via_run ? "run" : name;
 
-    if (redir_apply(redirs, saved) != 0) {
+    /* 解決できなければ実行しない。リダイレクト先の
+     * ファイルも作らない (打鍵ミスで空ファイルが増える
+     * より、こちらが素直だと思う) */
+    if (!resolve_command(name, path, sizeof(path))) {
+        if (via_run) {
+            puts_("run: cannot start\n");
+        } else {
+            puts_(name);
+            puts_(": command not found\n");
+        }
+        return;
+    }
+
+    if (redir_apply(redirs, saved, who) != 0) {
         return;  /* エラーは表示済み、実行しない */
     }
     if (bg) {
-        r = syscall3(SYS_JOB_RUN, (long)name, (long)cmd, 0);
+        r = syscall3(SYS_JOB_RUN, (long)path, (long)cmd, 0);
         redir_restore(saved);
         if (r < 0) {
-            puts_("run: cannot start\n");
+            puts_(who);
+            puts_(": cannot start\n");
             return;
         }
         puts_("job ");
         put_dec_(r);
         puts_(": ");
-        puts_(name);
+        puts_(path);
         puts_(" started\n");
         job_notified_mask &= ~(1 << (int)r);
         return;
     }
 
-    r = syscall3(SYS_EXEC, (long)name, (long)cmd, 0);
+    r = syscall3(SYS_EXEC, (long)path, (long)cmd, 0);
     redir_restore(saved);
     if (r == -1) {
-        puts_("run: cannot start\n");
+        puts_(who);
+        puts_(": cannot start\n");
     } else if (r == -2) {
-        puts_("run: program faulted\n");
+        puts_(who);
+        puts_(": program faulted\n");
     } else if (r != 0) {
         /* 子の終了ステータス (exit の引数) がそのまま戻る */
-        puts_("run: exit status ");
+        puts_(who);
+        puts_(": exit status ");
         put_dec_(r);
         putc_('\n');
     }
@@ -1155,12 +1304,14 @@ void _start(void)
             puts_("rmdir <name>    remove an empty directory\n");
             puts_("cd <name>       change directory (default: /)\n");
             puts_("pwd             print working directory\n");
-            puts_("run <name> [..] run a program (args after the name)\n");
-            puts_("run <name> [..] &  run in background\n");
-            puts_("run <name> [..] > <file>   stdout to a file (>> appends)\n");
-            puts_("run <name> [..] 2> <file>  stderr to a file\n");
-            puts_("run <name> [..] < <file>   stdin from a file\n");
-            puts_("  (redirection is for run only, not builtins)\n");
+            puts_("<name> [..]     run a program (.elf may be omitted)\n");
+            puts_("                searched in cwd, /, /sd in this order\n");
+            puts_("<name> [..] &   run in background\n");
+            puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
+            puts_("<name> [..] 2> <file>  stderr to a file\n");
+            puts_("<name> [..] < <file>   stdin from a file\n");
+            puts_("run <name> [..] same as above (old form)\n");
+            puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");
             puts_("fg [n]          wait for a background job in front\n");
             puts_("kill <n>        stop a background job\n");
@@ -1187,7 +1338,7 @@ void _start(void)
         } else if (streq(line, "rm")) {
             cmd_rm(arg);
         } else if (streq(line, "run")) {
-            cmd_run(arg);
+            cmd_run(arg, 1);
         } else if (streq(line, "jobs")) {
             cmd_jobs();
         } else if (streq(line, "fg")) {
@@ -1208,7 +1359,23 @@ void _start(void)
         } else if (streq(line, "exit")) {
             syscall3(SYS_EXIT, 0, 0, 0);
         } else {
-            puts_("unknown command (try 'help')\n");
+            /* 組み込みでなければプログラムとして実行する
+             * (sh 風)。line と arg に割ってしまったので、
+             * 並び全体へ戻してから cmd_run へ渡す */
+            char full[LINE_MAX];
+            int n = 0;
+            const char *p;
+            for (p = line; *p != '\0' && n < LINE_MAX - 1; p++) {
+                full[n++] = *p;
+            }
+            if (*arg != '\0' && n < LINE_MAX - 1) {
+                full[n++] = ' ';
+                for (p = arg; *p != '\0' && n < LINE_MAX - 1; p++) {
+                    full[n++] = *p;
+                }
+            }
+            full[n] = '\0';
+            cmd_run(full, 0);
         }
     }
 }

@@ -2255,6 +2255,89 @@ check_order "$out" "hello from KosabaOS" \
     "[kernel] back from user program" || rc=1
 report "BH kernel version (boot log + uname.elf)" $rc
 
+echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
+# 組み込みでない名前は実行ファイルとして探す: cwd → / →
+# /sd の順、各場所で名前そのまま → 名前.elf。run なし・
+# .elf なしの実行、cwd を移した先からの / へのフォール
+# バック、/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
+# 到達、リダイレクト、& 起動、見つからない名前の
+# エラー、組み込みの優先 (echo.elf があっても echo は
+# 組み込み)、run 形式の互換 (run uname / run uname.elf)
+# を見る。使うプログラムは常時埋め込まれる uname / copy /
+# slow だけなので素材に依存しない
+drive test-bi.log 60 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send uname\n
+wait KosabaOS
+wait nish>
+send mkdir bi\n
+wait nish>
+send cd bi\n
+wait nish>
+send uname\n
+wait KosabaOS
+wait nish>
+send cd /\n
+wait nish>
+send copy uname.elf /sd/BIUNAME.ELF\n
+wait copied
+wait nish>
+send cd bi\n
+wait nish>
+send biuname\n
+wait KosabaOS
+wait nish>
+send cd /\n
+wait nish>
+send uname > bi-out.txt\n
+wait nish>
+send cat bi-out.txt\n
+wait KosabaOS
+wait nish>
+send slow &\n
+wait started
+wait nish>
+send fg\n
+wait slow done
+wait nish>
+send nosuchcmd\n
+wait nosuchcmd: command not found
+wait nish>
+send copy uname.elf echo.elf\n
+wait copied
+wait nish>
+send echo bi-builtin\n
+wait bi-builtin
+wait nish>
+send run uname\n
+wait KosabaOS
+wait nish>
+send run uname.elf\n
+wait KosabaOS
+wait nish>
+send echo bi-done\n
+wait bi-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bi.log)
+rc=0
+# uname の出力は裸・cwd 移動後・/sd 経由・リダイレクト
+# 読み戻し・run 形式 x2 の計 6 回出るはず
+[ "$(echo "$out" | grep -ac '^KosabaOS ')" -ge 6 ] || rc=1
+# 組み込み echo が優先されれば bi-builtin だけの行が出る
+# (echo.elf が実行されると KosabaOS の行になる)
+[ "$(echo "$out" | grep -ac '^bi-builtin$')" -eq 1 ] || rc=1
+check_order "$out" "Nish, the KosabaOS shell" \
+    "job " "slow.elf started" "slow done" \
+    "nosuchcmd: command not found" \
+    "bi-done" "[kernel] back from user program" || rc=1
+report "BI sh-style command resolution (no run, no .elf)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
