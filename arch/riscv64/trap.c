@@ -35,6 +35,7 @@
 #include "panic.h"   /* カーネル例外で止まるときの画面表示 */
 #include "smp.h"     /* hart1 再生係との受け渡し (SMP 段2) */
 #include "bridge.h"  /* ホストブリッジ (syscall 59、Wasm デモ連携) */
+#include "display.h" /* 仮想ディスプレイ (fb_flush の送出先、Wasm デモ連携) */
 #include "version.h" /* カーネルのバージョン文字列 (syscall 35) */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"     /* fb_flush (71) の矩形送出先 (WM 段2) */
@@ -4202,6 +4203,12 @@ static int do_syscall(uint64_t *frame)
             lcd_blit_rect((uint32_t)x, (uint32_t)(y + r),
                           (uint32_t)w, 1,
                           (const uint16_t *)fb_row);
+#else
+            /* Wasm デモの仮想ディスプレイが居ればそちらへ。
+             * 不在 (本物の QEMU) では何もしない (FNV 要約
+             * だけが従来どおり残る) */
+            display_blit_row(x, y + r, w,
+                             (const uint16_t *)fb_row);
 #endif
         }
         gfx_fb_flush_log(level, x, y, w, h, fnv);
@@ -4315,12 +4322,14 @@ void trap_handler(uint64_t *frame, int from_user)
 
     /* ここから例外 */
 
-    /* ホストブリッジのプローブ読みが access fault になった
-     * 場合 (本物の QEMU virt でデバイス不在)。不在と記録し、
+    /* ホストブリッジ／仮想ディスプレイのプローブ読みが
+     * access fault になった場合 (本物の QEMU virt で
+     * デバイス不在)。不在と記録し、
      * 読み命令の次へ戻して起動を続ける (bridge.c)。
      * 命令長は先頭半ワードの下位 2 ビットで分かる
      * (11 でなければ圧縮命令で 2 バイト) */
-    if (!from_user && bridge_probe_fault(code, r_stval())) {
+    if (!from_user && (bridge_probe_fault(code, r_stval()) ||
+                       display_probe_fault(code, r_stval()))) {
         uint64_t sepc = r_sepc();
         uint16_t insn = *(volatile uint16_t *)sepc;
         w_sepc(sepc + ((insn & 3) != 3 ? 2 : 4));

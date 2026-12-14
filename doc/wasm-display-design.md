@@ -4,7 +4,12 @@
 ブラウザ上でも動かしてるよね、あれに、フレーム
 バッファ版の画面出せない？ VT を見せると言うか」。
 WM 段2 (fb_claim/fb_flush、main 9f76a6d) の後に
-設計メモを書く形で合意済み。実装はまだしない。
+設計メモを書く形で合意済み。
+
+同日、ユーザーの指示「実装は進めて、公開だけしない」
+で段0〜段2とデモ JS の canvas 表示まで実装した
+(段3 公開と段4 マウスは未実施)。実装結果は末尾の
+「実装記録」参照。
 
 狙いは2つある。1つは公開デモ
 (https://hrkt.github.io/kosabaos/) で wm の desktop や
@@ -313,3 +318,39 @@ index.html への canvas 追加、fork パッチの更新
    先に入れて ptr で確認するか
 4. フォント共通化を含む段2まで一気にやるか、
    段1 (wm の絵だけ) で一度公開して様子を見るか
+
+## 実装記録 (2026-12-15、段0〜段2)
+
+- エミュレータ: riscv-rust fork に
+  src/device/display.rs を追加 (レジスタ
+  0x1000b000、画素アパーチャ 0x1000c000、"KDSP"、
+  dirty 旗)。バインディングは display_dirty /
+  display_take_frame。fork パッチにも反映済み
+  (公開側の正本への反映は段3の公開時)
+- カーネル: display.c / display.h 新規、起動時
+  プローブ (不在時は従来ダミー。QEMU で
+  `display: virtual display absent (probe fault)` を
+  確認)、gfx 原語と fb_flush の描画先追加、
+  フォント表を font5x7.h へ切り出して lcd.c と共有
+  (字形データのバイト一致を確認済み)。プローブ後に
+  デスクトップを描き直すので、起動直後から窓枠と
+  時計帯が見える。新 syscall は無し
+- デモ JS: ターミナルの横に canvas (320x240、
+  CSS で2倍・pixelated) を置き、dirty のときだけ
+  全面を受け取って RGB565→RGBA 変換して描く。
+  案内文に `vt both` と `wm` を追記。公開は未実施
+
+段0実測 (Node、この VM):
+- ホスト側の全面受け取り＋変換は約1.2ms/フレーム
+  (take_frame 100回 15ms、変換 100回 105ms)
+- `wm` 起動から desktop の絵が揃うまで壁時間
+  約4.4秒・23.6M cycles (入力処理・exec・
+  スケジューリング込み。アパーチャ書き込み自体は
+  153,600 バイト store で、音と違い実時間制約は無い
+  ため問題にならないと判断した)
+
+Node 確認 (node-test/display-test.js、8項目 PASS):
+- 起動直後の絵、wm desktop の FNV がシナリオ BL の
+  既知値 18522b3e70de61f9 と一致、wm 終了後の
+  gfx 描き直し、`vt both` 後の端末画面の文字を
+  ピクセルで確認し、画像化して目視もした
