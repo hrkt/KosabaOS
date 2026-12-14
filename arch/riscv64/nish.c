@@ -735,7 +735,11 @@ static void cmd_kill(char *arg)
  * (ジョブ側は引き継いだコピーを持っている)。
  * > は create の切り捨て方式 (同名は空になる)、>> は
  * create の追記方式 (a1 = 1) で開いて lseek で末尾へ
- * 寄せてから渡す、< は open。開けない先があれば、
+ * 寄せてから渡す、< は open。ただし行き先が /dev 配下
+ * (デバイスファイル、doc/dev-design.md 段1) のときは
+ * create ではなく書き専用 open (a1 = 1) を使う
+ * (>> も同じで lseek はしない。デバイスに切り捨てや
+ * 末尾の意味が無いため)。開けない先があれば、
  * 差し替えを全部戻してからエラーを出して実行しない */
 
 #define REDIR_READ 0    /* < : open して読む */
@@ -941,6 +945,70 @@ static void redir_restore(int saved[3])
     }
 }
 
+/* リダイレクト先が /dev 配下かどうか。相対パスでも
+ * 判定できるよう、cwd と合わせて要素ごとに . と .. を
+ * 畳んでから先頭要素を見る (カーネルの resolve_path と
+ * 同じ考え方の小さい版。判定だけが目的で、開くのは
+ * 元のパス文字列のまま) */
+static int redir_is_dev(const char *path)
+{
+    char combined[LINE_MAX * 2];
+    const char *comp[32];
+    int lens[32];
+    int ncomp = 0;
+    int i = 0, j;
+    const char *p;
+
+    if (path[0] != '/') {
+        char cwd[128];
+        if (syscall3(SYS_GETCWD, (long)cwd, sizeof(cwd), 0) < 0) {
+            return 0;
+        }
+        for (j = 0; cwd[j] != '\0' && i < (int)sizeof(combined) - 2; j++) {
+            combined[i++] = cwd[j];
+        }
+        combined[i++] = '/';
+    }
+    for (j = 0; path[j] != '\0' && i < (int)sizeof(combined) - 1; j++) {
+        combined[i++] = path[j];
+    }
+    combined[i] = '\0';
+
+    p = combined;
+    while (*p != '\0') {
+        const char *start;
+        int len;
+        while (*p == '/') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        start = p;
+        while (*p != '\0' && *p != '/') {
+            p++;
+        }
+        len = (int)(p - start);
+        if (len == 1 && start[0] == '.') {
+            continue;
+        }
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (ncomp > 0) {
+                ncomp--;
+            }
+            continue;
+        }
+        if (ncomp >= 32) {
+            return 0;
+        }
+        comp[ncomp] = start;
+        lens[ncomp] = len;
+        ncomp++;
+    }
+    return ncomp >= 1 && lens[0] == 3 && comp[0][0] == 'd' &&
+           comp[0][1] == 'e' && comp[0][2] == 'v';
+}
+
 /* 指定された fd をファイルへ差し替える。元の行き先は
  * 空き番号 (7 から下へ探す。MAX_FD = 8) へ退避し、
  * saved に残す。開けない先があれば、差し替えを全部
@@ -981,6 +1049,10 @@ static int redir_apply(struct redir redirs[3], int saved[3],
         }
         if (redirs[fd].mode == REDIR_READ) {
             f = syscall3(SYS_OPEN, (long)redirs[fd].path, 0, 0);
+        } else if (redir_is_dev(redirs[fd].path)) {
+            /* /dev 配下は書き専用 open (a1 = 1)。> も >>
+             * も同じで、lseek で末尾へ寄せたりはしない */
+            f = syscall3(SYS_OPEN, (long)redirs[fd].path, 1, 0);
         } else {
             /* > は切り捨て (a1 = 0)、>> は追記用 (a1 = 1) */
             f = syscall3(SYS_CREATE, (long)redirs[fd].path,

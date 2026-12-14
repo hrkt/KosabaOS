@@ -114,6 +114,12 @@ fdtest_prog_end:
 redirtest_prog_start:
     .incbin "redirtest.elf"
 redirtest_prog_end:
+
+    .globl devtest_prog_start
+    .globl devtest_prog_end
+devtest_prog_start:
+    .incbin "devtest.elf"
+devtest_prog_end:
     .globl mmaptest_prog_start
     .globl mmaptest_prog_end
 mmaptest_prog_start:

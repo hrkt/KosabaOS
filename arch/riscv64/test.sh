@@ -2457,6 +2457,88 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "gdemo: done" "[kernel] back from user program" || rc=1
 report "BL WM stage 2 (fb_claim/fb_flush)" $rc
 
+
+echo "== scenario BM: /dev device files stage 1 =="
+# デバイスファイル段1 (doc/dev-design.md)。ls /dev に
+# console / null / zero が出て、ls / の末尾に dev/ と
+# sd/ が見えること。devtest が zero の有限読み、null の
+# 終端と捨て書き、console のアクセス方式と fd_kind、
+# 逆向き操作と予約名操作の -1 を確かめること。Nish の
+# リダイレクトが /dev 配下では書き専用 open になり、
+# > /dev/null で stdout が消え、2> /dev/null で stderr
+# が消え、> /dev/console ではコンソールへ出ること。
+# cd /dev して相対名でもリダイレクトできること。
+# /dev/null の実行は permission denied になること
+drive test-bm.log 60 <<'EOF'
+wait nish>
+send ls /dev\n
+wait console
+wait null
+wait zero
+wait nish>
+send ls /\n
+wait dev/
+wait sd/
+wait nish>
+send cat /dev/null\n
+wait nish>
+send devtest\n
+wait devtest console
+wait devtest ok
+wait nish>
+send redirtest > /dev/null\n
+wait redir-err
+wait nish>
+send redirtest 2> /dev/null\n
+wait redir-out
+wait nish>
+send redirtest > /dev/console\n
+wait redir-out
+wait redir-err
+wait nish>
+send redirtest >> /dev/null\n
+wait redir-err
+wait nish>
+send cd /dev\n
+wait nish>
+send pwd\n
+wait /dev
+wait nish>
+send redirtest > null\n
+wait redir-err
+wait nish>
+send cd ..\n
+wait nish>
+send /dev/null\n
+wait permission denied
+wait nish>
+send mkdir /dev/x\n
+wait mkdir: cannot create
+wait nish>
+send rm /dev/null\n
+wait rm: cannot remove
+wait nish>
+send chmod +x /dev/null\n
+wait chmod: cannot change mode
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bm.log)
+rc=0
+[ "$(echo "$out" | grep -c "devtest ok")" -eq 1 ] || rc=1
+case "$out" in *"devtest FAIL"*) echo "  unexpected: devtest FAIL"; rc=1 ;; esac
+# redir-out は 2> /dev/null と > /dev/console の 2 回だけ
+# (> /dev/null、>> /dev/null、相対 > null では消える)
+[ "$(echo "$out" | grep -c "^redir-out$")" -eq 2 ] || rc=1
+# redir-err は > /dev/null、> /dev/console、>> /dev/null、
+# 相対 > null の 4 回 (2> /dev/null では消える)
+[ "$(echo "$out" | grep -c "^redir-err$")" -eq 4 ] || rc=1
+check_order "$out" "console" "null" "zero" "dev/" "sd/" \
+    "devtest ok" "permission denied" \
+    "[kernel] back from user program" || rc=1
+report "BM /dev device files stage 1" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

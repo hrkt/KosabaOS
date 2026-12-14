@@ -444,6 +444,15 @@ static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
 #define FD_KIND_FILE 0         /* ファイル (RAM FS / SD) */
 #define FD_KIND_CONSOLE_IN 1   /* コンソール入力 (標準入力の初期値) */
 #define FD_KIND_CONSOLE_OUT 2  /* コンソール出力 (標準出力・標準エラーの初期値) */
+#define FD_KIND_DEVICE 3       /* デバイスファイル (/dev、doc/dev-design.md 段1) */
+
+/* デバイスファイルの実体 (段1 は状態を持たない 3 つだけ)。
+ * 読み書き両用の console と null / zero が FD_KIND_DEVICE
+ * になり、読み専用 console は 1、書き専用 console は 2 を
+ * 返す (libc の isatty 相当を従来どおり働かせるため) */
+#define DEV_CONSOLE 0
+#define DEV_NULL 1
+#define DEV_ZERO 2
 
 struct fd_entry {
     struct fs_file *file;  /* RAM FS のファイル (kind がファイルで is_sd でないとき) */
@@ -453,6 +462,8 @@ struct fd_entry {
     int writable;  /* 1 = create で開いた書き込み用 (コンソール出力も 1) */
     int is_sd;     /* 1 = /sd の向こう (FAT) のファイル */
     int kind;      /* FD_KIND_* (行き先の種類) */
+    int dev;       /* DEV_* (デバイスファイルのとき。でなければ -1) */
+    int access;    /* open のアクセス方式: 0 = 読み、1 = 書き、2 = 両用 */
 };
 
 static struct fd_entry fd_tables[VM_LEVELS][MAX_FD];  /* exec の段 + ジョブの段 */
@@ -471,6 +482,8 @@ static void fd_set_std(struct fd_entry *t)
         t[i].kind = (i == 0) ? FD_KIND_CONSOLE_IN
                              : FD_KIND_CONSOLE_OUT;
         t[i].writable = (i != 0);
+        t[i].dev = -1;
+        t[i].access = (i == 0) ? 0 : 1;
     }
 }
 
@@ -513,6 +526,23 @@ static int is_sd_path(const char *name)
     return name[0] == '/' && name[1] == 's' && name[2] == 'd' &&
            name[3] == '/';
 }
+
+/* --- デバイスファイル /dev (doc/dev-design.md 段1) -------------------
+ * バイト列を流すものだけを /dev のファイルとして開けるように
+ * し、制御は専用 syscall に残す中間系。/dev は RAM FS の
+ * 実ファイルではなく、/sd と同じ固定マウントとして名前で
+ * 振り分ける。段1 は状態を持たない console / null / zero
+ * だけなので、デバイス表は静的な名前表で足りる (klog /
+ * audio は段2 / 段3 で、位置やセッションの整理と一緒に) */
+static const struct {
+    const char *name;
+    int id;
+} dev_table[] = {
+    { "console", DEV_CONSOLE },
+    { "null", DEV_NULL },
+    { "zero", DEV_ZERO },
+};
+#define DEV_COUNT 3
 
 /* --- パスの解決と正規化 (FS 再設計 段4) -------------------------------
  * ユーザーから渡されたパス (相対でも絶対でも) を、現在の
@@ -625,6 +655,32 @@ static const char *sd_rel(const char *abs)
     return abs[3] == '\0' ? abs + 3 : abs + 4;
 }
 
+/* 解決済み絶対パスが /dev の配下か ("/dev" 自身を含む) */
+static int is_dev_abs(const char *abs)
+{
+    return str_eq(abs, "/dev") ||
+           (abs[0] == '/' && abs[1] == 'd' && abs[2] == 'e' &&
+            abs[3] == 'v' && abs[4] == '/');
+}
+
+/* /dev/<名前> が実在するデバイスなら DEV_* を、でなければ
+ * -1 を返す ("/dev" 自身やサブディレクトリ形は -1) */
+static int dev_lookup(const char *abs)
+{
+    int i;
+    if (!is_dev_abs(abs) || abs[4] == '\0') {
+        return -1;
+    }
+    for (i = 0; i < DEV_COUNT; i++) {
+        /* abs + 5 が名前そのものと一致するか (余分な要素が
+         * 付いていれば str_eq が落ちる) */
+        if (str_eq(abs + 5, dev_table[i].name)) {
+            return dev_table[i].id;
+        }
+    }
+    return -1;
+}
+
 /* 名前が .elf / .ELF で終わっているか (大文字小文字は
  * 問わない)。SD (FAT) にはモードが無いので、拡張子が
  * 実行ビットの代わりをする (doc/syscalls.md の
@@ -651,6 +707,14 @@ static int has_elf_suffix(const char *name)
  * file_mode (61) と exec / job_run の実行ビット検査で使う */
 static long mode_of_abs(const char *abs)
 {
+    if (str_eq(abs, "/") || str_eq(abs, "/sd") ||
+        str_eq(abs, "/dev")) {
+        return FS_MODE_DIR;  /* 固定マウント点とルート */
+    }
+    if (is_dev_abs(abs)) {
+        /* デバイスは 0666 (実行ビットなし)。無い名前は -1 */
+        return dev_lookup(abs) >= 0 ? 0666 : -1;
+    }
     if (is_sd_abs(abs)) {
         struct fat_file fat;
         if (fat_ensure_mounted() != 0 ||
@@ -2737,8 +2801,13 @@ static int do_syscall(uint64_t *frame)
          * 通らない */
         char c = (char)frame[FRAME_A0];
         struct fd_entry *e = &fd_table[1];
-        if (e->used && e->kind == FD_KIND_CONSOLE_OUT) {
+        if (e->used && (e->kind == FD_KIND_CONSOLE_OUT ||
+                        (e->kind == FD_KIND_DEVICE &&
+                         e->dev == DEV_CONSOLE && e->access != 0))) {
             console_putc(c);
+        } else if (e->used && e->kind == FD_KIND_DEVICE &&
+                   e->access != 0) {
+            /* /dev/null / /dev/zero への putc は捨てる */
         } else if (e->used && e->kind == FD_KIND_FILE &&
                    e->writable) {
             unsigned char ch = (unsigned char)c;
@@ -2862,10 +2931,18 @@ static int do_syscall(uint64_t *frame)
          * 位置から 1 バイト (終端は -1)、閉じている・
          * 書く向きなら -1 */
         struct fd_entry *e = &fd_table[0];
-        if (e->used && e->kind == FD_KIND_CONSOLE_IN) {
+        if (e->used && (e->kind == FD_KIND_CONSOLE_IN ||
+                        (e->kind == FD_KIND_DEVICE &&
+                         e->dev == DEV_CONSOLE && e->access != 1))) {
             if (do_console_read(frame, 0)) {
                 return 1;  /* 走者切り替え済み */
             }
+        } else if (e->used && e->kind == FD_KIND_DEVICE &&
+                   e->access != 1) {
+            /* /dev/null は終端 (-1)、/dev/zero は 0 バイト */
+            frame[FRAME_A0] = e->dev == DEV_ZERO
+                                  ? 0
+                                  : (uint64_t)-1;
         } else if (e->used && e->kind == FD_KIND_FILE &&
                    !e->writable) {
             unsigned char ch;
@@ -2909,20 +2986,39 @@ static int do_syscall(uint64_t *frame)
         user_exit_jump();  /* ここからは戻ってこない */
         break;
     case SYS_OPEN: {
+        /* a1 = アクセス方式 (0 = 読み専用、1 = 書き専用、
+         * 2 = 両用。doc/dev-design.md 段1)。0 が従来の open
+         * で既存プログラムはそのまま。書き専用・両用は当面
+         * デバイスファイルだけに許し、通常ファイルは create
+         * を正とする (切り捨ての意味づけを open に持ち込ま
+         * ないため) */
         char name[PATH_MAX];
         char abs[PATH_MAX];
         int i;
+        int access = (int)frame[FRAME_A1];
+        int dev = -1;
         struct fs_file *f = 0;
         struct fat_file fat;
         int is_sd = 0;
         fat.first_cluster = 0;
         fat.size = 0;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (access < 0 || access > 2 ||
+            copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_sd_abs(abs)) {
+        if (is_dev_abs(abs)) {
+            dev = dev_lookup(abs);
+            if (dev < 0) {
+                /* /dev 自身 (ディレクトリ) と無い名前 */
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+        } else if (access != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        } else if (is_sd_abs(abs)) {
             /* /sd は固定マウント。mount 点を外して FAT 側へ */
             if (fat_ensure_mounted() != 0 ||
                 fat_find(sd_rel(abs), &fat) != 0) {
@@ -2944,9 +3040,19 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].fat = fat;
                 fd_table[i].pos = 0;
                 fd_table[i].used = 1;
-                fd_table[i].writable = 0;
+                fd_table[i].writable = access != 0;
                 fd_table[i].is_sd = is_sd;
-                fd_table[i].kind = FD_KIND_FILE;
+                fd_table[i].dev = dev;
+                fd_table[i].access = access;
+                if (dev == DEV_CONSOLE && access == 0) {
+                    fd_table[i].kind = FD_KIND_CONSOLE_IN;
+                } else if (dev == DEV_CONSOLE && access == 1) {
+                    fd_table[i].kind = FD_KIND_CONSOLE_OUT;
+                } else if (dev >= 0) {
+                    fd_table[i].kind = FD_KIND_DEVICE;
+                } else {
+                    fd_table[i].kind = FD_KIND_FILE;
+                }
                 frame[FRAME_A0] = (uint64_t)i;
                 break;
             }
@@ -2962,11 +3068,50 @@ static int do_syscall(uint64_t *frame)
         unsigned char buf[256];
         uint64_t remain, n, done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
-            fd_table[fd].kind == FD_KIND_CONSOLE_OUT) {
+            fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
+            (fd_table[fd].kind == FD_KIND_DEVICE &&
+             fd_table[fd].access == 1)) {
+            /* 書き専用で開いたデバイスからは読めない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_CONSOLE_IN) {
+        if (fd_table[fd].kind == FD_KIND_DEVICE &&
+            fd_table[fd].dev != DEV_CONSOLE) {
+            /* /dev/null は常に終端、/dev/zero は 0 の列。
+             * 状態を持たないので位置も進めない */
+            if (max > 0 && !user_range_ok(frame[FRAME_A1], max)) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            if (fd_table[fd].dev == DEV_NULL) {
+                frame[FRAME_A0] = 0;
+                break;
+            }
+            while (done < max) {
+                uint64_t chunk = max - done;
+                uint64_t k;
+                if (chunk > sizeof(buf)) {
+                    chunk = sizeof(buf);
+                }
+                for (k = 0; k < chunk; k++) {
+                    buf[k] = 0;
+                }
+                if (copy_to_user(frame[FRAME_A1] + done, buf,
+                                 chunk) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    done = (uint64_t)-1;
+                    break;
+                }
+                done += chunk;
+            }
+            if (done != (uint64_t)-1) {
+                frame[FRAME_A0] = done;
+            }
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
+            fd_table[fd].kind == FD_KIND_DEVICE) {
+            /* 両用 console もここ (読み側は標準入力と同じ) */
             /* コンソール入力: getc と同じ待ちで読む
              * (do_console_read)。最大バイト数 0 は
              * 待たずに 0。バッファの範囲は待つ前に
@@ -3065,6 +3210,33 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
+        if (str_eq(abs, "/dev")) {
+            /* デバイス表をそのまま列挙する。戻り値は当面
+             * 1 (ファイル)。区別が要るようになったら
+             * 戻り値 4 を設計し直す (doc/dev-design.md) */
+            uint64_t idx = frame[FRAME_A0];
+            const char *nm;
+            if (idx >= DEV_COUNT) {
+                frame[FRAME_A0] = 0;
+                break;
+            }
+            nm = dev_table[idx].name;
+            while (nm[len] != '\0') {
+                len++;
+            }
+            if (copy_to_user(frame[FRAME_A1],
+                             (const unsigned char *)nm,
+                             len + 1) != 0) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            frame[FRAME_A0] = 1;
+            break;
+        }
+        if (is_dev_abs(abs)) {
+            frame[FRAME_A0] = (uint64_t)-1;  /* デバイスはディレクトリでない */
+            break;
+        }
         if (is_sd_abs(abs)) {
             uint64_t sz;
             int d = 0;
@@ -3081,6 +3253,35 @@ static int do_syscall(uint64_t *frame)
             is_dir = d;
             /* SD は拡張子 .ELF が実行ビットの代わり */
             is_exec = !d && has_elf_suffix(namebuf);
+        } else if (str_eq(abs, "/") &&
+                   fs_child("", (int)frame[FRAME_A0], namebuf,
+                            sizeof(namebuf), &is_dir) != 1) {
+            /* ルートの列挙の末尾に、固定マウントの dev / sd
+             * を合成の子として足す (実体は RAM FS に無い)。
+             * RAM FS の子を数え直して、その後ろに置く */
+            int count = 0;
+            int syn;
+            char dummy[32];
+            int dd;
+            while (fs_child("", count, dummy, sizeof(dummy),
+                            &dd) == 1) {
+                count++;
+            }
+            syn = (int)frame[FRAME_A0] - count;
+            if (syn == 0 || syn == 1) {
+                const char *nm = syn == 0 ? "dev" : "sd";
+                int k = 0;
+                while (nm[k] != '\0') {
+                    namebuf[k] = nm[k];
+                    k++;
+                }
+                namebuf[k] = '\0';
+                is_dir = 1;
+                is_exec = 0;
+            } else {
+                frame[FRAME_A0] = 0;
+                break;
+            }
         } else {
             if (!fs_is_dir(abs + 1) ||
                 fs_child(abs + 1, (int)frame[FRAME_A0], namebuf,
@@ -3164,6 +3365,11 @@ static int do_syscall(uint64_t *frame)
         struct fs_file *f;
         if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
+            /* 固定マウントはカーネルの名前空間。消せない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -3267,6 +3473,10 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
+        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
+            frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
+            break;
+        }
         if (is_sd_abs(abs)) {
             /* SD 側にも作れる (書き込み対応、段3)。
              * 中身は "." と ".." だけの空ディレクトリ */
@@ -3286,6 +3496,10 @@ static int do_syscall(uint64_t *frame)
         }
         if (str_eq(abs, proc_cwd())) {
             frame[FRAME_A0] = (uint64_t)-1;  /* 自分の cwd は消せない */
+            break;
+        }
+        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
+            frame[FRAME_A0] = (uint64_t)-1;  /* 予約名 */
             break;
         }
         if (is_sd_abs(abs)) {
@@ -3308,7 +3522,9 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (is_sd_abs(abs)) {
+        if (str_eq(abs, "/dev")) {
+            /* デバイスの置き場所へも入れる (相対名で開ける) */
+        } else if (is_sd_abs(abs)) {
             /* /sd の中へも入れる (読み取り専用でも居場所には
              * なれる)。実在するディレクトリかを FAT 側で見る */
             char nm[16];
@@ -3371,7 +3587,8 @@ static int do_syscall(uint64_t *frame)
         struct fs_file *f;
         if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
-            frame[FRAME_A1] > 0777 || is_sd_abs(abs)) {
+            frame[FRAME_A1] > 0777 || is_sd_abs(abs) ||
+            is_dev_abs(abs)) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -3422,6 +3639,13 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
+        if (is_dev_abs(abs) || str_eq(abs, "/sd")) {
+            /* デバイスは create では開けない (切り捨ての
+             * 意味が無い)。書き専用 open を使う約束で、
+             * Nish のリダイレクトもそちらへ寄せてある */
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
         if (is_sd_abs(abs)) {
             /* /sd にも作れる (書き込み対応、doc/sd-write-
              * design.md 段3)。意味づけは RAM 側と同じ
@@ -3448,6 +3672,8 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].writable = 1;
                 fd_table[i].is_sd = is_sd;
                 fd_table[i].kind = FD_KIND_FILE;
+                fd_table[i].dev = -1;
+                fd_table[i].access = 1;
                 frame[FRAME_A0] = (uint64_t)i;
                 break;
             }
@@ -3463,11 +3689,27 @@ static int do_syscall(uint64_t *frame)
         unsigned char buf[256];
         uint64_t done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
-            fd_table[fd].kind == FD_KIND_CONSOLE_IN) {
+            fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
+            (fd_table[fd].kind == FD_KIND_DEVICE &&
+             fd_table[fd].access == 0)) {
+            /* 読み専用で開いたデバイスへは書けない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_CONSOLE_OUT) {
+        if (fd_table[fd].kind == FD_KIND_DEVICE &&
+            fd_table[fd].dev != DEV_CONSOLE) {
+            /* /dev/null / /dev/zero への書き込みは捨てて
+             * バイト数を返す。ポインタだけは確かめる */
+            if (len > 0 && !user_range_ok(frame[FRAME_A1], len)) {
+                frame[FRAME_A0] = (uint64_t)-1;
+            } else {
+                frame[FRAME_A0] = len;
+            }
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
+            fd_table[fd].kind == FD_KIND_DEVICE) {
+            /* 両用 console もここ (書き側は標準出力と同じ) */
             /* コンソール出力: 全バイトを putc と同じ経路へ
              * 出す。ユーザーメモリから小分けに運ぶ */
             while (done < len) {
@@ -3594,7 +3836,8 @@ static int do_syscall(uint64_t *frame)
     }
     case SYS_FD_KIND: {
         /* fd_kind (19): 行き先の種類 (0 = ファイル、
-         * 1 = コンソール入力、2 = コンソール出力) を返す。
+         * 1 = コンソール入力、2 = コンソール出力、
+         * 3 = デバイス) を返す。
          * 閉じている fd・範囲外は -1 */
         uint64_t fd = frame[FRAME_A0];
         if (fd >= MAX_FD || !fd_table[fd].used) {

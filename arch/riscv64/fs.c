@@ -74,6 +74,8 @@ extern unsigned char fdtest_prog_start[];
 extern unsigned char fdtest_prog_end[];
 extern unsigned char redirtest_prog_start[];
 extern unsigned char redirtest_prog_end[];
+extern unsigned char devtest_prog_start[];
+extern unsigned char devtest_prog_end[];
 extern unsigned char mmaptest_prog_start[];
 extern unsigned char mmaptest_prog_end[];
 extern unsigned char uux_prog_start[];
@@ -665,6 +667,8 @@ void fs_init(void)
            (uint64_t)(fdtest_prog_end - fdtest_prog_start), FS_MODE_EXEC);
     fs_add("redirtest", redirtest_prog_start,
            (uint64_t)(redirtest_prog_end - redirtest_prog_start), FS_MODE_EXEC);
+    fs_add("devtest", devtest_prog_start,
+           (uint64_t)(devtest_prog_end - devtest_prog_start), FS_MODE_EXEC);
     fs_add("mmaptest", mmaptest_prog_start,
            (uint64_t)(mmaptest_prog_end - mmaptest_prog_start), FS_MODE_EXEC);
     fs_add("uux", uux_prog_start,
