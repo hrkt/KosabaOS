@@ -2221,6 +2221,40 @@ else
     echo "SKIP: BG (no fnv materials)"
 fi
 
+echo "== scenario BH: kernel version (boot log + uname.elf) =="
+# ブートログに version: 行が出て、uname.elf が
+# kernel_version syscall (35) で同じ文字列を出すこと。
+# ハッシュ自体は環境依存 (dirty の有無も含む) なので、
+# 形式 (7 桁 16 進、-dirty 付き可、または unknown) と
+# 両者の一致だけを見る
+drive test-bh.log 30 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run uname.elf\n
+wait KosabaOS
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bh.log)
+rc=0
+boot_ver=$(echo "$out" | sed -n 's/^version: KosabaOS //p' | head -1 | tr -d '\r')
+uname_ver=$(echo "$out" | sed -n 's/^KosabaOS //p' | head -1 | tr -d '\r')
+echo "  boot version: $boot_ver / uname: $uname_ver"
+case "$boot_ver" in
+    unknown) ;;
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-dirty) ;;
+    *) echo "  unexpected version format: $boot_ver"; rc=1 ;;
+esac
+[ -n "$boot_ver" ] && [ "$boot_ver" = "$uname_ver" ] || rc=1
+check_order "$out" "hello from KosabaOS" \
+    "version: KosabaOS" "Nish, the KosabaOS shell" \
+    "[kernel] back from user program" || rc=1
+report "BH kernel version (boot log + uname.elf)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

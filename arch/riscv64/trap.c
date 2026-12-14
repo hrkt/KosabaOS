@@ -35,6 +35,7 @@
 #include "panic.h"   /* カーネル例外で止まるときの画面表示 */
 #include "smp.h"     /* hart1 再生係との受け渡し (SMP 段2) */
 #include "bridge.h"  /* ホストブリッジ (syscall 59、Wasm デモ連携) */
+#include "version.h" /* カーネルのバージョン文字列 (syscall 35) */
 
 #define TIMER_HZ        BOARD_TIMER_HZ  /* CLINT mtime の周波数 (ボード依存) */
 /* 割り込み自体は 100ms ごと (ステップ 5 のスケジューラの切り替え
@@ -272,6 +273,7 @@ void trap_init(void)
 #define SYS_UPTIME 31
 #define SYS_PERF_READ 33
 #define SYS_SLEEP_MS 34
+#define SYS_KERNEL_VERSION 35
 #define SYS_AUDIO_OPEN 40
 #define SYS_AUDIO_WRITE 41
 #define SYS_AUDIO_CLOSE 42
@@ -3233,6 +3235,26 @@ static int do_syscall(uint64_t *frame)
         if (frame[FRAME_A1] < len ||
             copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)cwd, len) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = len;
+        break;
+    }
+    case SYS_KERNEL_VERSION: {
+        /* カーネルのバージョン文字列 (doc/syscalls.md の
+         * 35 番)。getcwd と同じ流儀で、NUL 込みの長さを
+         * 返す。ブートログの version: 行と同じ文字列で、
+         * uname.elf がブート後の確認に使う */
+        const char *ver = KERNEL_VERSION;
+        uint64_t len = 0;
+        while (ver[len] != '\0') {
+            len++;
+        }
+        len++;  /* NUL まで含めた長さ */
+        if (frame[FRAME_A1] < len ||
+            copy_to_user(frame[FRAME_A0],
+                         (const unsigned char *)ver, len) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
