@@ -2140,6 +2140,38 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "be-done" "[kernel] back from user program" || rc=1
 report "BE UTF-8 input through Nish" $rc
 
+echo "== scenario BF: FAT read position cache (fattest) =="
+# chain_read が毎回先頭から FAT の鎖をたどり直すと、逐次
+# 読みでも位置に比例して遅くなる (nami の後半の遅れの
+# 主因)。読み位置のクラスタを fat_file に覚える対策の
+# 正しさを fattest.elf で見る: 1 MiB の模様ファイルの
+# 逐次読み・前方/後方 seek・読み直し・EOF またぎ・
+# dup2 の複製からの読みを全部照合する。逐次読みの
+# 命令数も fattest seq 行に出る (効き目の物差し)
+drive test-bf.log 60 <<'EOF'
+sync clock: start
+sync vtcon: start
+send \n
+wait nish>
+send run fattest.elf\n
+wait fattest ok
+wait nish>
+send echo bf-done\n
+wait bf-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bf.log)
+rc=0
+check_order "$out" "Nish, the KosabaOS shell" \
+    "fattest seq cycles=" "fattest ok" \
+    "bf-done" "[kernel] back from user program" || rc=1
+case "$out" in
+    *"fattest FAIL"*) echo "  unexpected: fattest FAIL"; rc=1 ;;
+esac
+report "BF FAT read position cache (fattest)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
