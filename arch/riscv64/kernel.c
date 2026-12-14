@@ -30,6 +30,8 @@
 #include "saver.h"  /* 入力活動の記録とキー待ちの申告 */
 #include "input.h"  /* 入力の振り分け (デバイスフレームの横取り) */
 #include "bridge.h" /* ホストブリッジのプローブ (Wasm デモ連携) */
+#include "display.h" /* 仮想ディスプレイのプローブ (Wasm デモ連携) */
+#include "gfx.h"    /* プローブ後のデスクトップ描き直し用 */
 #include "version.h" /* カーネルのバージョン文字列 */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"  /* ボード付属 LCD へのステータス表示 (k210 のみ) */
@@ -245,6 +247,14 @@ void kmain(void)
     bridge_probe(); /* ホストブリッジの有無 (doc/host-bridge-design.md。
                      * プローブ読みのフォルトを trap_handler が
                      * 受け止めるので、スケジューラ開始前に行う) */
+    display_probe(); /* 仮想ディスプレイの有無
+                      * (doc/wasm-display-design.md。bridge と同じ形) */
+    if (display_present()) {
+        /* gfx_init の窓枠はプローブ前に描かれて届いていない
+         * ので、デスクトップと枠を描き直す (帯や端末の中身は
+         * 各走者の cadence で描かれる) */
+        gfx_desktop_repaint();
+    }
     smp_start();  /* hart1 を起こす (SMP 段1)。ページ表が
                    * 有効になってからでないと渡せない */
     sched_start();  /* 時計タスクの常駐開始 (スケジューラ段2)。

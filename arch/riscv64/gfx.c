@@ -5,8 +5,10 @@
  *   - ここ: 窓の geometry (走者番号 → 矩形)、内容領域への
  *     原点加算とクリップ、klog への要約、実描画の呼び出し
  *   - trap.c: ユーザーポインタの検証と syscall の振り分け
- *   - boards/k210/lcd.c: 実描画の部品 (LCD の無い環境では
- *     BOARD_FEATURE_LCD で実描画ごと省く)
+ *   - boards/k210/lcd.c: 実機 LCD への実描画の部品
+ *   - display.c: Wasm デモの仮想ディスプレイへの実描画
+ *     (doc/wasm-display-design.md)。どちらも無い環境では
+ *     実描画をせず klog 要約だけが残る
  *
  * 時計帯 (画面の下 24px) は時計タスクの領分で、窓は
  * そちらへはみ出さない (クライアント領域はその上まで)。
@@ -16,6 +18,7 @@
 
 #include <stdint.h>
 #include "board.h"
+#include "display.h"  /* 仮想ディスプレイ (Wasm デモ連携) */
 #include "gfx.h"
 #include "klog.h"
 #include "vm.h"  /* JOB_MAX */
@@ -174,25 +177,46 @@ static void log_color(uint32_t color)
     lkputc('\n');
 }
 
-/* --- 実描画の入口 (LCD の無い環境では何もしない) ------------------- */
+/* --- 実描画の入口 --------------------------------------------------
+ * 描画先は環境で決まる: 実機 LCD (BOARD_FEATURE_LCD)、
+ * Wasm デモの仮想ディスプレイ (display.c、プローブで
+ * 在るときだけ)、どちらも無ければ何もしない (klog 要約
+ * だけが残る従来のダミー)。fb_claim の持ち主が居る間の
+ * 抑止は呼び出し側 (draw_fill 等) が見る */
+
+static void fill_abs(int x, int y, int w, int h, uint32_t color)
+{
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+#if BOARD_FEATURE_LCD
+    lcd_fill_rect((uint32_t)x, (uint32_t)y, (uint32_t)w,
+                  (uint32_t)h, (uint16_t)color);
+#else
+    display_fill_rect(x, y, w, h, (uint16_t)color);
+#endif
+}
+
+static void text_abs(int x, int y, const char *s, int scale,
+                     uint32_t color, int cx, int cy, int cw, int ch)
+{
+#if BOARD_FEATURE_LCD
+    lcd_draw_text_clip((uint32_t)x, (uint32_t)y, s,
+                       (uint32_t)scale, (uint16_t)color,
+                       (uint32_t)cx, (uint32_t)cy, (uint32_t)cw,
+                       (uint32_t)ch);
+#else
+    display_draw_text_clip(x, y, s, scale, (uint16_t)color,
+                           cx, cy, cw, ch);
+#endif
+}
 
 static void draw_fill(int x, int y, int w, int h, uint32_t color)
 {
     if (fb_owner_level >= 0) {
         return;   /* 画面は WM のもの。カーネルは描かない */
     }
-#if BOARD_FEATURE_LCD
-    if (w > 0 && h > 0) {
-        lcd_fill_rect((uint32_t)x, (uint32_t)y, (uint32_t)w,
-                      (uint32_t)h, (uint16_t)color);
-    }
-#else
-    (void)x;
-    (void)y;
-    (void)w;
-    (void)h;
-    (void)color;
-#endif
+    fill_abs(x, y, w, h, color);
 }
 
 /* 矩形 (絶対座標) を内容領域 (cx, cy, cw, ch) でクリップして
@@ -269,19 +293,9 @@ void gfx_text(int runner, int x, int y, const char *s, int scale,
     lkputs("\" scale=");
     lkput_dec((uint64_t)scale);
     log_color(color);
-#if BOARD_FEATURE_LCD
     if (fb_owner_level < 0) {
-        lcd_draw_text_clip((uint32_t)(cx + x), (uint32_t)(cy + y), s,
-                       (uint32_t)scale, (uint16_t)color,
-                       (uint32_t)cx, (uint32_t)cy, (uint32_t)cw,
-                       (uint32_t)ch);
+        text_abs(cx + x, cy + y, s, scale, color, cx, cy, cw, ch);
     }
-#else
-    (void)cx;
-    (void)cy;
-    (void)cw;
-    (void)ch;
-#endif
 }
 
 /* --- 窓の状態と枠 (段B) ---------------------------------------------
@@ -330,11 +344,11 @@ static void log_event(const char *what, int runner)
     lkput_dec((uint64_t)runner);
 }
 
-/* 枠とタイトルバーを描く (LCD の無い環境では何もしない)。
- * 色は状態 (フォーカス / 通常 / 終了) で決まる */
+/* 枠とタイトルバーを描く (描画先が無い環境では fill_abs /
+ * text_abs が何もしない)。色は状態 (フォーカス / 通常 /
+ * 終了) で決まる */
 static void draw_frame(int runner)
 {
-#if BOARD_FEATURE_LCD
     const struct gfx_win_state *st = &win_state[runner];
     int x, y, w, h;
     uint32_t frame, tbg, tfg;
@@ -385,14 +399,8 @@ static void draw_frame(int runner)
     if (fb_owner_level >= 0) {
         return;   /* 枠もタイトルも WM の画面には描かない */
     }
-    lcd_draw_text_clip((uint32_t)(x + 4), (uint32_t)(y + 3), disp, 1,
-                       (uint16_t)tfg, (uint32_t)(x + BORDER),
-                       (uint32_t)(y + BORDER),
-                       (uint32_t)(w - BORDER * 2),
-                       (uint32_t)(TITLE_H - BORDER));
-#else
-    (void)runner;
-#endif
+    text_abs(x + 4, y + 3, disp, 1, tfg, x + BORDER,
+             y + BORDER, w - BORDER * 2, TITLE_H - BORDER);
 }
 
 void gfx_init(void)
@@ -552,7 +560,6 @@ void gfx_line(int runner, int x0, int y0, int x1, int y1,
     log_xy("x0", x0, "y0", y0);
     log_xy("x1", x1, "y1", y1);
     log_color(color);
-#if BOARD_FEATURE_LCD
     if (fb_owner_level >= 0) {
         return;   /* 抑止中 (上の log_color の印が記録) */
     }
@@ -566,9 +573,7 @@ void gfx_line(int runner, int x0, int y0, int x1, int y1,
         int px = x0, py = y0;
         for (;;) {
             if (px >= 0 && px < cw && py >= 0 && py < ch) {
-                lcd_fill_rect((uint32_t)(cx + px),
-                              (uint32_t)(cy + py), 1, 1,
-                              (uint16_t)color);
+                fill_abs(cx + px, cy + py, 1, 1, color);
             }
             if (px == x1 && py == y1) {
                 break;
@@ -586,12 +591,6 @@ void gfx_line(int runner, int x0, int y0, int x1, int y1,
             }
         }
     }
-#else
-    (void)cx;
-    (void)cy;
-    (void)cw;
-    (void)ch;
-#endif
 }
 
 /* --- 表示バッファの口 (WM 段2、syscall 70 / 71) --------------------

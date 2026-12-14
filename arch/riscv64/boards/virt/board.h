@@ -41,6 +41,14 @@
  * Wasm デモのエミュレータでは在る。判定は bridge.c。 */
 #define BOARD_FEATURE_HOST_BRIDGE 1
 
+/* 仮想ディスプレイ (doc/wasm-display-design.md) のプローブを
+ * するか。virt の未割り当て帯 0x1000b000 に置く約束で、
+ * 本物の QEMU では不在 (プローブ読みが access fault)、
+ * Wasm デモのエミュレータでは在る。判定は display.c。
+ * BOARD_FEATURE_LCD とは独立 (virt に LCD は無いが
+ * 表示デバイスは有り得る、という区別)。 */
+#define BOARD_FEATURE_HOST_DISPLAY 1
+
 /* vm.c の TLB フラッシュ: 現行仕様の sfence.vma */
 #define BOARD_SFENCE_VMA() __asm__ volatile("sfence.vma zero, zero")
 
