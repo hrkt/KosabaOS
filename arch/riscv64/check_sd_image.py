@@ -15,11 +15,16 @@ FAT32 の形式だけから読み直して整合を確かめる。fat.c とは
     (迷子クラスタが無いこと)
   - ファイルのサイズが鎖の容量に収まること
   - FSInfo の空きクラスタ数が実態と一致すること
+  - VFAT LFN の並び (断片の番号と終端の印) と、
+    対応する 8.3 名に対するチェックサムが合うこと
+    (rootfs 段0 のイメージ生成の検証相手)
 
 使い方:
   check_sd_image.py IMAGE [--file PATH=HOSTFILE] [--absent PATH]
   --file はそのファイルの中身が HOSTFILE とバイト一致する
-  ことまで見る。PATH はルートからの '/' 区切り (例: SUB/W2.TXT)
+  ことまで見る。PATH はルートからの '/' 区切り (例: SUB/W2.TXT)。
+  LFN があるファイルは論理名のパスでも 8.3 別名のパスでも
+  指定できる (例: KOSABA/bin/wm と KOSABA/BIN/WM.ELF)。
 """
 
 import hashlib
@@ -154,7 +159,8 @@ def main():
         img = Image(f.read())
 
     owners = {}   # クラスタ -> 持ち主のパス
-    files = {}    # パス -> (size, 中身, mtime 文字列)
+    files = {}    # 論理パス -> 中身
+    aliases = {}  # 8.3 別名パス -> 中身 (LFN の対の照合用)
 
     def claim(clusters, owner):
         for c in clusters:
@@ -163,36 +169,90 @@ def main():
                      % (c, owners[c], owner))
             owners[c] = owner
 
-    def walk_dir(dir_cluster, prefix):
+    def lfn_checksum(name83):
+        s = 0
+        for b in name83:
+            s = (((s & 1) << 7) | (s >> 1)) + b
+            s &= 0xFF
+        return s
+
+    def walk_dir(dir_cluster, prefix, alias_prefix):
         clusters, raw = img.chain(dir_cluster, prefix or "/")
         claim(clusters, prefix or "/")
         pos = 0
+        lfn_parts = {}      # 断片番号 -> 文字列の断片
+        lfn_csum = None
+        lfn_last = None     # 終端の印が付いた断片番号
         while pos + 32 <= len(raw):
             e = raw[pos:pos + 32]
             pos += 32
             if e[0] == 0x00:
+                if lfn_parts:
+                    fail("%s: LFN の後に 8.3 エントリが無い"
+                         % (prefix or "/"))
                 break
             if e[0] == 0xE5:
+                lfn_parts, lfn_csum, lfn_last = {}, None, None
                 continue
             attr = e[11]
-            if attr == 0x0F or (attr & 0x08):
-                continue  # LFN とボリュームラベルは対象外
+            if attr == 0x0F:
+                # LFN 断片。番号とチェックサムを集めて、
+                # 直後の 8.3 エントリで組み立てる
+                seq = e[0] & 0x1F
+                if e[0] & 0x40:
+                    lfn_last = seq
+                if lfn_csum is not None and e[13] != lfn_csum:
+                    fail("%s: LFN 断片のチェックサムが揃わない"
+                         % (prefix or "/"))
+                lfn_csum = e[13]
+                chars = []
+                for p in list(range(1, 11, 2)) \
+                        + list(range(14, 26, 2)) \
+                        + list(range(28, 32, 2)):
+                    chars.append(u16(e, p))
+                lfn_parts[seq] = chars
+                continue
+            if attr & 0x08:
+                lfn_parts, lfn_csum, lfn_last = {}, None, None
+                continue  # ボリュームラベルは対象外
             name = e[0:8].decode("ascii", "replace").rstrip()
             ext = e[8:11].decode("ascii", "replace").rstrip()
-            if ext:
-                name += "." + ext
+            alias = name + ("." + ext if ext else "")
+            logical = alias
+            if lfn_parts:
+                if lfn_last is None or \
+                        sorted(lfn_parts) != list(range(1, lfn_last + 1)):
+                    fail("%s%s: LFN 断片の並びが壊れている"
+                         % (prefix, alias))
+                if lfn_csum != lfn_checksum(e[0:11]):
+                    fail("%s%s: LFN チェックサムが 8.3 名と合わない"
+                         % (prefix, alias))
+                units = []
+                for seq in range(1, (lfn_last or 0) + 1):
+                    units.extend(lfn_parts.get(seq, []))
+                text = ""
+                for u in units:
+                    if u == 0:
+                        break
+                    if u != 0xFFFF:
+                        text += chr(u)
+                if text:
+                    logical = text
+                lfn_parts, lfn_csum, lfn_last = {}, None, None
             fc = (u16(e, 20) << 16) | u16(e, 26)
             size = u32(e, 28)
             mtime = fmt_time(u16(e, 24), u16(e, 22))
-            full = prefix + name
-            if name in (".", ".."):
+            full = prefix + logical
+            alias_full = alias_prefix + alias
+            if alias in (".", ".."):
                 continue
             if attr & 0x10:
-                print("DIR  %s/ cluster=%d" % (full, fc))
+                print("DIR  %s/ alias=%s/ cluster=%d"
+                      % (full, alias_full, fc))
                 if fc == 0:
                     fail("%s: ディレクトリなのにクラスタが無い" % full)
                 else:
-                    walk_dir(fc, full + "/")
+                    walk_dir(fc, full + "/", alias_full + "/")
             else:
                 if size > 0 and fc == 0:
                     fail("%s: サイズ %d なのにクラスタが無い"
@@ -206,11 +266,13 @@ def main():
                              % (full, size, len(raw2)))
                     content = raw2[:size]
                 digest = hashlib.sha256(content).hexdigest()[:16]
-                print("FILE %s size=%d cluster=%d sha256=%s mtime=%s"
-                      % (full, size, fc, digest, mtime))
+                print("FILE %s alias=%s size=%d cluster=%d "
+                      "sha256=%s mtime=%s"
+                      % (full, alias_full, size, fc, digest, mtime))
                 files[full] = content
+                aliases[alias_full] = content
 
-    walk_dir(img.root_cluster, "")
+    walk_dir(img.root_cluster, "", "")
 
     # 迷子クラスタ: 割り当て済みなのにどの鎖からも辿れない
     for c in range(2, img.total_clusters + 2):
@@ -234,15 +296,16 @@ def main():
             print("FSInfo: 署名なし (記録は信用しない)")
 
     for name, want in expect_files.items():
-        if name not in files:
+        got = files.get(name, aliases.get(name))
+        if got is None:
             fail("期待したファイル %s が無い" % name)
-        elif files[name] != want:
+        elif got != want:
             fail("%s: 中身が一致しない (%d バイト vs 期待 %d バイト)"
-                 % (name, len(files[name]), len(want)))
+                 % (name, len(got), len(want)))
         else:
             print("MATCH %s (%d バイト)" % (name, len(want)))
     for name in expect_absent:
-        if name in files:
+        if name in files or name in aliases:
             fail("消えたはずの %s が残っている" % name)
         else:
             print("ABSENT %s" % name)

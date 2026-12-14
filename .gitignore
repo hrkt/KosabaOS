@@ -7,6 +7,9 @@ build-test.log
 test-*.log
 sd.img
 test.wav
+# rootfs 段0の生成物 — make_rootfs.py で再生成できる
+/arch/riscv64/rootfs/
+/arch/riscv64/rootfs.img
 # Ikesu join-test materials — staged copies made by build.sh
 # from the Ikesu tree (ikesu.elf is covered by *.elf above)
 /arch/riscv64/player.wasm
