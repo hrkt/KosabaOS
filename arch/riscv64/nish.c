@@ -21,8 +21,9 @@
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
  *     Unix の sh 風に run は省略できる。名前の解決は
  *     「組み込みコマンドが優先。次に実行ビットのある
- *     ファイルを cwd → /bin → /sd の順に、名前そのまま →
- *     名前.elf の順で探す」(/sd は 8.3 名の大文字化で
+ *     ファイルを cwd → /bin → /usr/bin → /sd の順に、
+ *     名前そのまま → 名前.elf の順で探す」(/sd は
+ *     8.3 名の大文字化で
  *     当たるので小文字で打ってもよい。旧い名前.elf の
  *     形も互換で受ける)。パスを含む指定はそのまま使う。
  *     実在するが実行ビットが無い名前は permission
@@ -1079,12 +1080,17 @@ static int redir_apply(struct redir redirs[3], int saved[3],
 
 /* --- コマンド名の解決 (sh 風の使い勝手) -----------------------
  * 組み込みでない名前は実行ファイルとして探す。順序は
- *   cwd → /bin (普段使うコマンドの置き場所) → /sd
+ *   cwd → /bin (RAM FS の復旧用) → /usr/bin (ディスク側
+ *   rootfs) → /sd
  * で、各場所で「名前そのまま → 名前.elf」の順に試す。
  * こうすると wc hello.txt のように run も .elf もなしで
  * 打てるし、cwd を移っても埋め込みプログラムや SD 上の
- * プログラムに届く。/sd は FAT の 8.3 名変換で大文字化
- * されるので、小文字で打っても FOO.ELF に当たる。
+ * プログラムに届く。同名では /bin が勝つので、ディスク側が
+ * 壊れていても復旧用コマンドが使える (rootfs 段1)。
+ * /usr/bin の論理名は LFN で当たり、/sd は FAT の 8.3 名
+ * 変換で大文字化されるので、小文字で打っても FOO.ELF に
+ * 当たる。ディスクが無ければ /usr/bin の候補は file_mode の
+ * -1 で自然に読み飛ばされる。
  * パスを含む指定 (/sd/FOO や ./foo) は場所の検索をせず、
  * そのまま → .elf 補完の順だけ試す (Unix の sh と同じく、
  * パスを書いたらその場所を指すという約束)。
@@ -1188,7 +1194,9 @@ static int try_in_dir(char *out, int out_max, const char *prefix,
  * が無いものしか無ければ -1、無ければ 0 */
 static int resolve_command(const char *name, char *out, int out_max)
 {
-    static const char *const dirs[] = { "", "/bin/", "/sd/" };
+    static const char *const dirs[] = {
+        "", "/bin/", "/usr/bin/", "/sd/"
+    };
     int has_slash = 0;
     int denied = 0;
     int d;
@@ -1202,7 +1210,7 @@ static int resolve_command(const char *name, char *out, int out_max)
     if (has_slash) {
         return try_in_dir(out, out_max, "", name);
     }
-    for (d = 0; d < 3; d++) {
+    for (d = 0; d < 4; d++) {
         int r = try_in_dir(out, out_max, dirs[d], name);
         if (r > 0) {
             return 1;
@@ -1326,7 +1334,7 @@ static void cmd_run(char *arg, int via_run)
 /* chmod <+x|-x|8進> <名前>: ファイルのモードを変える
  * (chmod 60 / file_mode 61、doc/syscalls.md のモードの
  * 節)。コンパイラの出力に実行ビットを立てるのが主な
- * 用途。/sd 配下は FAT にモードが無いので失敗する */
+ * 用途。FAT 配下 (/sd・/usr) はモードが無いので失敗する */
 static void cmd_chmod(char *arg)
 {
     char *name = arg;
@@ -1485,7 +1493,7 @@ void _start(void)
             puts_("cd <name>       change directory (default: /)\n");
             puts_("pwd             print working directory\n");
             puts_("<name> [..]     run a program (needs execute bit)\n");
-            puts_("                searched in cwd, /bin, /sd in this order\n");
+            puts_("                searched in cwd, /bin, /usr/bin, /sd in this order\n");
             puts_("<name> [..] &   run in background\n");
             puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
             puts_("<name> [..] 2> <file>  stderr to a file\n");

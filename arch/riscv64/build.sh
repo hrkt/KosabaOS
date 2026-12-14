@@ -74,6 +74,10 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o mmaptest.elf mmaptest.c
 # uux はホストブリッジ (syscall 59) の利用者 (シナリオ BD、doc/host-bridge-design.md)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uux.elf uux.c
+# man はマニュアル表示 (rootfs 段1)。本体もページも
+# ディスク側 (/usr/bin/man、/usr/share/man/) に置くので、
+# ここでは ELF を作るだけで埋め込みには入れない
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o man.elf man.c
 # uname はカーネルのバージョンを出す小さいコマンド
 # (kernel_version syscall 35、シナリオ BH)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uname.elf uname.c
