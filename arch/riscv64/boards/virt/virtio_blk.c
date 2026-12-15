@@ -1,8 +1,8 @@
 /* virtio_blk.c -- virt 用の virtio-blk ブロックデバイス
  *
  * QEMU の virtio-mmio に接続されたディスクイメージを
- * blkdev として出す (doc/qemu-net.md の /sd 相当)。
- * ホスト側のイメージファイルがそのまま /sd になるので、
+ * blkdev として出す (doc/qemu-net.md の /mnt/sd 相当)。
+ * ホスト側のイメージファイルがそのまま /mnt/sd になるので、
  * ファイルの出し入れや永続化がホスト側で完結する。
  * 実機の SD (K210) と同じ blkdev の口に差す、virt 側の
  * もう一つの実物。デバイスが無いときは ramdisk.c の

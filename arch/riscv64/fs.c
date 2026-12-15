@@ -651,17 +651,30 @@ void fs_init(void)
     /* 埋め込みプログラムの配置 (2026-12-15): ルートに
      * 全部並べると ls が 40 行を超えて見通しが悪いので、
      * Unix の流儀で分ける。/bin は普段使うコマンドと
-     * アプリ (Nish の検索経路は cwd → /bin → /usr/bin → /sd)、
+     * アプリ (Nish の検索経路は cwd → /bin → /usr/bin → /mnt/sd)、
      * /sbin は起動・常駐系 (カーネルと getty が名前で
      * 起こす)、/test はテスト・確認用とその素材。
-     * ルートに残るのは hello.txt と、固定マウントの
-     * dev/ sd/ を加えたディレクトリだけになる。
+     * ルートに残るのは hello.txt とディレクトリだけになる。
+     * mnt (メディアのマウント点の置き場) と tmp (一時
+     * ファイル、揮発) は名前空間の幹として実ディレクトリで
+     * 置く (doc/namespace-design.md)。dev / etc / usr と
+     * mnt/sd は固定マウントの合成で、実体はここに無い。
      * 登録順がそのまま ls の並びになる */
     fs_add("hello.txt", (const unsigned char *)hello,
            sizeof(hello) - 1, FS_MODE_FILE);
     fs_mkdir("bin");
     fs_mkdir("sbin");
     fs_mkdir("test");
+    fs_mkdir("mnt");
+    fs_mkdir("tmp");
+    /* /tmp は誰でも書ける置き場の表示として 0777 (検査は
+     * しない。利用者は 1 人) */
+    {
+        struct fs_file *t = fs_find("tmp");
+        if (t != 0) {
+            t->mode = 0777;
+        }
+    }
     fs_add("sbin/uprog", user_prog_start, elf_size, FS_MODE_EXEC);
     fs_add("bin/nish", nish_prog_start,
            (uint64_t)(nish_prog_end - nish_prog_start), FS_MODE_EXEC);

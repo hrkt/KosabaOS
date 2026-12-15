@@ -9,7 +9,7 @@
  * 正しさと効き目を見る:
  *
  *   run fattest
- *     1. /sd/FCACHE.BIN に 1 MiB の模様 (位置から決まる
+ *     1. /mnt/sd/FCACHE.BIN に 1 MiB の模様 (位置から決まる
  *        バイト列) を書いて閉じる
  *     2. 開き直して 4 KiB ずつ逐次読みし、全バイト照合。
  *        この区間の命令数とサイクル数を出す (キャッシュの
@@ -144,7 +144,7 @@ void _start(int argc, char **argv)
     (void)argv;
 
     /* 1. 1 MiB の模様を書く */
-    fd = syscall3(SYS_CREATE, (long)"/sd/FCACHE.BIN", 0, 0);
+    fd = syscall3(SYS_CREATE, (long)"/mnt/sd/FCACHE.BIN", 0, 0);
     if (fd < 0) {
         fail("create");
     }
@@ -159,7 +159,7 @@ void _start(int argc, char **argv)
     }
 
     /* 2. 逐次読み (キャッシュが効く本命の形) */
-    fd = syscall3(SYS_OPEN, (long)"/sd/FCACHE.BIN", 0, 0);
+    fd = syscall3(SYS_OPEN, (long)"/mnt/sd/FCACHE.BIN", 0, 0);
     if (fd < 0) {
         fail("open");
     }
@@ -214,7 +214,7 @@ void _start(int argc, char **argv)
     syscall3(SYS_CLOSE, 7, 0, 0);
 
     syscall3(SYS_CLOSE, fd, 0, 0);
-    if (syscall3(SYS_UNLINK, (long)"/sd/FCACHE.BIN", 0, 0) != 0) {
+    if (syscall3(SYS_UNLINK, (long)"/mnt/sd/FCACHE.BIN", 0, 0) != 0) {
         fail("unlink");
     }
     puts_("fattest ok\n");
