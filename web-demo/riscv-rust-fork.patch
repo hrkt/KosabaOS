@@ -1,0 +1,555 @@
+diff --git a/cli/src/dummy_terminal.rs b/cli/src/dummy_terminal.rs
+index fa5c13a..c4ff622 100644
+--- a/cli/src/dummy_terminal.rs
++++ b/cli/src/dummy_terminal.rs
+@@ -29,8 +29,8 @@ impl Terminal for DummyTerminal {
+ 		};
+ 	}
+ 	
+-	fn get_input(&mut self) -> u8 {
+-		0
++	fn get_input(&mut self) -> Option<u8> {
++		None
+ 	}
+ 
+ 	// Wasm specific methods. No use.
+diff --git a/cli/src/popup_terminal.rs b/cli/src/popup_terminal.rs
+index 859f6a5..4c38ee6 100644
+--- a/cli/src/popup_terminal.rs
++++ b/cli/src/popup_terminal.rs
+@@ -45,12 +45,12 @@ impl Terminal for PopupTerminal {
+ 		self.window.refresh();
+ 	}
+ 	
+-	fn get_input(&mut self) -> u8 {
++	fn get_input(&mut self) -> Option<u8> {
+ 		match self.window.getch() {
+ 			Some(Input::Character(c)) => {
+-				c as u8
++				Some(c as u8)
+ 			},
+-			_ => 0
++			_ => None
+ 		}
+ 	}
+ 
+diff --git a/src/default_terminal.rs b/src/default_terminal.rs
+index fd9b8ae..fd62283 100644
+--- a/src/default_terminal.rs
++++ b/src/default_terminal.rs
+@@ -20,10 +20,10 @@ impl Terminal for DefaultTerminal {
+ 		self.output_data.push(value);
+ 	}
+ 	
+-	fn get_input(&mut self) -> u8 {
++	fn get_input(&mut self) -> Option<u8> {
+ 		match self.input_data.len() > 0 {
+-			true => self.input_data.remove(0),
+-			false => 0
++			true => Some(self.input_data.remove(0)),
++			false => None
+ 		}
+ 	}
+ 	
+diff --git a/src/device/display.rs b/src/device/display.rs
+new file mode 100644
+index 0000000..fbd9458
+--- /dev/null
++++ b/src/device/display.rs
+@@ -0,0 +1,115 @@
++// KosabaOS fork: virtual display device (not in upstream
++// riscv-rust).
++//
++// A minimal framebuffer device for the Wasm demo: the guest
++// (KosabaOS virt board) draws into a pixel aperture and the
++// host (JavaScript) takes the whole frame out to a canvas.
++// This gives the demo the LCD picture (wm desktop, vtcon
++// terminal, clock strip) that the real board shows on its
++// ST7789 panel. See KosabaOS doc/wasm-display-design.md.
++//
++// Register map (byte accesses), base 0x1000b000:
++//   +0x00 ID0..ID3  read-only magic "KDSP"
++//   +0x04 STATUS    read-only: bit0 dirty (frame updated
++//                   since the host last took it)
++//   +0x05 CONTROL   write-only: bit0 clears dirty,
++//                   bit1 clears the frame to black
++//   +0x06 WIDTH     read-only, little endian 320
++//   +0x08 HEIGHT    read-only, little endian 240
++//   +0x0a FORMAT    read-only, 1 = RGB565 little endian
++//
++// Pixel aperture at 0x1000c000, 320*240*2 = 153600 bytes,
++// row-major RGB565 (same layout as the LCD). Any write to
++// the aperture sets the dirty flag. The host polls
++// `is_dirty()` between run slices and calls `take_frame()`
++// to copy the whole frame out (which clears dirty).
++// Partial-rectangle hand-off is deliberately not done: the
++// full copy is cheap and keeps both sides simple.
++
++const BASE: u64 = 0x1000b000;
++const APERTURE_BASE: u64 = 0x1000c000;
++const MAGIC: [u8; 4] = [b'K', b'D', b'S', b'P'];
++
++pub const WIDTH: usize = 320;
++pub const HEIGHT: usize = 240;
++pub const FRAME_BYTES: usize = WIDTH * HEIGHT * 2;
++
++const STATUS_DIRTY: u8 = 0x01;
++const CONTROL_CLEAR_DIRTY: u8 = 0x01;
++const CONTROL_CLEAR_FRAME: u8 = 0x02;
++
++pub struct Display {
++	frame: Vec<u8>,
++	dirty: bool
++}
++
++impl Display {
++	pub fn new() -> Self {
++		Display {
++			frame: vec![0; FRAME_BYTES],
++			dirty: false
++		}
++	}
++
++	/// Loads register/aperture content.
++	/// `address` is the physical address.
++	pub fn load(&mut self, address: u64) -> u8 {
++		if address >= APERTURE_BASE {
++			let offset = (address - APERTURE_BASE) as usize;
++			return if offset < FRAME_BYTES {
++				self.frame[offset]
++			} else {
++				0
++			};
++		}
++		match address - BASE {
++			0x00..=0x03 => MAGIC[(address - BASE) as usize],
++			0x04 => {
++				if self.dirty { STATUS_DIRTY } else { 0 }
++			},
++			0x06 => (WIDTH & 0xff) as u8,
++			0x07 => ((WIDTH >> 8) & 0xff) as u8,
++			0x08 => (HEIGHT & 0xff) as u8,
++			0x09 => ((HEIGHT >> 8) & 0xff) as u8,
++			0x0a => 1, // RGB565 little endian
++			_ => 0
++		}
++	}
++
++	/// Stores register/aperture content.
++	/// `address` is the physical address.
++	pub fn store(&mut self, address: u64, value: u8) {
++		if address >= APERTURE_BASE {
++			let offset = (address - APERTURE_BASE) as usize;
++			if offset < FRAME_BYTES {
++				self.frame[offset] = value;
++				self.dirty = true;
++			}
++			return;
++		}
++		if address - BASE == 0x05 {
++			if (value & CONTROL_CLEAR_DIRTY) != 0 {
++				self.dirty = false;
++			}
++			if (value & CONTROL_CLEAR_FRAME) != 0 {
++				for b in self.frame.iter_mut() {
++					*b = 0;
++				}
++				self.dirty = true;
++			}
++		}
++	}
++
++	/// Host side: whether the guest drew since the last
++	/// `take_frame()`.
++	pub fn is_dirty(&self) -> bool {
++		self.dirty
++	}
++
++	/// Host side: copies the whole frame out (RGB565,
++	/// row-major, FRAME_BYTES bytes) and clears dirty.
++	pub fn take_frame(&mut self) -> Vec<u8> {
++		self.dirty = false;
++		self.frame.clone()
++	}
++}
+diff --git a/src/device/host_bridge.rs b/src/device/host_bridge.rs
+new file mode 100644
+index 0000000..d64c586
+--- /dev/null
++++ b/src/device/host_bridge.rs
+@@ -0,0 +1,117 @@
++// KosabaOS fork: host bridge device (not in upstream riscv-rust).
++//
++// A minimal byte-exchange device at 0x10009000 (an unassigned
++// slot in the QEMU virt memory map, right after the eight
++// virtio-mmio slots). The guest writes a request line into the
++// DATA register; the host (JavaScript) takes it out via
++// `take_request()`, performs an async operation such as fetch,
++// and puts the response back via `put_response()` +
++// `response_done()`. The guest polls STATUS and drains the
++// response from DATA. See KosabaOS doc/host-bridge-design.md.
++//
++// Register map (byte accesses):
++//   +0x00 ID0..ID3  read-only magic "KHB1"
++//   +0x04 STATUS    read-only: bit0 response byte available,
++//                   bit1 request FIFO has space,
++//                   bit2 response complete
++//   +0x05 DATA      write: push request byte,
++//                   read: pop response byte
++//   +0x06 CONTROL   write-only: bit0 clears both FIFOs and
++//                   the response-complete flag
++
++use std::collections::VecDeque;
++
++const BASE: u64 = 0x10009000;
++const MAGIC: [u8; 4] = [b'K', b'H', b'B', b'1'];
++
++// FIFO capacities. Requests are one line (guest caps at 1024
++// bytes); responses are capped by the host at 64KiB body plus
++// a status line. Capacities leave headroom over both.
++const REQUEST_CAPACITY: usize = 4096;
++const RESPONSE_CAPACITY: usize = 128 * 1024;
++
++const STATUS_RESPONSE_READY: u8 = 0x01;
++const STATUS_SEND_READY: u8 = 0x02;
++const STATUS_RESPONSE_DONE: u8 = 0x04;
++
++pub struct HostBridge {
++	request: VecDeque<u8>,
++	response: VecDeque<u8>,
++	response_done: bool
++}
++
++impl HostBridge {
++	pub fn new() -> Self {
++		HostBridge {
++			request: VecDeque::new(),
++			response: VecDeque::new(),
++			response_done: false
++		}
++	}
++
++	/// Loads register content. `address` is the physical address.
++	pub fn load(&mut self, address: u64) -> u8 {
++		match address - BASE {
++			0x00..=0x03 => MAGIC[(address - BASE) as usize],
++			0x04 => {
++				let mut status = 0;
++				if !self.response.is_empty() {
++					status |= STATUS_RESPONSE_READY;
++				}
++				if self.request.len() < REQUEST_CAPACITY {
++					status |= STATUS_SEND_READY;
++				}
++				if self.response_done {
++					status |= STATUS_RESPONSE_DONE;
++				}
++				status
++			},
++			0x05 => self.response.pop_front().unwrap_or(0),
++			_ => 0
++		}
++	}
++
++	/// Stores register content. `address` is the physical address.
++	pub fn store(&mut self, address: u64, value: u8) {
++		match address - BASE {
++			0x05 => {
++				if self.request.len() < REQUEST_CAPACITY {
++					self.request.push_back(value);
++				}
++			},
++			0x06 => {
++				if (value & 0x01) != 0 {
++					self.request.clear();
++					self.response.clear();
++					self.response_done = false;
++				}
++			},
++			_ => {}
++		}
++	}
++
++	/// Host side: takes all pending request bytes out.
++	/// Returns an empty vector when nothing was requested.
++	pub fn take_request(&mut self) -> Vec<u8> {
++		self.request.drain(..).collect()
++	}
++
++	/// Host side: appends response bytes. Excess over the
++	/// FIFO capacity is dropped (the host is expected to cap
++	/// the response well below it).
++	pub fn put_response(&mut self, data: &[u8]) {
++		for &b in data {
++			if self.response.len() >= RESPONSE_CAPACITY {
++				break;
++			}
++			self.response.push_back(b);
++		}
++	}
++
++	/// Host side: marks the response as complete. The guest
++	/// finishes the exchange once the FIFO is drained and
++	/// this flag is set.
++	pub fn response_done(&mut self) {
++		self.response_done = true;
++	}
++}
+diff --git a/src/device/mod.rs b/src/device/mod.rs
+index caa3739..7db19b4 100644
+--- a/src/device/mod.rs
++++ b/src/device/mod.rs
+@@ -2,3 +2,5 @@ pub mod clint;
+ pub mod plic;
+ pub mod uart;
+ pub mod virtio_block_disk;
++pub mod host_bridge;
++pub mod display;
+diff --git a/src/device/uart.rs b/src/device/uart.rs
+index 9df6473..06e1ed8 100644
+--- a/src/device/uart.rs
++++ b/src/device/uart.rs
+@@ -52,11 +52,11 @@ impl Uart {
+ 		self.clock = self.clock.wrapping_add(1);
+ 		let mut rx_ip = false;
+ 
+-		// Reads input.
+-		// 0x38400 is just an arbitary number @TODO: Fix me
+-		if (self.clock % 0x38400) == 0 && self.rbr == 0 {
+-			let value = self.terminal.get_input();
+-			if value != 0 {
++		// Reads input. Refill as soon as the guest has
++		// read the previous byte; the LSR bit, not the
++		// byte value, says whether rbr is occupied.
++		if (self.lsr & LSR_DATA_AVAILABLE) == 0 {
++			if let Some(value) = self.terminal.get_input() {
+ 				self.rbr = value;
+ 				self.lsr |= LSR_DATA_AVAILABLE;
+ 				self.update_iir();
+@@ -100,7 +100,7 @@ impl Uart {
+ 	}
+ 
+ 	fn update_iir(&mut self) {
+-		let rx_ip = (self.ier & IER_RXINT_BIT) != 0 && self.rbr != 0;
++		let rx_ip = (self.ier & IER_RXINT_BIT) != 0 && (self.lsr & LSR_DATA_AVAILABLE) != 0;
+ 		let thre_ip = (self.ier & IER_THREINT_BIT) != 0 && self.thr == 0;
+ 
+ 		// Which should be prioritized RX interrupt or THRE interrupt?
+diff --git a/src/device/virtio_block_disk.rs b/src/device/virtio_block_disk.rs
+index a78480b..5981644 100644
+--- a/src/device/virtio_block_disk.rs
++++ b/src/device/virtio_block_disk.rs
+@@ -116,7 +116,10 @@ impl VirtioBlockDisk {
+ 			// Device version: 1 (Legacy device)
+ 			0x10001004 => 1,
+ 			// Virtio Subsystem Device id: 2 (Block device)
+-			0x10001008 => 2,
++			// KosabaOS fork: report no device (0) when no disk
++			// content is set up, so the guest falls back to its
++			// embedded ramdisk instead of reading an empty disk.
++			0x10001008 => if self.contents.len() > 0 { 2 } else { 0 },
+ 			// Virtio Subsystem Vendor id: 0x554d4551
+ 			0x1000100c => 0x51,
+ 			0x1000100d => 0x45,
+diff --git a/src/lib.rs b/src/lib.rs
+index 8c2d644..2b94e93 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -296,6 +296,34 @@ impl Emulator {
+ 		self.cpu.get_mut_terminal()
+ 	}
+ 
++	/// KosabaOS fork: takes pending host bridge request bytes
++	/// written by the guest. Empty when nothing was requested.
++	pub fn bridge_take_request(&mut self) -> Vec<u8> {
++		self.cpu.get_mut_mmu().get_mut_host_bridge().take_request()
++	}
++
++	/// KosabaOS fork: appends host bridge response bytes.
++	pub fn bridge_put_response(&mut self, data: &[u8]) {
++		self.cpu.get_mut_mmu().get_mut_host_bridge().put_response(data);
++	}
++
++	/// KosabaOS fork: marks the host bridge response complete.
++	pub fn bridge_response_done(&mut self) {
++		self.cpu.get_mut_mmu().get_mut_host_bridge().response_done();
++	}
++
++	/// KosabaOS fork: whether the guest drew into the virtual
++	/// display since the last `display_take_frame()`.
++	pub fn display_dirty(&mut self) -> bool {
++		self.cpu.get_mut_mmu().get_mut_display().is_dirty()
++	}
++
++	/// KosabaOS fork: copies the virtual display frame out
++	/// (320x240 RGB565, row-major) and clears the dirty flag.
++	pub fn display_take_frame(&mut self) -> Vec<u8> {
++		self.cpu.get_mut_mmu().get_mut_display().take_frame()
++	}
++
+ 	/// Returns immutable reference to `Cpu`.
+ 	pub fn get_cpu(&self) -> &Cpu {
+ 		&self.cpu
+diff --git a/src/mmu.rs b/src/mmu.rs
+index 82104ae..450cc42 100644
+--- a/src/mmu.rs
++++ b/src/mmu.rs
+@@ -14,6 +14,8 @@ use device::virtio_block_disk::VirtioBlockDisk;
+ use device::plic::Plic;
+ use device::clint::Clint;
+ use device::uart::Uart;
++use device::host_bridge::HostBridge;
++use device::display::Display;
+ use terminal::Terminal;
+ 
+ /// Emulates Memory Management Unit. It holds the Main memory and peripheral
+@@ -33,6 +35,11 @@ pub struct Mmu {
+ 	plic: Plic,
+ 	clint: Clint,
+ 	uart: Uart,
++	// KosabaOS fork: host bridge device at 0x10009000
++	host_bridge: HostBridge,
++	// KosabaOS fork: virtual display device at 0x1000b000
++	// (registers) + 0x1000c000 (pixel aperture)
++	display: Display,
+ 
+ 	/// Address translation can be affected `mstatus` (MPRV, MPP in machine mode)
+ 	/// then `Mmu` has copy of it.
+@@ -105,6 +112,8 @@ impl Mmu {
+ 			plic: Plic::new(),
+ 			clint: Clint::new(),
+ 			uart: Uart::new(terminal),
++			host_bridge: HostBridge::new(),
++			display: Display::new(),
+ 			mstatus: 0,
+ 			page_cache_enabled: false,
+ 			fetch_page_cache: FnvHashMap::default(),
+@@ -472,7 +481,11 @@ impl Mmu {
+ 				0x0C000000..=0x0fffffff => self.plic.load(effective_address),
+ 				0x10000000..=0x100000ff => self.uart.load(effective_address),
+ 				0x10001000..=0x10001FFF => self.disk.load(effective_address),
+-				_ => panic!("Unknown memory mapping {:X}.", effective_address)
++				0x10009000..=0x100090ff => self.host_bridge.load(effective_address),
++				0x1000b000..=0x100317ff => self.display.load(effective_address),
++				// KosabaOS fork: unimplemented MMIO reads return 0
++				// (virtio slot scan and RTC probe expect this)
++				_ => 0
+ 			}
+ 		}
+ 	}
+@@ -553,7 +566,10 @@ impl Mmu {
+ 				0x0c000000..=0x0fffffff => self.plic.store(effective_address, value),
+ 				0x10000000..=0x100000ff => self.uart.store(effective_address, value),
+ 				0x10001000..=0x10001FFF => self.disk.store(effective_address, value),
+-				_ => panic!("Unknown memory mapping {:X}.", effective_address)
++				0x10009000..=0x100090ff => self.host_bridge.store(effective_address, value),
++				0x1000b000..=0x100317ff => self.display.store(effective_address, value),
++				// KosabaOS fork: unimplemented MMIO writes are ignored
++				_ => {}
+ 			}
+ 		};
+ 	}
+@@ -864,6 +880,16 @@ impl Mmu {
+ 	pub fn get_mut_uart(&mut self) -> &mut Uart {
+ 		&mut self.uart
+ 	}
++
++	/// Returns mutable reference to `HostBridge` (KosabaOS fork).
++	pub fn get_mut_host_bridge(&mut self) -> &mut HostBridge {
++		&mut self.host_bridge
++	}
++
++	/// Returns mutable reference to `Display` (KosabaOS fork).
++	pub fn get_mut_display(&mut self) -> &mut Display {
++		&mut self.display
++	}
+ }
+ 
+ /// [`Memory`](../memory/struct.Memory.html) wrapper. Converts physical address to the one in memory
+diff --git a/src/terminal.rs b/src/terminal.rs
+index eb5a556..b43be8f 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -15,9 +15,12 @@ pub trait Terminal {
+ 	/// and be handled.
+ 	fn put_input(&mut self, data: u8);
+ 
+-	/// Gets an input ascii byte data from input buffer.
+-	/// Used by `Emulator`.
+-	fn get_input(&mut self) -> u8;
++	/// Gets an input byte data from input buffer.
++	/// Used by `Emulator`. Returns None if the buffer is
++	/// empty. A byte value of zero is valid input (KosabaOS
++	/// mouse frames carry zero bytes), so it must not double
++	/// as the empty sentinel.
++	fn get_input(&mut self) -> Option<u8>;
+ }
+ 
+ /// For the test or whatever.
+@@ -31,7 +34,7 @@ impl DummyTerminal {
+ 
+ impl Terminal for DummyTerminal {
+ 	fn put_byte(&mut self, _value: u8) {}
+-	fn get_input(&mut self) -> u8 { 0 }
++	fn get_input(&mut self) -> Option<u8> { None }
+ 	fn put_input(&mut self, _value: u8) {}
+ 	fn get_output(&mut self) -> u8 { 0 }
+ }
+diff --git a/wasm/Cargo.toml b/wasm/Cargo.toml
+index 98c1182..eb435e9 100644
+--- a/wasm/Cargo.toml
++++ b/wasm/Cargo.toml
+@@ -4,7 +4,7 @@ version = "0.1.0"
+ authors = ["Takahiro"]
+ 
+ [dependencies]
+-wasm-bindgen = "0.2.55"
++wasm-bindgen = "0.2"
+ riscv_emu_rust = {path = "../"}
+ 
+ [lib]
+diff --git a/wasm/src/lib.rs b/wasm/src/lib.rs
+index 9a81d1f..cf7d239 100644
+--- a/wasm/src/lib.rs
++++ b/wasm/src/lib.rs
+@@ -247,6 +247,40 @@ impl WasmRiscv {
+ 		self.emulator.get_mut_terminal().put_input(data);
+ 	}
+ 
++	/// KosabaOS fork: takes pending host bridge request bytes
++	/// written by the guest (empty array when none). The host
++	/// is expected to poll this between run slices, perform
++	/// the requested operation (e.g. fetch), and answer with
++	/// `bridge_put_response()` + `bridge_response_done()`.
++	pub fn bridge_take_request(&mut self) -> Vec<u8> {
++		self.emulator.bridge_take_request()
++	}
++
++	/// KosabaOS fork: appends host bridge response bytes.
++	pub fn bridge_put_response(&mut self, data: &[u8]) {
++		self.emulator.bridge_put_response(data);
++	}
++
++	/// KosabaOS fork: marks the host bridge response complete.
++	pub fn bridge_response_done(&mut self) {
++		self.emulator.bridge_response_done();
++	}
++
++	/// KosabaOS fork: whether the guest drew into the virtual
++	/// display since the last `display_take_frame()`. The host
++	/// is expected to poll this between run slices and redraw
++	/// its canvas when set.
++	pub fn display_dirty(&mut self) -> bool {
++		self.emulator.display_dirty()
++	}
++
++	/// KosabaOS fork: copies the virtual display frame out
++	/// (320x240 RGB565 little endian, row-major, 153600 bytes)
++	/// and clears the dirty flag.
++	pub fn display_take_frame(&mut self) -> Vec<u8> {
++		self.emulator.display_take_frame()
++	}
++
+ 	/// Enables or disables page cache optimization.
+ 	/// Page cache optimization is an experimental feature.
+ 	/// Refer to [`Mmu`](../riscv_emu_rust/mmu/struct.Mmu.html) for the detail.

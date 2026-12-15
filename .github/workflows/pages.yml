@@ -1,0 +1,75 @@
+# KosabaOS Wasm デモを GitHub Pages へ出す。
+#
+# main への push のたびにデモを生成して公開する
+# (https://hrkt.github.io/KosabaOS/)。
+# 生成手順の正本は web-demo/build-demo.sh で、ここでは
+# ツールチェーンを揃えてそれを回し、web-demo/demo/ を
+# Pages 成果物として上げるだけにする。ローカルと Actions で
+# 手順が二重管理にならないようにするため。
+#
+# 素材依存の埋め込みプログラム (fnv / ikesu 等) は Actions 上に
+# 素材が無いので入らない。build-demo.sh は素材なしでも通る。
+name: Deploy KosabaOS web demo to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Pages デプロイは直列化する。途中の実行は止めない
+# (公開が中途半端な状態で終わらないように)
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install RISC-V toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-linux-gnu
+
+      - name: Set up Rust wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      # wasm-bindgen-cli の cargo install は重いので、
+      # バイナリと cargo レジストリをキャッシュする
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/registry
+            web-demo/.deps/riscv-rust/target
+          key: wasm-bindgen-0.2.130-${{ runner.os }}
+
+      # カーネル (virt) ビルド → rootfs.img 生成 →
+      # riscv-rust 取得と fork パッチ適用 → pkg 生成 →
+      # demo/ へ集約 → Node 起動確認まで一式
+      - name: Build demo
+        run: sh web-demo/build-demo.sh
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-demo/demo
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -12,6 +12,17 @@ clone は KosabaOS と IwaC をセットで実施するのが前提で、
 両方を組み合わせて確認している。OS 側の ABI を定義して
 ABI 向けバイナリをツールとして OS 側に置く話は別途検討中。
 
+## ブラウザで試す
+
+KosabaOS virt 版を Wasm 化した RISC-V エミュレータの上で
+無改造で動かすデモを公開している:
+https://hrkt.github.io/KosabaOS/
+
+シェル (Nish) がブラウザの中で動き、ターミナルの横に
+LCD の絵も出る。`ls`、`man wm`、`paint`、`uux wiki 富士山`
+などがそのまま試せる。手元で生成して試す手順と仕組みは
+[`web-demo/README.md`](web-demo/README.md) にある。
+
 ## 現状: arch/riscv64 の最小カーネル
 
 - 起動: QEMU virt + デフォルト BIOS (OpenSBI) の下で S-mode に入る
