@@ -2742,6 +2742,48 @@ check_order "$out2" "usr/" "MANIFEST.TXT" "bin/" "man*" \
 report "BO rootfs stage 1 (mount + LFN + man)" $rc
 fi
 
+echo "== scenario BP: paint (mouse input + fb_claim) =="
+# お絵描き paint (doc/wasm-display-design.md 段4 の入力接続)。
+# マウスのデバイスフレーム (0xFF, ボタン, dx, dy) で移動と
+# ボタン押下を送り、キーで色替えして、q で終了すること。
+# 描画そのものは fb_flush の要約行が dmesg に複数残ることで
+# 確かめる (画素の照合は Node ハーネスの領分)。ボタンに
+# 0x01 は使えない (シナリオ AV の注意書き参照) ので 2 を使う
+drive test-bp.log 30 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send paint\n
+wait paint: start
+send \377\000\012\005
+send \377\002\000\000
+send \377\002\024\000
+send \377\000\000\000
+send 2
+send \377\002\000\000
+send \377\002\000\024
+send \377\000\000\000
+send c
+send q
+wait paint: done
+wait nish>
+send dmesg\n
+wait gfx: fb flush
+wait nish>
+send echo bp-done\n
+wait bp-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bp.log)
+rc=0
+[ "$(echo "$out" | grep -c "gfx: fb flush")" -ge 3 ] || rc=1
+[ "$(echo "$out" | grep -c "gfx: fb claim denied")" -eq 0 ] || rc=1
+check_order "$out" "paint: start" "paint: done" \
+    "bp-done" "[kernel] back from user program" || rc=1
+report "BP paint (mouse input + fb_claim)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
