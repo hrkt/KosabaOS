@@ -1,0 +1,160 @@
+#!/bin/sh
+# build-demo.sh -- KosabaOS Wasm デモをこのリポジトリから生成する
+#
+#   sh build-demo.sh                 生成 → 起動確認 (demo/ に一式)
+#   sh build-demo.sh --publish DIR   生成 → 確認 → DIR へ写す
+#                                    (DIR は公開先の kosabaos/ 相当。
+#                                     git の commit/push はしない)
+#
+# 公開先の既定は無し。公開版は https://hrkt.github.io/KosabaOS/
+# で、通常は .github/workflows/pages.yml が main への push で
+# 生成して公開する。--publish は手で写したいとき用。
+#
+# 生成物は demo/ (静的配信する一式) と .build/ .deps/ に置き、
+# どれも git 管理外。仕組みと前提は README.md 参照。
+set -eu
+cd "$(dirname "$0")"
+WEB_DIR=$(pwd)
+REPO=$(cd .. && pwd)
+ARCH="$REPO/arch/riscv64"
+DEPS="$WEB_DIR/.deps"
+BUILD="$WEB_DIR/.build"
+mkdir -p "$DEPS" "$BUILD"
+
+PUBLISH_DIR=""
+case "${1:-}" in
+    "") ;;
+    --publish)
+        [ -n "${2:-}" ] || { echo "usage: sh build-demo.sh [--publish DIR]" >&2; exit 2; }
+        PUBLISH_DIR=$2 ;;
+    *) echo "usage: sh build-demo.sh [--publish DIR]" >&2; exit 2 ;;
+esac
+
+# クロスコンパイラは arch/riscv64/build.sh と同じ選び方に寄せる:
+# 環境変数 → リポジトリの隣の tools/riscv-gcc → システムのもの
+if [ -z "${CROSS_COMPILE:-}" ]; then
+    if [ -x "$REPO/../tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
+        CROSS_COMPILE="$REPO/../tools/riscv-gcc/bin/riscv-none-elf-"
+    else
+        CROSS_COMPILE=riscv64-linux-gnu-
+    fi
+fi
+
+MAIN_HASH=$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    # 汚れた木では KERNEL_VERSION が -dirty になるので、
+    # 起動確認の版照合は行わない
+    EXPECT_HASH=""
+    echo "build-demo: working tree is dirty (version check skipped)"
+else
+    EXPECT_HASH=$MAIN_HASH
+fi
+echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
+
+# --- 1. 素材を用意する (あれば) ---
+# fnv は IwaC 製で成果物があるときだけ埋め込まれる。
+# IwaC が隣にあれば毎回ビルドし直してソースに追随させる
+MATERIALS=""
+if [ -f "$ARCH/fnv/build-fnv.sh" ] && \
+   [ -d "${IWAC_DIR:-$REPO/../../iwac/iwac}" ]; then
+    sh "$ARCH/fnv/build-fnv.sh" >/dev/null
+    echo "build-demo: fnv material built"
+    MATERIALS=fnv
+else
+    echo "build-demo: IwaC が無いので fnv 素材なしで進める" >&2
+fi
+# ikesu 素材も同様。無ければ ikesu 無しのデモになる
+IKESU_DIR=${IKESU_DIR:-$REPO/../../ikesu}
+if [ -f "$IKESU_DIR/build/ikesu.elf" ] && \
+   [ -f "$IKESU_DIR/build/player.wasm" ] && \
+   [ -f "$IKESU_DIR/testdata/test.mp3" ]; then
+    MATERIALS="${MATERIALS:+$MATERIALS,}ikesu"
+else
+    echo "build-demo: ikesu 素材なしで進める ($IKESU_DIR)" >&2
+fi
+
+# --- 2. カーネル (virt) をビルド ---
+echo "build-demo: build kernel (virt)"
+(cd "$ARCH" && BUILD_NO_RUN=1 sh build.sh) > "$BUILD/kernel.log" 2>&1
+grep "materials embedded" "$BUILD/kernel.log" || true
+grep "KERNEL_VERSION" "$BUILD/kernel.log" || true
+KERNEL_BIN="$ARCH/kernel.bin"
+ls -l "$KERNEL_BIN"
+
+# --- 3. rootfs.img を作る ---
+# /usr (FAT 基点 KOSABA) と man はディスク側にあるので、
+# デモにも rootfs.img を載せて virtio-blk の SD 役にする。
+# 成果物は virt ビルド直後の姿で読む必要があるため、
+# カーネルビルドの直後にここで生成する
+# (BOARD=k210 ビルドを挟むと素材が消える)
+echo "build-demo: build rootfs.img"
+python3 "$ARCH/make_rootfs.py" --board virt \
+    --kernel-version "$MAIN_HASH" \
+    --out-dir "$BUILD/rootfs" > "$BUILD/rootfs.log" 2>&1
+tail -n 3 "$BUILD/rootfs.log"
+
+# --- 4. OpenSBI v0.8 fw_payload 化 ---
+# v0.8 を使う理由は README の「起動方式の判断記録」参照
+# (1.5.1 はこのエミュレータで hang する)
+if [ ! -d "$DEPS/opensbi-0.8" ]; then
+    echo "build-demo: clone OpenSBI v0.8"
+    git clone -q --depth 1 -b v0.8 \
+        https://github.com/riscv-software-src/opensbi.git \
+        "$DEPS/opensbi-0.8"
+fi
+echo "build-demo: build OpenSBI fw_payload"
+FW_DIR="$DEPS/opensbi-0.8/build/platform/generic/firmware"
+rm -f "$FW_DIR/fw_payload.elf" "$FW_DIR/fw_payload.bin"
+# -std=gnu17 は新しい gcc 対策。既定が C23 だと v0.8 の
+# typedef int bool; がキーワードと衝突して落ちる
+make -C "$DEPS/opensbi-0.8" PLATFORM=generic \
+    PLATFORM_RISCV_ISA=rv64imafdc_zicsr_zifencei \
+    CROSS_COMPILE="$CROSS_COMPILE" \
+    CC="${CROSS_COMPILE}gcc -std=gnu17" \
+    FW_PAYLOAD_PATH="$KERNEL_BIN" > "$BUILD/fw.log" 2>&1
+
+# --- 5. Wasm エミュレータ (pkg) ---
+if [ ! -f "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ] || \
+   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ]; then
+    sh "$WEB_DIR/build-wasm.sh"
+fi
+
+# --- 6. demo/ に一式を集める ---
+echo "build-demo: assemble demo/"
+rm -rf "$WEB_DIR/demo"
+mkdir -p "$WEB_DIR/demo/pkg" "$WEB_DIR/demo/xtermjs" \
+    "$WEB_DIR/demo/LICENSES"
+cp "$WEB_DIR/index.html" "$WEB_DIR/demo/index.html"
+cp "$FW_DIR/fw_payload.elf" "$WEB_DIR/demo/kosabaos.elf"
+cp "$BUILD/rootfs/rootfs.img" "$WEB_DIR/demo/rootfs.img"
+cp "$WEB_DIR/riscv-rust-fork.patch" "$WEB_DIR/demo/riscv-rust-fork.patch"
+cp "$BUILD/pkg-web/"* "$WEB_DIR/demo/pkg/"
+cp "$WEB_DIR/xtermjs/"* "$WEB_DIR/demo/xtermjs/"
+cp "$WEB_DIR/LICENSES/"* "$WEB_DIR/demo/LICENSES/"
+ls -l "$WEB_DIR/demo/kosabaos.elf" "$WEB_DIR/demo/rootfs.img"
+
+# --- 7. 起動確認 (Node ヘッドレス) ---
+# index.html の module スクリプト構文も見る
+# (8進エスケープで壊して公開した前例がある)
+python3 - "$WEB_DIR/demo/index.html" <<'EOF'
+import re, sys
+html = open(sys.argv[1]).read()
+m = re.search(r'<script type="module">(.*?)</script>', html, re.S)
+open('/tmp/demo-index-check.mjs', 'w').write(m.group(1))
+EOF
+node --check /tmp/demo-index-check.mjs
+echo "build-demo: index.html syntax OK"
+VERIFY_MATERIALS=$MATERIALS \
+    node "$WEB_DIR/node-test/verify-demo.js" "$EXPECT_HASH"
+
+echo "build-demo: done. 開き方:"
+echo "  cd $WEB_DIR/demo && python3 -m http.server 8000"
+echo "  ブラウザで http://localhost:8000/"
+
+# --- 8. 公開先へ写す (指定されたときだけ) ---
+if [ -n "$PUBLISH_DIR" ]; then
+    mkdir -p "$PUBLISH_DIR"
+    cp -R "$WEB_DIR/demo/." "$PUBLISH_DIR/"
+    echo "build-demo: copied to $PUBLISH_DIR"
+    echo "build-demo: commit/push は公開先リポジトリ側で手で行う"
+fi

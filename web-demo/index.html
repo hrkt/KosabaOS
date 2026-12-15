@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>KosabaOS on Wasm (riscv-rust)</title>
+<link rel="stylesheet" href="xtermjs/xterm.css">
+<script src="xtermjs/xterm.js"></script>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; }
+  header { padding: 8px 12px; font-size: 14px; }
+  #main { display: flex; flex-wrap: wrap; align-items: flex-start; }
+  #terminal { flex: 1 1 640px; height: calc(100vh - 44px); min-width: 320px; }
+  #screen-wrap { padding: 8px 12px; }
+  #screen-wrap figcaption { font-size: 12px; color: #999; padding-top: 4px; }
+  #screen { width: 640px; max-width: 100%; image-rendering: pixelated;
+            background: #000; border: 1px solid #444;
+            touch-action: none; cursor: crosshair; }
+</style>
+</head>
+<body>
+<header>KosabaOS (RISC-V) on WebAssembly — riscv-rust emulator + OpenSBI.
+  起動まで少し時間がかかります。プロンプト <code>nish&gt;</code> が出たら <code>help</code> や <code>ls</code> をどうぞ。
+  <code>uux wiki KosabaOS</code> で Wikipedia の要約をホストブリッジ経由で引けます。
+  <code>man wm</code> でコマンドの説明も読めます。
+  右の画面は LCD の絵で、<code>vt both</code> で端末画面、<code>wm</code> でデスクトップが見えます。
+  <code>paint</code> を起動すると、右の画面の上でマウスやタッチで絵が描けます (色は 1〜8 キー、q で終了)。</header>
+<div id="main">
+<div id="terminal"></div>
+<figure id="screen-wrap">
+<canvas id="screen" width="320" height="240"></canvas>
+<figcaption>KosabaOS display (320x240, virtual LCD)</figcaption>
+</figure>
+</div>
+<script type="module">
+import init, { WasmRiscv } from './pkg/riscv_emu_rust_wasm.js';
+
+const terminal = new Terminal({ cursorBlink: true, convertEol: true, cols: 100, rows: 32 });
+terminal.open(document.getElementById('terminal'));
+terminal.writeln('Loading KosabaOS...');
+
+await init();
+const resp = await fetch('kosabaos.elf');
+const elf = new Uint8Array(await resp.arrayBuffer());
+
+const riscv = WasmRiscv.new();
+riscv.setup_program(elf);
+
+// rootfs.img is the SD card: /usr (KOSABA on FAT) and man
+// live on it. The emulator has one virtio-blk disk, so this
+// image plays the SD role; without it the kernel falls back
+// to its embedded ramdisk and /usr stays empty.
+try {
+  const fsResp = await fetch('rootfs.img');
+  if (fsResp.ok) {
+    riscv.setup_filesystem(
+      new Uint8Array(await fsResp.arrayBuffer()));
+  }
+} catch (e) {
+  // No rootfs image: boot with the embedded ramdisk only.
+}
+
+const encoder = new TextEncoder();
+function sendInput(data) {
+  for (const b of encoder.encode(data)) riscv.put_input(b);
+}
+
+// Keyboard input is handled here, not by xterm's onData:
+// the bundled old xterm.js does not deliver key input on
+// Safari. One input path for every browser; xterm only
+// renders. IME composition text arrives via compositionend.
+document.getElementById('terminal').addEventListener('click',
+  () => terminal.focus());
+document.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  let data = null;
+  if (e.ctrlKey && e.key.length === 1) {
+    const c = e.key.toLowerCase().charCodeAt(0) - 96;
+    if (c >= 1 && c <= 26) data = String.fromCharCode(c);
+  } else if (e.key === 'Enter') data = '\r';
+  else if (e.key === 'Backspace') data = '\x7f';
+  else if (e.key === 'Tab') data = '\t';
+  else if (e.key === 'Escape') data = '\x1b';
+  else if (e.key === 'ArrowUp') data = '\x1b[A';
+  else if (e.key === 'ArrowDown') data = '\x1b[B';
+  else if (e.key === 'ArrowRight') data = '\x1b[C';
+  else if (e.key === 'ArrowLeft') data = '\x1b[D';
+  else if (e.key === 'Home') data = '\x1b[H';
+  else if (e.key === 'End') data = '\x1b[F';
+  else if (e.key === 'Delete') data = '\x1b[3~';
+  else if (e.key.length === 1 && !e.metaKey) data = e.key;
+  if (data !== null) {
+    e.preventDefault();
+    e.stopPropagation();
+    sendInput(data);
+  }
+}, true);
+document.addEventListener('compositionend', e => {
+  if (e.data) sendInput(e.data);
+}, true);
+document.addEventListener('paste', e => {
+  const text = e.clipboardData && e.clipboardData.getData('text');
+  if (text) {
+    e.preventDefault();
+    sendInput(text.replace(/\n/g, '\r'));
+  }
+}, true);
+
+const decoder = new TextDecoder();
+function drainOutput() {
+  const bytes = [];
+  for (;;) {
+    const b = riscv.get_output();
+    if (b === 0) break;
+    bytes.push(b);
+  }
+  if (bytes.length > 0) {
+    terminal.write(decoder.decode(new Uint8Array(bytes), { stream: true }));
+  }
+}
+
+// --- Host bridge (doc/host-bridge-design.md) ---
+// The guest writes a request line ("wiki <term>\n") to the
+// bridge device; we poll it between run slices, fetch on the
+// host side, and put the response back. Services are a
+// whitelist: arbitrary URLs are not fetched.
+let bridgeBuf = [];
+let bridgeBusy = false;
+
+function bridgeRespond(text) {
+  riscv.bridge_put_response(encoder.encode(text));
+  riscv.bridge_response_done();
+}
+
+function bridgeRespondOk(body) {
+  let bytes = encoder.encode(body);
+  const CAP = 64 * 1024;
+  if (bytes.length > CAP) {
+    // Truncate on a byte cap; decode/encode round-trip drops
+    // a split multi-byte character at the cut.
+    bytes = encoder.encode(decoder.decode(bytes.slice(0, CAP)));
+  }
+  riscv.bridge_put_response(encoder.encode(`OK ${bytes.length}\n`));
+  riscv.bridge_put_response(bytes);
+  riscv.bridge_response_done();
+}
+
+async function handleBridgeRequest(line) {
+  const sp = line.indexOf(' ');
+  const service = sp < 0 ? line : line.slice(0, sp);
+  const arg = sp < 0 ? '' : line.slice(sp + 1).trim();
+  try {
+    if (service === 'wiki') {
+      if (!arg) { bridgeRespond('ERR usage: wiki <term>\n'); return; }
+      const url = 'https://ja.wikipedia.org/w/api.php?action=query' +
+        '&prop=extracts&exintro=1&explaintext=1&redirects=1' +
+        '&format=json&formatversion=2&origin=*' +
+        '&titles=' + encodeURIComponent(arg);
+      const resp = await fetch(url,
+        { signal: AbortSignal.timeout(10000) });
+      if (!resp.ok) {
+        bridgeRespond(`ERR http ${resp.status}\n`);
+        return;
+      }
+      const data = await resp.json();
+      const page = data && data.query && data.query.pages &&
+        data.query.pages[0];
+      if (!page || page.missing || !page.extract) {
+        bridgeRespond(`ERR not found: ${arg}\n`);
+        return;
+      }
+      bridgeRespondOk(`${page.title}\n${page.extract}\n`);
+    } else {
+      bridgeRespond(`ERR unknown service: ${service}\n`);
+    }
+  } catch (e) {
+    if (e && e.name === 'TimeoutError') {
+      bridgeRespond('ERR timeout\n');
+    } else {
+      bridgeRespond('ERR fetch failed\n');
+    }
+  }
+}
+
+function pollBridge() {
+  const req = riscv.bridge_take_request();
+  if (req.length === 0) return;
+  for (const b of req) bridgeBuf.push(b);
+  const nl = bridgeBuf.indexOf(10); // '\n'
+  if (nl < 0 || bridgeBusy) return;
+  const line = decoder.decode(
+    new Uint8Array(bridgeBuf.slice(0, nl))).trim();
+  bridgeBuf = bridgeBuf.slice(nl + 1);
+  bridgeBusy = true;
+  handleBridgeRequest(line).finally(() => { bridgeBusy = false; });
+}
+
+// --- Virtual display (doc/wasm-display-design.md) ---
+// The guest draws the LCD picture (wm desktop, vtcon
+// terminal, clock strip) into a framebuffer device; we poll
+// its dirty flag between run slices, take the whole frame,
+// convert RGB565 to RGBA, and put it on the canvas. The
+// canvas is 320x240 internally and scaled up by CSS with
+// pixelated rendering so pixels stay sharp.
+const screenCanvas = document.getElementById('screen');
+const screenCtx = screenCanvas.getContext('2d');
+const screenImage = screenCtx.createImageData(320, 240);
+function pollDisplay() {
+  if (typeof riscv.display_dirty !== 'function') return;
+  if (!riscv.display_dirty()) return;
+  const frame = riscv.display_take_frame();
+  const px = screenImage.data;
+  for (let i = 0, j = 0; i + 1 < frame.length; i += 2, j += 4) {
+    const v = frame[i] | (frame[i + 1] << 8);
+    px[j] = ((v >> 11) & 31) * 255 / 31;
+    px[j + 1] = ((v >> 5) & 63) * 255 / 63;
+    px[j + 2] = (v & 31) * 255 / 31;
+    px[j + 3] = 255;
+  }
+  screenCtx.putImageData(screenImage, 0, 0);
+}
+
+// --- Mouse / touch input (doc/wasm-display-design.md 段4) ---
+// Pointer events on the canvas become mouse device frames
+// in the UART byte stream: 0xFF, buttons, dx, dy (signed
+// bytes). The guest kernel accumulates the relative motion
+// into an absolute position starting at the screen center
+// (160, 120), so we track the last guest position we sent
+// and ship only the difference, split into signed-byte
+// chunks. Button bits match HID (1 = left, 2 = right,
+// 4 = middle), which is also the DOM PointerEvent.buttons
+// layout. Keyboard input stays on the document keydown
+// handler above, so keys reach the guest while painting;
+// we just hand focus back to the terminal on press.
+let lastGuest = { x: 160, y: 120 };
+let guestButtons = 0;
+function sendMouseFrame(buttons, dx, dy) {
+  riscv.put_input(0xff);
+  riscv.put_input(buttons & 0xff);
+  riscv.put_input(dx & 0xff);
+  riscv.put_input(dy & 0xff);
+}
+function guestPos(e) {
+  const rect = screenCanvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left) * 320 / rect.width);
+  const y = Math.floor((e.clientY - rect.top) * 240 / rect.height);
+  return {
+    x: Math.max(0, Math.min(319, x)),
+    y: Math.max(0, Math.min(239, y)),
+  };
+}
+function sendPointer(pos, buttons) {
+  let dx = pos.x - lastGuest.x;
+  let dy = pos.y - lastGuest.y;
+  // Move with the old button state first, then report the
+  // button change at the final position.
+  while (dx !== 0 || dy !== 0) {
+    const cx = Math.max(-127, Math.min(127, dx));
+    const cy = Math.max(-127, Math.min(127, dy));
+    sendMouseFrame(guestButtons, cx, cy);
+    dx -= cx;
+    dy -= cy;
+  }
+  lastGuest = pos;
+  if (buttons !== guestButtons) {
+    guestButtons = buttons;
+    sendMouseFrame(guestButtons, 0, 0);
+  }
+}
+screenCanvas.addEventListener('pointermove', e => {
+  sendPointer(guestPos(e), e.buttons & 7);
+});
+screenCanvas.addEventListener('pointerdown', e => {
+  screenCanvas.setPointerCapture(e.pointerId);
+  sendPointer(guestPos(e), e.buttons & 7);
+  terminal.focus();
+  e.preventDefault();
+});
+screenCanvas.addEventListener('pointerup', e => {
+  sendPointer(guestPos(e), e.buttons & 7);
+});
+screenCanvas.addEventListener('pointercancel', e => {
+  sendPointer(guestPos(e), 0);
+});
+screenCanvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// Run the emulator in time slices so the page stays responsive.
+function runSlice() {
+  const start = performance.now();
+  while (performance.now() - start < 12) {
+    riscv.run_cycles(200000);
+    drainOutput();
+    pollBridge();
+    pollDisplay();
+  }
+  setTimeout(runSlice, 0);
+}
+runSlice();
+terminal.focus();
+</script>
+</body>
+</html>

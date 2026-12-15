@@ -1,0 +1,7 @@
+# 生成物と外部依存は入れない。build-demo.sh で作り直せる
+/demo/
+/.build/
+/.deps/
+/node-test/pkg/
+/node-test/verify-log.txt
+*.log

@@ -1,0 +1,143 @@
+// verify-demo.js -- デモ更新後の起動確認 (Node ヘッドレス)。
+//
+// demo/kosabaos.elf を Wasm エミュレータで起動し、
+//   - ブートログの version: 行が期待ハッシュと一致
+//   - ls / に hello.txt と bin/ sbin/ test/ dev/ sd/ がある
+//   - ls /bin に uname* / uux* / paint* がある (実行ビットの * 印)
+//   - 素材がある場合 (VERIFY_MATERIALS に fnv / ikesu) は
+//     fnv* / ikesu* と fnv hello.txt の既知値も見る
+//     (素材不足で埋め込みプログラムが減っていないか)
+//   - 裸の uname が同じバージョンを出す
+//   - 裸の fnv hello.txt が既知の値を出す
+//   - rootfs.img を SD 役で付け、ls /usr/bin に man* / wm* が
+//     小文字で並び、man wm でページが出て、無い名前は
+//     man: no manual entry になる
+// を確認する。使い方: node verify-demo.js [期待ハッシュ]
+const fs = require('fs');
+const path = require('path');
+const { WasmRiscv } = require('./pkg/riscv_emu_rust_wasm.js');
+
+const expected = process.argv[2] || '';
+const materials = (process.env.VERIFY_MATERIALS || '').split(',');
+const elf = fs.readFileSync(
+  path.join(__dirname, '..', 'demo', 'kosabaos.elf'));
+const riscv = WasmRiscv.new();
+riscv.setup_program(new Uint8Array(elf));
+// rootfs.img が SD 役 (index.html と同じ付け方)。
+// 無ければ /usr と man の確認が FAIL になるのが正しい
+const rootfsPath = path.join(__dirname, '..', 'demo', 'rootfs.img');
+if (fs.existsSync(rootfsPath)) {
+  riscv.setup_filesystem(
+    new Uint8Array(fs.readFileSync(rootfsPath)));
+}
+
+let out = '';
+function drain() {
+  let s = '';
+  for (;;) {
+    const b = riscv.get_output();
+    if (b === 0) break;
+    s += String.fromCharCode(b);
+  }
+  out += s;
+  return s;
+}
+function prompts() {
+  return (out.match(/nish> /g) || []).length;
+}
+
+// プロンプトが増えるまで (または条件を満たすまで) 回す
+function runUntil(cond, deadlineMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < deadlineMs) {
+    riscv.run_cycles(1000000);
+    drain();
+    if (cond()) return true;
+  }
+  return cond();
+}
+function send(cmd) {
+  const before = prompts();
+  for (const ch of cmd + '\r') riscv.put_input(ch.charCodeAt(0));
+  // コマンド実行後の新しいプロンプトを待つ
+  return runUntil(() => prompts() > before, 60000);
+}
+
+const checks = [];
+function check(name, ok, detail) {
+  checks.push([name, ok]);
+  console.log((ok ? 'ok   ' : 'FAIL ') + name +
+    (detail ? ' -- ' + detail : ''));
+}
+
+// 起動: プロンプトまで待ってから打つ
+// (getty が常駐ジョブの初期化を待つので、プロンプト自体が
+// 起動完了の印になる。静かな起動 main 4133b62 以降、
+// clock/vtcon/getty の開始行はコンソールに出ず dmesg 側に残る)
+const booted = runUntil(() => prompts() >= 1, 120000);
+check('boot to nish prompt', booted);
+check('quiet boot (no resident start lines on console)',
+  !out.includes('vtcon: start') && !out.includes('clock: start') &&
+  !out.includes('getty: start'));
+
+const vm = out.match(/version: KosabaOS (\S+)/);
+check('boot version line', !!vm, vm && vm[0]);
+if (expected) {
+  check('version matches main ' + expected,
+    !!vm && vm[1] === expected, vm && vm[1]);
+}
+check('host bridge present',
+  out.includes('bridge: host bridge present'));
+
+send('ls /');
+for (const name of ['hello.txt', 'bin/', 'sbin/',
+                    'test/', 'dev/', 'sd/', 'usr/']) {
+  check('ls / has ' + name, out.includes(name));
+}
+
+send('ls /bin');
+const binNames = ['uname*', 'uux*', 'paint*'];
+if (materials.includes('fnv')) binNames.push('fnv*');
+if (materials.includes('ikesu')) binNames.push('ikesu*');
+for (const name of binNames) {
+  check('ls /bin has ' + name, out.includes(name));
+}
+
+send('uname');
+const um = out.match(/KosabaOS ([0-9a-f]{7}(?:-dirty)?|unknown)\r?\n/g);
+check('uname output', !!um && um.length >= 1,
+  um && um[um.length - 1].trim());
+if (expected) {
+  check('uname matches main ' + expected,
+    !!um && um[um.length - 1].includes(expected));
+}
+
+if (materials.includes('fnv')) {
+  send('fnv hello.txt');
+  check('fnv hello.txt',
+    out.includes('fnv=fd855bfc24090793 size=82 hello.txt'));
+}
+
+send('ls /usr/bin');
+for (const name of ['man*', 'wm*']) {
+  check('ls /usr/bin has ' + name, out.includes(name));
+}
+
+send('man wm');
+check('man wm page',
+  out.includes('wm - window manager'));
+
+send('man paint');
+check('man paint page',
+  out.includes('paint - simple drawing'));
+
+send('man nosuchpage');
+check('man error for missing page',
+  out.includes('man: no manual entry for nosuchpage'));
+
+fs.writeFileSync(path.join(__dirname, 'verify-log.txt'), out);
+const failed = checks.filter(c => !c[1]).length;
+console.log(failed === 0
+  ? 'verify-demo: ALL PASS (' + checks.length + ' checks)'
+  : 'verify-demo: ' + failed + ' FAIL');
+process.exit(failed === 0 ? 0 : 1);
