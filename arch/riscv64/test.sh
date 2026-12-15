@@ -2657,20 +2657,26 @@ wait man*
 wait wm*
 wait nish>
 send ls /usr/share/man\n
-wait fnv.txt
-wait wm.txt
+wait fnv.md
+wait wm.md
 wait nish>
 send man wm\n
 wait wm - window manager
-wait SYNOPSIS
+wait ## Synopsis
 wait nish>
 send man nosuchpage\n
 wait man: no manual entry for nosuchpage
 wait nish>
-send cat /usr/share/man/WM.TXT\n
+send write /usr/share/man/oldpage.txt old-txt-page\n
+wait wrote /usr/share/man/oldpage.txt
+wait nish>
+send man oldpage\n
+wait old-txt-page
+wait nish>
+send cat /usr/share/man/WM.MD\n
 wait wm - window manager
 wait nish>
-send cat /sd/KOSABA/share/man/wm.txt\n
+send cat /sd/KOSABA/share/man/wm.md\n
 wait wm - window manager
 wait nish>
 send /usr/bin/WM.ELF once\n
@@ -2704,15 +2710,15 @@ wait nish>
 send /usr/bin/uname\n
 wait cannot start
 wait nish>
-send rm /usr/share/man/fnv.txt\n
-wait removed /usr/share/man/fnv.txt
+send rm /usr/share/man/fnv.md\n
+wait removed /usr/share/man/fnv.md
 wait nish>
-send cat /usr/share/man/FNV.TXT\n
+send cat /usr/share/man/FNV.MD\n
 wait cat: no such file
 wait nish>
 send ls /usr/share/man\n
-wait man.txt
-wait wm.txt
+wait man.md
+wait wm.md
 wait nish>
 send echo bo-done\n
 wait bo-done
@@ -2728,16 +2734,16 @@ check_order "$out1" "hello.txt" "dev/" "sd/" "usr/" \
     "bo-nodisk" "[kernel] back from user program" || rc=1
 # wm ページの見出しは man / 別名 cat / /sd 経由 cat の 3 回
 [ "$(echo "$out2" | grep -c "wm - window manager")" -eq 3 ] || rc=1
-# ls の fnv.txt 行は削除前の 1 回だけ
+# ls の fnv.md 行は削除前の 1 回だけ
 # (削除後の ls には出ない。LFN 項も一緒に消える)
-[ "$(echo "$out2" | grep -c "^  fnv.txt$")" -eq 1 ] || rc=1
+[ "$(echo "$out2" | grep -c "^  fnv.md$")" -eq 1 ] || rc=1
 check_order "$out2" "usr/" "MANIFEST.TXT" "bin/" "man*" \
     "wm*" "wm - window manager" \
-    "man: no manual entry for nosuchpage" \
+    "man: no manual entry for nosuchpage" "old-txt-page" \
     "wm: desktop drawn" "redir-out" "/usr/bin" \
     "mkdir: cannot create" "rm: cannot remove" \
     "wrote /usr/bin/uname" "KosabaOS" "cannot start" \
-    "removed /usr/share/man/fnv.txt" "cat: no such file" \
+    "removed /usr/share/man/fnv.md" "cat: no such file" \
     "bo-done" "[kernel] back from user program" || rc=1
 report "BO rootfs stage 1 (mount + LFN + man)" $rc
 fi
