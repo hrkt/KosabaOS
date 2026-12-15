@@ -220,9 +220,15 @@ def main():
             f.write(data)
     os.makedirs(os.path.join(tree_dir, "KOSABA", "share", "man"),
                 exist_ok=True)
+    # 設定の置き場 ETC/ (/etc の基点、doc/namespace-design.md)。
+    # 設定は配布物ではないので MANIFEST の対象外で、空の
+    # ディレクトリだけ用意する (無いと目印ファイルの書き込みが
+    # 親不在で失敗するため)
+    os.makedirs(os.path.join(tree_dir, "ETC"), exist_ok=True)
 
     # イメージ (LFN = 論理名、別名は alias_of と同じ割り当て)
-    entries = [("KOSABA/share/man", None, False)]
+    entries = [("KOSABA/share/man", None, False),
+               ("ETC", None, False)]
     entries += [("KOSABA/" + logical, data, executable)
                 for logical, data, executable in all_files]
     total = args.size_mib * 1024 * 1024 // make_sd_image.SECTOR

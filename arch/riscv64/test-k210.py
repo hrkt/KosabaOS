@@ -170,21 +170,21 @@ def main():
     ok = command("cat memo.txt", "cat: no such file") and ok
     report("K5 write + cat + rm", ok)
 
-    print("== scenario K7: /sd failure is graceful ==")
+    print("== scenario K7: /mnt/sd failure is graceful ==")
     # 存在しない名前では、ハングもクラッシュもせず
     # 「無し」で返り、シェルが生き続けること
     # (SD が読めない状態でも同じ経路で -1 になる)
-    ok = command("cat /sd/NOSUCH.TXT", "cat: no such file")
+    ok = command("cat /mnt/sd/NOSUCH.TXT", "cat: no such file")
     ok = command("ls /bin", "nish\\*") and ok
-    report("K7 /sd failure keeps the shell alive", ok)
+    report("K7 /mnt/sd failure keeps the shell alive", ok)
 
     print("== scenario K8: fs stage 4 (directories + cwd) ==")
     # 実カードのルート一覧 (DCIM / MISC / BOOT.PY) が
-    # ls /sd で出ること、/sd へ cd して相対パスで
+    # ls /mnt/sd で出ること、/mnt/sd へ cd して相対パスで
     # BOOT.PY が読めること、RAM 側の mkdir / cd / pwd
-    ok = command("ls /sd", "BOOT\\.PY")
-    ok = command("ls /sd", "DCIM") and ok
-    ok = command("cd /sd", "nish>") and ok
+    ok = command("ls /mnt/sd", "BOOT\\.PY")
+    ok = command("ls /mnt/sd", "DCIM") and ok
+    ok = command("cd /mnt/sd", "nish>") and ok
     ok = command("cat BOOT.PY", "fpioa_manager") and ok
     ok = command("cd /", "nish>") and ok
     ok = command("mkdir hw4", "created hw4") and ok
@@ -192,7 +192,7 @@ def main():
     ok = command("pwd", "/hw4") and ok
     ok = command("cd /", "nish>") and ok
     ok = command("rmdir hw4", "removed hw4") and ok
-    report("K8 fs stage 4 (ls /sd, cd, relative cat)", ok)
+    report("K8 fs stage 4 (ls /mnt/sd, cd, relative cat)", ok)
 
     print("== scenario K9: exec multilevel (chain) ==")
     # 実機でも多段 exec が動くこと: chain.elf が 3 段まで自分を
@@ -312,42 +312,42 @@ def main():
     report("K14 FP smoke (float/double ops on K210)", ok)
 
     print("== scenario K15: SD write ==")
-    # /sd への書き込み対応の実機確認 (doc/sd-write-design.md
+    # /mnt/sd への書き込み対応の実機確認 (doc/sd-write-design.md
     # 段4)。カードは中身を退避済みのカメラカードで、触るのは
     # テストファイルの作成と削除だけ (既存ファイルは変更
     # しない)。書き込みの前後で既存の BOOT.PY が無傷に
     # 読めることもあわせて見る。Nish には K14 の流れで
     # 入ったままの状態から始める
-    ok = command("write /sd/K15TEST.TXT k210-sd-write",
-                 "wrote /sd/K15TEST\\.TXT")
-    ok = command("cat /sd/K15TEST.TXT", "k210-sd-write") and ok
-    ok = command("cat /sd/BOOT.PY", "fpioa_manager") and ok
-    ok = command("rm /sd/K15TEST.TXT",
-                 "removed /sd/K15TEST\\.TXT") and ok
-    ok = command("cat /sd/K15TEST.TXT", "cat: no such file") and ok
+    ok = command("write /mnt/sd/K15TEST.TXT k210-sd-write",
+                 "wrote /mnt/sd/K15TEST\\.TXT")
+    ok = command("cat /mnt/sd/K15TEST.TXT", "k210-sd-write") and ok
+    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("rm /mnt/sd/K15TEST.TXT",
+                 "removed /mnt/sd/K15TEST\\.TXT") and ok
+    ok = command("cat /mnt/sd/K15TEST.TXT", "cat: no such file") and ok
     report("K15 SD write (create/write/read-back/unlink, "
            "existing files intact)", ok)
 
     print("== scenario K20: SD exec ==")
-    # /sd 上の ELF の実行の実機確認 (doc/sd-exec-design.md)。
+    # /mnt/sd 上の ELF の実行の実機確認 (doc/sd-exec-design.md)。
     # K19 は sd-rmdir ブランチが使用済みのため K20。
-    # copy.elf で RAM FS の uprog.elf を /sd へ運び (Nish の
+    # copy.elf で RAM FS の uprog.elf を /mnt/sd へ運び (Nish の
     # write はテキスト前提でバイナリに使えない)、それを
     # run して挨拶と終了ステータス 7 ('e' キー) まで見る。
     # 終わったらコピーは消し、BOOT.PY が無傷なことも見る
-    ok = command("run copy.elf /sbin/uprog /sd/UPROG.ELF",
+    ok = command("run copy.elf /sbin/uprog /mnt/sd/UPROG.ELF",
                  "copied")
     cur = log_total()
-    send_chunked("run /sd/UPROG.ELF")
+    send_chunked("run /mnt/sd/UPROG.ELF")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("hello from user mode!", 15000, cursor=cur) and ok
     cur = log_total()
     send_chunked("e")
     ok = expect("run: exit status 7", 10000, cursor=cur) and ok
-    ok = command("rm /sd/UPROG.ELF",
-                 "removed /sd/UPROG\\.ELF") and ok
-    ok = command("cat /sd/BOOT.PY", "fpioa_manager") and ok
-    report("K20 SD exec (copy to /sd, run, exit status 7)", ok)
+    ok = command("rm /mnt/sd/UPROG.ELF",
+                 "removed /mnt/sd/UPROG\\.ELF") and ok
+    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    report("K20 SD exec (copy to /mnt/sd, run, exit status 7)", ok)
 
     print("== scenario K16: clock task (scheduler stage 2) ==")
     # スケジューラ段2 (doc/scheduler-plan.md): 時計タスクが
@@ -426,21 +426,21 @@ def main():
     report("K18 gfx windows (drawing + window lifecycle via dmesg)",
            ok)
     print("== scenario K19: SD rmdir ==")
-    # /sd の rmdir 対応の実機確認 (doc/sd-write-design.md 追補)。
+    # /mnt/sd の rmdir 対応の実機確認 (doc/sd-write-design.md 追補)。
     # K18 は gfx-windows ブランチが使用済みのため K19 から。
     # K15 と同じく、触るのはテスト用ディレクトリの作成と
     # 削除だけ (既存ファイルは変更しない)。中にファイルが
     # ある間は rmdir が断られ、消せば通ること。前後で
     # BOOT.PY が無傷に読めることも見る
-    ok = command("mkdir /sd/K19DIR", "created /sd/K19DIR")
-    ok = command("write /sd/K19DIR/F.TXT k19",
-                 "wrote /sd/K19DIR/F\\.TXT") and ok
-    ok = command("rmdir /sd/K19DIR", "rmdir: cannot remove") and ok
-    ok = command("rm /sd/K19DIR/F.TXT",
-                 "removed /sd/K19DIR/F\\.TXT") and ok
-    ok = command("rmdir /sd/K19DIR", "removed /sd/K19DIR") and ok
-    ok = command("cat /sd/K19DIR/F.TXT", "cat: no such file") and ok
-    ok = command("cat /sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("mkdir /mnt/sd/K19DIR", "created /mnt/sd/K19DIR")
+    ok = command("write /mnt/sd/K19DIR/F.TXT k19",
+                 "wrote /mnt/sd/K19DIR/F\\.TXT") and ok
+    ok = command("rmdir /mnt/sd/K19DIR", "rmdir: cannot remove") and ok
+    ok = command("rm /mnt/sd/K19DIR/F.TXT",
+                 "removed /mnt/sd/K19DIR/F\\.TXT") and ok
+    ok = command("rmdir /mnt/sd/K19DIR", "removed /mnt/sd/K19DIR") and ok
+    ok = command("cat /mnt/sd/K19DIR/F.TXT", "cat: no such file") and ok
+    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K19 SD rmdir (mkdir / non-empty refused / unlink / "
            "rmdir, existing files intact)", ok)
 
@@ -461,7 +461,7 @@ def main():
 
     print("== scenario K22: nami player (wav playback) ==")
     # nami (音声ファイル再生プレーヤー、doc/nami-design.md)
-    # の実機確認。wavgen.elf で /sd にテスト WAV を作り
+    # の実機確認。wavgen.elf で /mnt/sd にテスト WAV を作り
     # (申告 samples / fnv をシリアルから拾う)、nami で
     # 再生して、dmesg の "audio: close" 行と I2S の
     # frames 行が申告と一致することを見る。エラー系
@@ -472,7 +472,7 @@ def main():
     # 待ちは長めに取る。素材 (IwaC 製 nami) が埋め込まれて
     # いる前提 (開発環境の標準ビルド)
     cur = log_total()
-    send_chunked("run /test/wavgen.elf /sd/TEST.WAV")
+    send_chunked("run /test/wavgen.elf /mnt/sd/TEST.WAV")
     call_tool("serial_send", {"text": "", "newline": True})
     ok = expect("wavgen: done", 90000, cursor=cur)
     samples = fnv = None
@@ -487,26 +487,26 @@ def main():
         else:
             ok = False
     if samples is not None:
-        ok = command("run nami /sd/TEST.WAV", "nami: done",
+        ok = command("run nami /mnt/sd/TEST.WAV", "nami: done",
                      60000) and ok
         ok = command("dmesg",
                      f"audio: close rate=44100 channels=1 "
                      f"samples={samples} fnv={fnv}") and ok
         ok = command("dmesg",
                      f"audio: i2s frames={samples}") and ok
-        ok = command("run nami /sd/NOPE.WAV",
+        ok = command("run nami /mnt/sd/NOPE.WAV",
                      "run: exit status 1") and ok
-        ok = command("run nami /sd/BOOT.PY",
+        ok = command("run nami /mnt/sd/BOOT.PY",
                      "run: exit status 4") and ok
-        ok = command("write /sd/FAKE.MP3 ID3-notreal",
-                     "wrote /sd/FAKE\\.MP3") and ok
-        ok = command("run nami /sd/FAKE.MP3",
+        ok = command("write /mnt/sd/FAKE.MP3 ID3-notreal",
+                     "wrote /mnt/sd/FAKE\\.MP3") and ok
+        ok = command("run nami /mnt/sd/FAKE.MP3",
                      "run: exit status 3") and ok
-        ok = command("rm /sd/TEST.WAV",
-                     "removed /sd/TEST\\.WAV") and ok
-        ok = command("rm /sd/FAKE.MP3",
-                     "removed /sd/FAKE\\.MP3") and ok
-    ok = command("cat /sd/BOOT.PY", "fpioa_manager") and ok
+        ok = command("rm /mnt/sd/TEST.WAV",
+                     "removed /mnt/sd/TEST\\.WAV") and ok
+        ok = command("rm /mnt/sd/FAKE.MP3",
+                     "removed /mnt/sd/FAKE\\.MP3") and ok
+    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K22 nami player (wavgen -> nami, fnv via dmesg, "
            "error statuses)", ok)
 

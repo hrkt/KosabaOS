@@ -4,9 +4,9 @@
  * カーネルが最初に起こすユーザープログラム。仕事は 2 つ:
  *   1. スタートアップ: 常駐プログラム (時計 clock と
  *      LCD 側の端末 vtcon) をジョブとして起こす (決定 5)。
- *      あわせて、SD に /sd/VTFRONT があればセッションの出力
+ *      あわせて、SD に /etc/VTFRONT があればセッションの出力
  *      先を最初から「両方」にして、液晶を前面として Nish を
- *      起こす (VT 週末版 W3)。SD に /sd/OLEDCON があれば
+ *      起こす (VT 週末版 W3)。SD に /etc/OLEDCON があれば
  *      vtcon の代わりに oledcon を起こし、同じく行き先を
  *      「両方」にして OLED を前面とする (キューを drain する
  *      常駐は 1 つだけ、という約束のため)。行き先が両方ならシリアルも
@@ -86,10 +86,10 @@ void _start(void)
 
     log_("getty: start\n");
     /* コンソールのキューを drain する常駐は 1 つだけ。
-     * /sd/OLEDCON があれば OLED 側 (oledcon) を、
+     * /etc/OLEDCON があれば OLED 側 (oledcon) を、
      * 無ければ LCD 側 (vtcon) を起こす */
     {
-        long fd = syscall3(SYS_OPEN, (long)"/sd/OLEDCON", 0, 0);
+        long fd = syscall3(SYS_OPEN, (long)"/etc/OLEDCON", 0, 0);
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
             oled_front = 1;
@@ -101,17 +101,17 @@ void _start(void)
         syscall3(SYS_JOB_RUN, (long)"/sbin/oledcon",
                  (long)"oledcon", 0);
         syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
-        log_("getty: oled front (/sd/OLEDCON)\n");
+        log_("getty: oled front (/etc/OLEDCON)\n");
     } else {
         syscall3(SYS_JOB_RUN, (long)"/sbin/vtcon",
                  (long)"vtcon", 0);
         /* W3: マーカーがあれば液晶を前面にしてから
          * Nish を起こす */
-        long fd = syscall3(SYS_OPEN, (long)"/sd/VTFRONT", 0, 0);
+        long fd = syscall3(SYS_OPEN, (long)"/etc/VTFRONT", 0, 0);
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
             syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
-            log_("getty: lcd front (/sd/VTFRONT)\n");
+            log_("getty: lcd front (/etc/VTFRONT)\n");
         }
     }
     /* 常駐ジョブの初期化 (帯の窓の確保、見回りの開始) が

@@ -13,6 +13,7 @@ virt の RAM ブロックデバイス (boards/virt/ramdisk.c) が
                  末尾に SD-END-MARKER の行がある
   SUB/           サブディレクトリ
   SUB/INNER.TXT  中に SD-INNER-MARKER の行がある
+  ETC/           設定の置き場 (/etc の基点、空)
 
 追加の引数 `名前=ホストパス` を渡すと、そのホストファイル
 をルートにその名前 (8.3) で置く。SD からの exec の検証で
@@ -128,10 +129,20 @@ def build(extras=()):
     ])
     write_chain(sub_cluster, sub_entries)
 
+    # ETC/ (設定の置き場、/etc の基点。目印ファイルの
+    # 書き込み先として空のディレクトリを用意する)
+    etc_cluster = alloc_chain(64)
+    etc_entries = b"".join([
+        dir_entry(b".          ", 0x10, etc_cluster, 0),
+        dir_entry(b"..         ", 0x10, 0, 0),
+    ])
+    write_chain(etc_cluster, etc_entries)
+
     # 追加ファイル (名前=ホストパス) をルートへ
     root_list = [
         dir_entry(b"HELLO   TXT", 0x20, hello_cluster, len(hello)),
         dir_entry(b"SUB        ", 0x10, sub_cluster, 0),
+        dir_entry(b"ETC        ", 0x10, etc_cluster, 0),
     ]
     for name, data in extras:
         c = alloc_chain(len(data))

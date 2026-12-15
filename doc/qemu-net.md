@@ -48,7 +48,7 @@ OS は動き続けていて、つなぎ直せば続きから触れる
 | KOSABA_BIND | tailscale の IPv4、無ければ 127.0.0.1 | 待ち受けアドレス |
 | KOSABA_STATE | ~/.kosaba-qemu | pidfile とシリアルログの置き場 |
 | KOSABA_TELNET | 0 | 1 で telnet モード (既定は raw) |
-| KOSABA_SD | $KOSABA_STATE/sd.img | /sd として見せるイメージファイル (virtio-blk)。none で無効 |
+| KOSABA_SD | $KOSABA_STATE/sd.img | /mnt/sd として見せるイメージファイル (virtio-blk)。none で無効 |
 
 シリアルの流れは `$KOSABA_STATE/serial.log` にも
 残る (接続していない間の出力も含む)。
@@ -71,13 +71,13 @@ OS は動き続けていて、つなぎ直せば続きから触れる
 
 - **virt の制限**: 音・LCD / OLED は無いので、
   実機でしか確かめられないことは実機の仕事の
-  まま。/sd は virtio-blk 経由でホスト側のイメー
+  まま。/mnt/sd は virtio-blk 経由でホスト側のイメー
   ジファイルがそのまま見える (既定は
   $KOSABA_STATE/sd.img、無ければ空の FAT イメー
   ジを作る)。ファイルの出し入れはホスト側で
-  でき、書いた内容は再起動しても残る。/sd を
+  でき、書いた内容は再起動しても残る。/mnt/sd を
   使わないとき (KOSABA_SD=none) は、カーネル
-  内蔵の RAM イメージが /sd になる。
+  内蔵の RAM イメージが /mnt/sd になる。
 - **認証は無い**: つながれば Nish が触れる。既定
   では Tailscale のアドレスか localhost にだけ
   bind するので、その外へは出ない。0.0.0.0 を

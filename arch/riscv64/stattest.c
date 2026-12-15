@@ -8,7 +8,7 @@
  *     書き込み中の FAT ファイルで fstat とパス版 stat の
  *     大きさが仕様どおりずれることを確かめる。
  *     rootfs が付いていれば (/usr/bin/wm が見えれば) FAT の
- *     大きさ・更新時刻と、/usr 経由と /sd 経由の同一性
+ *     大きさ・更新時刻と、/usr 経由と /mnt/sd 経由の同一性
  *     (デバイス番号と inode 相当) も確かめて
  *     "stattest fat ok" を出す。全部通れば "stattest ok"。
  *
@@ -127,12 +127,24 @@ void _start(int argc, char **argv)
     check(stat_path("/dev", &st) == 0 &&
               (st.mode & S_IFMT) == S_IFDIR,
           "stat /dev point");
-    check(stat_path("/sd", &st) == 0 &&
+    check(stat_path("/mnt/sd", &st) == 0 &&
               (st.mode & S_IFMT) == S_IFDIR,
-          "stat /sd point");
+          "stat /mnt/sd point");
     check(stat_path("/usr", &st) == 0 &&
               (st.mode & S_IFMT) == S_IFDIR,
           "stat /usr point");
+    check(stat_path("/etc", &st) == 0 &&
+              (st.mode & S_IFMT) == S_IFDIR,
+          "stat /etc point");
+    check(stat_path("/mnt", &st) == 0 &&
+              (st.mode & S_IFMT) == S_IFDIR && st.dev == 1,
+          "stat /mnt trunk");
+    check(stat_path("/tmp", &st) == 0 &&
+              (st.mode & S_IFMT) == S_IFDIR &&
+              (st.mode & 0777) == 0777,
+          "stat /tmp trunk");
+    /* 旧入口 /sd は無い (移行期間 0 で付け替えた) */
+    check(stat_path("/sd", &st) == -1, "stat /sd gone");
 
     /* /dev のデバイスと標準 fd */
     check(stat_path("/dev/null", &st) == 0 &&
@@ -173,25 +185,25 @@ void _start(int argc, char **argv)
 
     /* 書き込み中の FAT ファイル: fstat は現在の大きさ、
      * パス版は目録項の古い大きさ (close で書き戻る) */
-    syscall3(SYS_UNLINK, (long)"/sd/STAT.TXT", 0, 0);
-    fd = syscall3(SYS_CREATE, (long)"/sd/STAT.TXT", 0, 0);
-    check(fd >= 3, "create /sd/STAT.TXT");
+    syscall3(SYS_UNLINK, (long)"/mnt/sd/STAT.TXT", 0, 0);
+    fd = syscall3(SYS_CREATE, (long)"/mnt/sd/STAT.TXT", 0, 0);
+    check(fd >= 3, "create /mnt/sd/STAT.TXT");
     if (fd >= 3) {
         check(syscall3(SYS_WRITE, fd, (long)"0123456789", 10) == 10,
               "write STAT.TXT");
         check(syscall3(SYS_FSTAT, fd, (long)&st, 0) == 0 &&
                   st.file_size == 10 && st.dev == 3,
               "fstat fat current size");
-        check(stat_path("/sd/STAT.TXT", &st2) == 0 &&
+        check(stat_path("/mnt/sd/STAT.TXT", &st2) == 0 &&
                   st2.file_size == 0,
               "stat fat stale size while writing");
         check(st.ino == st2.ino && st.dev == st2.dev,
               "fat ino matches path/fd");
         syscall3(SYS_CLOSE, fd, 0, 0);
-        check(stat_path("/sd/STAT.TXT", &st2) == 0 &&
+        check(stat_path("/mnt/sd/STAT.TXT", &st2) == 0 &&
                   st2.file_size == 10,
               "stat fat size after close");
-        syscall3(SYS_UNLINK, (long)"/sd/STAT.TXT", 0, 0);
+        syscall3(SYS_UNLINK, (long)"/mnt/sd/STAT.TXT", 0, 0);
     }
 
     /* rootfs が付いていれば FAT の詳細も確かめる */
@@ -202,17 +214,21 @@ void _start(int argc, char **argv)
         check(st.dev == 3 && st.ino != 0, "wm dev/ino");
         check((st.flags & 1) != 0 && st.mtime > 0,
               "wm mtime valid");
-        check(stat_path("/sd/KOSABA/bin/wm", &st2) == 0 &&
+        check(stat_path("/mnt/sd/KOSABA/bin/wm", &st2) == 0 &&
                   st2.dev == st.dev && st2.ino == st.ino &&
                   st2.file_size == st.file_size,
-              "wm identity /usr vs /sd");
+              "wm identity /usr vs /mnt/sd");
         check(stat_path("/usr/bin/WM.ELF", &st2) == 0 &&
                   st2.ino == st.ino,
               "wm identity alias");
         check(stat_path("/usr", &st) == 0 &&
-                  stat_path("/sd/KOSABA", &st2) == 0 &&
+                  stat_path("/mnt/sd/KOSABA", &st2) == 0 &&
                   st.dev == st2.dev && st.ino == st2.ino,
               "usr point identity");
+        check(stat_path("/etc", &st) == 0 &&
+                  stat_path("/mnt/sd/ETC", &st2) == 0 &&
+                  st.dev == st2.dev && st.ino == st2.ino,
+              "etc point identity");
         if (fails == 0) {
             write_str("stattest fat ok\n");
         }

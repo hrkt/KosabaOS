@@ -2,7 +2,7 @@
 //
 // demo/kosabaos.elf を Wasm エミュレータで起動し、
 //   - ブートログの version: 行が期待ハッシュと一致
-//   - ls / に hello.txt と bin/ sbin/ test/ dev/ sd/ がある
+//   - ls / に hello.txt と bin/ sbin/ test/ mnt/ tmp/ dev/ etc/ usr/ がある
 //   - ls /bin に uname* / uux* / paint* がある (実行ビットの * 印)
 //   - 素材がある場合 (VERIFY_MATERIALS に fnv / ikesu) は
 //     fnv* / ikesu* と fnv hello.txt の既知値も見る
@@ -91,7 +91,7 @@ check('host bridge present',
 
 send('ls /');
 for (const name of ['hello.txt', 'bin/', 'sbin/',
-                    'test/', 'dev/', 'sd/', 'usr/']) {
+                    'test/', 'mnt/', 'tmp/', 'dev/', 'etc/', 'usr/']) {
   check('ls / has ' + name, out.includes(name));
 }
 

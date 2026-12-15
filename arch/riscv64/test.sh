@@ -370,13 +370,13 @@ drive test-l.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send cat /sd/HELLO.TXT\n
+send cat /mnt/sd/HELLO.TXT\n
 wait SD-END-MARKER
 wait nish>
-send cat /sd/SUB/INNER.TXT\n
+send cat /mnt/sd/SUB/INNER.TXT\n
 wait SD-INNER-MARKER
 wait nish>
-send cat /sd/NOPE.TXT\n
+send cat /mnt/sd/NOPE.TXT\n
 wait cat: no such file
 wait nish>
 send exit\n
@@ -458,10 +458,10 @@ wait nish>
 send ls\n
 wait work/
 wait nish>
-send ls /sd\n
+send ls /mnt/sd\n
 wait SUB/
 wait nish>
-send ls /sd/SUB\n
+send ls /mnt/sd/SUB\n
 wait INNER.TXT
 wait nish>
 send rmdir work\n
@@ -486,7 +486,7 @@ check_order "$out" "Nish, the KosabaOS shell" "created work" \
     "HELLO.TXT" "SUB/" "INNER.TXT" "rmdir: cannot remove" \
     "removed work/memo.txt" "removed work" \
     "cd: no such directory" "[kernel] back from user program"
-report "O fs stage 4 (mkdir/cd/pwd, relative paths, ls /sd)" $?
+report "O fs stage 4 (mkdir/cd/pwd, relative paths, ls /mnt/sd)" $?
 
 echo "== scenario P: exec multilevel (chain) =="
 # chain が自分を 3 段まで exec し、終了ステータスが 1 段
@@ -712,8 +712,8 @@ EOF
 fi
 
 echo "== scenario V: SD write (FAT32 write on ramdisk) =="
-# /sd への書き込み対応 (doc/sd-write-design.md 段3)。
-# Nish の write (create + write + close) で /sd にファイルを
+# /mnt/sd への書き込み対応 (doc/sd-write-design.md 段3)。
+# Nish の write (create + write + close) で /mnt/sd にファイルを
 # 作り、cat で開き直して中身が一致すること。サブディレクトリ
 # の中への作成と、rm (unlink) してから cat が失敗すること、
 # 一覧に新しいファイルが見えることもあわせて見る。
@@ -723,25 +723,25 @@ drive test-v.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send write /sd/WTEST.TXT sd-write-check\n
-wait wrote /sd/WTEST.TXT
+send write /mnt/sd/WTEST.TXT sd-write-check\n
+wait wrote /mnt/sd/WTEST.TXT
 wait nish>
-send cat /sd/WTEST.TXT\n
+send cat /mnt/sd/WTEST.TXT\n
 wait sd-write-check
 wait nish>
-send write /sd/SUB/W2.TXT inner-write\n
-wait wrote /sd/SUB/W2.TXT
+send write /mnt/sd/SUB/W2.TXT inner-write\n
+wait wrote /mnt/sd/SUB/W2.TXT
 wait nish>
-send cat /sd/SUB/W2.TXT\n
+send cat /mnt/sd/SUB/W2.TXT\n
 wait inner-write
 wait nish>
-send ls /sd\n
+send ls /mnt/sd\n
 wait WTEST.TXT
 wait nish>
-send rm /sd/WTEST.TXT\n
-wait removed /sd/WTEST.TXT
+send rm /mnt/sd/WTEST.TXT\n
+wait removed /mnt/sd/WTEST.TXT
 wait nish>
-send cat /sd/WTEST.TXT\n
+send cat /mnt/sd/WTEST.TXT\n
 wait cat: no such file
 wait nish>
 send exit\n
@@ -749,16 +749,16 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-v.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "wrote /sd/WTEST.TXT" "sd-write-check" \
-    "wrote /sd/SUB/W2.TXT" "inner-write" \
-    "WTEST.TXT" "removed /sd/WTEST.TXT" "cat: no such file" \
+    "wrote /mnt/sd/WTEST.TXT" "sd-write-check" \
+    "wrote /mnt/sd/SUB/W2.TXT" "inner-write" \
+    "WTEST.TXT" "removed /mnt/sd/WTEST.TXT" "cat: no such file" \
     "[kernel] back from user program"
 report "V SD write (create/write/read-back/subdir/unlink)" $?
 
 echo "== scenario AA: SD rmdir =="
-# /sd の rmdir 対応 (doc/sd-write-design.md 追補)。シナリオ名は
+# /mnt/sd の rmdir 対応 (doc/sd-write-design.md 追補)。シナリオ名は
 # A〜X が埋まり、Y・Z は gfx-windows ブランチが使っているため
-# AA から続ける。Nish の mkdir で /sd にディレクトリを作り、
+# AA から続ける。Nish の mkdir で /mnt/sd にディレクトリを作り、
 # 中にファイルがある間は rmdir が断られること、ファイルを
 # 消せば rmdir が通り、その後は中身に届かないことを見る。
 # イメージの整合そのものはホスト側 (ハーネス +
@@ -767,22 +767,22 @@ drive test-aa.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send mkdir /sd/RDTEST\n
-wait created /sd/RDTEST
+send mkdir /mnt/sd/RDTEST\n
+wait created /mnt/sd/RDTEST
 wait nish>
-send write /sd/RDTEST/F.TXT in-dir\n
-wait wrote /sd/RDTEST/F.TXT
+send write /mnt/sd/RDTEST/F.TXT in-dir\n
+wait wrote /mnt/sd/RDTEST/F.TXT
 wait nish>
-send rmdir /sd/RDTEST\n
+send rmdir /mnt/sd/RDTEST\n
 wait rmdir: cannot remove
 wait nish>
-send rm /sd/RDTEST/F.TXT\n
-wait removed /sd/RDTEST/F.TXT
+send rm /mnt/sd/RDTEST/F.TXT\n
+wait removed /mnt/sd/RDTEST/F.TXT
 wait nish>
-send rmdir /sd/RDTEST\n
-wait removed /sd/RDTEST
+send rmdir /mnt/sd/RDTEST\n
+wait removed /mnt/sd/RDTEST
 wait nish>
-send cat /sd/RDTEST/F.TXT\n
+send cat /mnt/sd/RDTEST/F.TXT\n
 wait cat: no such file
 wait nish>
 send exit\n
@@ -790,9 +790,9 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-aa.log)
 check_order "$out" "Nish, the KosabaOS shell" \
-    "created /sd/RDTEST" "wrote /sd/RDTEST/F.TXT" \
-    "rmdir: cannot remove" "removed /sd/RDTEST/F.TXT" \
-    "removed /sd/RDTEST" "cat: no such file" \
+    "created /mnt/sd/RDTEST" "wrote /mnt/sd/RDTEST/F.TXT" \
+    "rmdir: cannot remove" "removed /mnt/sd/RDTEST/F.TXT" \
+    "removed /mnt/sd/RDTEST" "cat: no such file" \
     "[kernel] back from user program"
 report "AA SD rmdir (mkdir / non-empty refused / unlink / rmdir)" $?
 
@@ -926,22 +926,22 @@ check_order "$out" "Nish, the KosabaOS shell" \
 report "X job control (bg / jobs / fg / kill / notice / fault isolation)" $?
 
 echo "== scenario AB: SD exec =="
-# /sd 上の ELF の実行 (doc/sd-exec-design.md)。イメージには
+# /mnt/sd 上の ELF の実行 (doc/sd-exec-design.md)。イメージには
 # build.sh が user.elf を UPROG.ELF として取り込んである。
 # 絶対パスでの実行と終了ステータスの伝播 (シナリオ K の
-# SD 版)、cwd を /sd に移しての相対名での実行、ELF でない
+# SD 版)、cwd を /mnt/sd に移しての相対名での実行、ELF でない
 # ファイルが実行ビット無し (permission denied) で
 # 断られることを見る
 drive test-ab.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run /sd/UPROG.ELF\n
+send run /mnt/sd/UPROG.ELF\n
 wait hello from user mode!
 send e
 wait run: exit status 7
 wait nish>
-send cd /sd\n
+send cd /mnt/sd\n
 wait nish>
 send run UPROG.ELF\n
 wait hello from user mode!
@@ -950,7 +950,7 @@ wait run: exit status 7
 wait nish>
 send cd /\n
 wait nish>
-send run /sd/HELLO.TXT\n
+send run /mnt/sd/HELLO.TXT\n
 wait run: permission denied
 wait nish>
 send exit\n
@@ -1094,7 +1094,7 @@ print(len(data) // 2, "%016x" % h)')
 wait nish>
 send \n
 wait nish>
-send run nami /sd/TEST.WAV\n
+send run nami /mnt/sd/TEST.WAV\n
 wait nami: done
 wait nish>
 send dmesg\n
@@ -1102,7 +1102,7 @@ wait audio: close rate=44100 channels=1
 wait nish>
 EOF
   if [ "$ac_st44" -eq 1 ]; then cat <<'EOF'
-send run nami /sd/ST44.MP3\n
+send run nami /mnt/sd/ST44.MP3\n
 wait nami: done
 wait nish>
 send dmesg\n
@@ -1111,16 +1111,16 @@ wait nish>
 EOF
   fi
   cat <<'EOF'
-send run nami /sd/NOPE.WAV\n
+send run nami /mnt/sd/NOPE.WAV\n
 wait run: exit status 1
 wait nish>
-send run nami /sd/HELLO.TXT\n
+send run nami /mnt/sd/HELLO.TXT\n
 wait run: exit status 4
 wait nish>
-send write /sd/FAKE.MP3 ID3-notreal\n
-wait wrote /sd/FAKE.MP3
+send write /mnt/sd/FAKE.MP3 ID3-notreal\n
+wait wrote /mnt/sd/FAKE.MP3
 wait nish>
-send run nami /sd/FAKE.MP3\n
+send run nami /mnt/sd/FAKE.MP3\n
 wait run: exit status 4
 wait nish>
 send run nami\n
@@ -1133,28 +1133,28 @@ EOF
     out=$(strip_ticks < test-ac.log)
     if [ "$ac_st44" -eq 1 ]; then
         check_order "$out" "Nish, the KosabaOS shell" \
-            "nami: /sd/TEST.WAV" \
+            "nami: /mnt/sd/TEST.WAV" \
             "nami: 44100 Hz mono, $ac_samples samples (2 s)" \
             "nami: done" \
             "audio: close rate=44100 channels=1 samples=$ac_samples fnv=$ac_fnv" \
-            "nami: /sd/ST44.MP3" \
+            "nami: /mnt/sd/ST44.MP3" \
             "nami: 44100 Hz stereo (mp3)" \
             "nami: done" \
             "audio: close rate=44100 channels=2 samples=428544 fnv=f002ac917546f7dd" \
-            "nami: cannot open /sd/NOPE.WAV" "run: exit status 1" \
+            "nami: cannot open /mnt/sd/NOPE.WAV" "run: exit status 1" \
             "nami: unknown format" "run: exit status 4" \
-            "wrote /sd/FAKE.MP3" \
+            "wrote /mnt/sd/FAKE.MP3" \
             "nami: mp3 has no frames" "run: exit status 4" \
             "usage: nami <file>" "run: exit status 2"
     else
         check_order "$out" "Nish, the KosabaOS shell" \
-            "nami: /sd/TEST.WAV" \
+            "nami: /mnt/sd/TEST.WAV" \
             "nami: 44100 Hz mono, $ac_samples samples (2 s)" \
             "nami: done" \
             "audio: close rate=44100 channels=1 samples=$ac_samples fnv=$ac_fnv" \
-            "nami: cannot open /sd/NOPE.WAV" "run: exit status 1" \
+            "nami: cannot open /mnt/sd/NOPE.WAV" "run: exit status 1" \
             "nami: unknown format" "run: exit status 4" \
-            "wrote /sd/FAKE.MP3" \
+            "wrote /mnt/sd/FAKE.MP3" \
             "nami: mp3 has no frames" "run: exit status 4" \
             "usage: nami <file>" "run: exit status 2"
     fi
@@ -1403,7 +1403,7 @@ case "$out" in *SURVIVED*) rc=1;; esac
 report "AK unemulatable trap (program dies, shell survives)" $rc
 
 echo "== scenario AL: serial file receive (recv) =="
-# recv がコンソールからフレーム列を受けて /sd へ書く。
+# recv がコンソールからフレーム列を受けて /mnt/sd へ書く。
 # 送信ストリームは recv/mkstream.py が作る (重複フレーム
 # と CRC 不正 + 再送を 1 回ずつ混ぜてある)。受け側の
 # 印字する DONE の size/fnv が送った payload と一致
@@ -1426,7 +1426,7 @@ wait RECV1 READY
 sendfile test-al-stream.bin
 wait RECV1 DONE
 wait nish>
-send ls /sd\n
+send ls /mnt/sd\n
 wait TEST.BIN
 wait nish>
 EOF
@@ -1664,7 +1664,7 @@ echo "$out" | grep -Eq "vtcon: drained [1-9][0-9]*" || rc=1
 report "AS vtcon drains the LCD queue" $rc
 
 echo "== scenario AT: getty brings the session up lcd-front (W3) =="
-# /sd/VTFRONT があると、getty が行き先を両方 (2) にしてから
+# /etc/VTFRONT があると、getty が行き先を両方 (2) にしてから
 # Nish を起こす。流れ: マーカー作成 → exit でカーネル
 # コンソールへ → 's' で getty 再起動。シリアルにも出続ける
 # こと (保守路) と、LCD 側へも届くこと (vtcon の drained)
@@ -1674,8 +1674,8 @@ drive test-at.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send write /sd/VTFRONT x\n
-wait wrote /sd/VTFRONT
+send write /etc/VTFRONT x\n
+wait wrote /etc/VTFRONT
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -1701,7 +1701,7 @@ echo "$out" | grep -Eq "vtcon: drained [1-9][0-9]*" || rc=1
 report "AT getty lcd front" $rc
 
 echo "== scenario AU: ed line editor (W4) =="
-# run ed で /sd にファイルを作り、a で 2 行書いて w で保存、
+# run ed で /mnt/sd にファイルを作り、a で 2 行書いて w で保存、
 # cat で中身を見る。再度開いて 1d で 1 行目を消して保存し、
 # cat で残りだけになることを回数で見る (入力エコー + cat の
 # 出現回数: hello ed は 2 回、second line は 3 回のはず)
@@ -1709,7 +1709,7 @@ drive test-au.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run ed /sd/EDTEST.TXT\n
+send run ed /mnt/sd/EDTEST.TXT\n
 wait ed: new file
 send a\n
 quiet 0.2
@@ -1723,10 +1723,10 @@ send w\n
 quiet 0.2
 send q\n
 wait nish>
-send cat /sd/EDTEST.TXT\n
+send cat /mnt/sd/EDTEST.TXT\n
 wait second line
 wait nish>
-send run ed /sd/EDTEST.TXT\n
+send run ed /mnt/sd/EDTEST.TXT\n
 quiet 0.3
 send 1d\n
 quiet 0.2
@@ -1734,7 +1734,7 @@ send w\n
 quiet 0.2
 send q\n
 wait nish>
-send cat /sd/EDTEST.TXT\n
+send cat /mnt/sd/EDTEST.TXT\n
 wait second line
 wait nish>
 send exit\n
@@ -1806,7 +1806,7 @@ report "AW oled_line syscall (oled via dmesg)" $rc
 
 echo "== scenario AY: virtio-blk persistence =="
 # virtio-blk (boards/virt/virtio_blk.c): ホスト側のイメージ
-# ファイルを /sd として見せ、書いたファイルが再起動を
+# ファイルを /mnt/sd として見せ、書いたファイルが再起動を
 # またいで残ることを見る。ドライブを付けない他のシナリオ
 # では ramdisk に落ちる (従来どおり)。イメージはビルドが
 # 作った sd.img の写しを使う
@@ -1815,8 +1815,8 @@ drive test-ay1.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -dev
 wait nish>
 send \n
 wait nish>
-send write /sd/PERSIST.TXT vblk-persist-check\n
-wait wrote /sd/PERSIST.TXT
+send write /mnt/sd/PERSIST.TXT vblk-persist-check\n
+wait wrote /mnt/sd/PERSIST.TXT
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -1825,7 +1825,7 @@ drive test-ay2.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -dev
 wait nish>
 send \n
 wait nish>
-send cat /sd/PERSIST.TXT\n
+send cat /mnt/sd/PERSIST.TXT\n
 wait vblk-persist-check
 wait nish>
 send exit\n
@@ -1834,12 +1834,12 @@ EOF
 out1=$(strip_ticks < test-ay1.log)
 out2=$(strip_ticks < test-ay2.log)
 rc=0
-check_order "$out1" "virtio-blk:" "wrote /sd/PERSIST.TXT" || rc=1
+check_order "$out1" "virtio-blk:" "wrote /mnt/sd/PERSIST.TXT" || rc=1
 check_order "$out2" "virtio-blk:" "vblk-persist-check" || rc=1
 report "AY virtio-blk persistence (write, reboot, read back)" $rc
 
 echo "== scenario AZ: oledcon drains the queue (OLED front) =="
-# /sd/OLEDCON があると、getty が vtcon の代わりに
+# /etc/OLEDCON があると、getty が vtcon の代わりに
 # oledcon を起こして行き先を両方 (2) にする (AT の
 # OLED 版)。virt では OLED の絵が見えないので、serial に
 # 戻ったときの "oledcon: drained <n>" (n > 0) を観測の
@@ -1851,8 +1851,8 @@ drive test-az.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send write /sd/OLEDCON x\n
-wait wrote /sd/OLEDCON
+send write /etc/OLEDCON x\n
+wait wrote /etc/OLEDCON
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -2214,9 +2214,9 @@ report "BH kernel version (boot log + uname)" $rc
 
 echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
 # 組み込みでない名前は実行ファイルとして探す: cwd →
-# /bin → /sd の順、各場所で名前そのまま → 名前.elf。
+# /bin → /mnt/sd の順、各場所で名前そのまま → 名前.elf。
 # run なし・.elf なしの実行、cwd を移した先からの
-# /bin へのフォールバック、/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
+# /bin へのフォールバック、/mnt/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
 # 到達、リダイレクト、& 起動、見つからない名前の
 # エラー、組み込みの優先 (echo.elf があっても echo は
 # 組み込み)、run 形式の互換 (run uname / run uname)
@@ -2238,7 +2238,7 @@ wait KosabaOS
 wait nish>
 send cd /\n
 wait nish>
-send copy /bin/uname /sd/BIUNAME.ELF\n
+send copy /bin/uname /mnt/sd/BIUNAME.ELF\n
 wait copied
 wait nish>
 send cd bi\n
@@ -2282,7 +2282,7 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-bi.log)
 rc=0
-# uname の出力は裸・cwd 移動後・/sd 経由・リダイレクト
+# uname の出力は裸・cwd 移動後・/mnt/sd 経由・リダイレクト
 # 読み戻し・run 形式 x2 の計 6 回出るはず
 [ "$(echo "$out" | grep -ac '^KosabaOS ')" -ge 6 ] || rc=1
 # 組み込み echo が優先されれば bi-builtin だけの行が出る
@@ -2332,22 +2332,22 @@ wait nish>
 send bjprog\n
 wait KosabaOS
 wait nish>
-send copy /bin/uname /sd/BJPROG\n
+send copy /bin/uname /mnt/sd/BJPROG\n
 wait copied
 wait nish>
-send run /sd/BJPROG\n
+send run /mnt/sd/BJPROG\n
 wait run: permission denied
 wait nish>
-send copy /bin/uname /sd/BJPROG.ELF\n
+send copy /bin/uname /mnt/sd/BJPROG.ELF\n
 wait copied
 wait nish>
-send run /sd/BJPROG.ELF\n
+send run /mnt/sd/BJPROG.ELF\n
 wait KosabaOS
 wait nish>
-send chmod +x /sd/BJPROG\n
+send chmod +x /mnt/sd/BJPROG\n
 wait chmod: cannot change mode
 wait nish>
-send ls /sd\n
+send ls /mnt/sd\n
 wait BJPROG.ELF*
 wait nish>
 send echo bj-done\n
@@ -2461,7 +2461,7 @@ report "BL WM stage 2 (fb_claim/fb_flush)" $rc
 echo "== scenario BM: /dev device files stage 1 =="
 # デバイスファイル段1 (doc/dev-design.md)。ls /dev に
 # console / null / zero が出て、ls / の末尾に dev/ と
-# sd/ が見えること。devtest が zero の有限読み、null の
+# etc/ が見えること。devtest が zero の有限読み、null の
 # 終端と捨て書き、console のアクセス方式と fd_kind、
 # 逆向き操作と予約名操作の -1 を確かめること。Nish の
 # リダイレクトが /dev 配下では書き専用 open になり、
@@ -2478,7 +2478,7 @@ wait zero
 wait nish>
 send ls /\n
 wait dev/
-wait sd/
+wait etc/
 wait nish>
 send cat /dev/null\n
 wait nish>
@@ -2534,7 +2534,8 @@ case "$out" in *"devtest FAIL"*) echo "  unexpected: devtest FAIL"; rc=1 ;; esac
 # redir-err は > /dev/null、> /dev/console、>> /dev/null、
 # 相対 > null の 4 回 (2> /dev/null では消える)
 [ "$(echo "$out" | grep -c "^redir-err$")" -eq 4 ] || rc=1
-check_order "$out" "console" "null" "zero" "dev/" "sd/" \
+check_order "$out" "console" "null" "zero" "mnt/" "tmp/" \
+    "dev/" "etc/" "usr/" \
     "devtest ok" "permission denied" \
     "[kernel] back from user program" || rc=1
 report "BM /dev device files stage 1" $rc
@@ -2554,8 +2555,10 @@ wait hello.txt
 wait bin/
 wait sbin/
 wait test/
+wait mnt/
+wait tmp/
 wait dev/
-wait sd/
+wait etc/
 wait usr/
 wait nish>
 send ls /bin\n
@@ -2596,7 +2599,7 @@ EOF
 out=$(strip_ticks < test-bn.log)
 rc=0
 check_order "$out" "hello.txt" "bin/" "sbin/" "test/" \
-    "dev/" "sd/" "usr/" "nish*" "uptime*" "uname*" \
+    "mnt/" "tmp/" "dev/" "etc/" "usr/" "nish*" "uptime*" "uname*" \
     "clock: command not found" \
     "fdtest: command not found" "fdtest ok" "devtest ok" \
     "bn-done" "[kernel] back from user program" || rc=1
@@ -2608,7 +2611,7 @@ echo "== scenario BO: rootfs stage 1 (mount table + LFN + man) =="
 # /usr が FAT 上の KOSABA/ を指し、LFN 読みで ls /usr/bin に
 # 小文字・拡張子なしの論理名が出て、長い名前と 8.3 別名の
 # 両方で開け・実行できること。検索は cwd → /bin →
-# /usr/bin → /sd で、ディスク側だけにある man が裸で打て、
+# /usr/bin → /mnt/sd で、ディスク側だけにある man が裸で打て、
 # 同名では RAM FS の /bin が勝つこと。KOSABA/ が無い
 # ramdisk では ls / に usr/ が見えて配下は失敗し、man は
 # 見つからないこと。rootfs イメージは段0の生成物
@@ -2624,7 +2627,7 @@ wait nish>
 send ls /\n
 wait hello.txt
 wait dev/
-wait sd/
+wait etc/
 wait usr/
 wait nish>
 send ls /usr\n
@@ -2676,7 +2679,7 @@ wait nish>
 send cat /usr/share/man/WM.MD\n
 wait wm - window manager
 wait nish>
-send cat /sd/KOSABA/share/man/wm.md\n
+send cat /mnt/sd/KOSABA/share/man/wm.md\n
 wait wm - window manager
 wait nish>
 send /usr/bin/WM.ELF once\n
@@ -2729,10 +2732,10 @@ EOF
 out1=$(strip_ticks < test-bo1.log)
 out2=$(strip_ticks < test-bo2.log)
 rc=0
-check_order "$out1" "hello.txt" "dev/" "sd/" "usr/" \
+check_order "$out1" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" "usr/" \
     "ls: no such directory" "man: command not found" \
     "bo-nodisk" "[kernel] back from user program" || rc=1
-# wm ページの見出しは man / 別名 cat / /sd 経由 cat の 3 回
+# wm ページの見出しは man / 別名 cat / /mnt/sd 経由 cat の 3 回
 [ "$(echo "$out2" | grep -c "wm - window manager")" -eq 3 ] || rc=1
 # ls の fnv.md 行は削除前の 1 回だけ
 # (削除後の ls には出ない。LFN 項も一緒に消える)
@@ -2794,7 +2797,7 @@ echo "== scenario BQ: stat syscalls (fstat/stat) =="
 # stat 系 syscall (64 / 65、doc/stat-design.md 段1)。
 # stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
 # flags・位置不変・書き込み中 FAT の大きさの差を確かめ、
-# rootfs 付きでは FAT の時刻と /usr と /sd の同一性も見る
+# rootfs 付きでは FAT の時刻と /usr と /mnt/sd の同一性も見る
 if ! python3 make_rootfs.py > test-bq-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bq-rootfs.log)"
     report "BQ stat syscalls (fstat/stat)" 1
@@ -2833,6 +2836,80 @@ check_order "$out" "stattest ok" "bq-nodisk" \
     "[kernel] back from user program" || rc=1
 report "BQ stat syscalls (fstat/stat)" $rc
 fi
+
+echo "== scenario BR: namespace (/mnt/sd, /etc, /tmp) =="
+# 名前空間整理 (doc/namespace-design.md、移行期間 0)。
+# ルートは bin / sbin / test / mnt / tmp の実体と
+# dev / etc / usr の合成で、/mnt の下に sd が合成され、
+# 旧入口 /sd は無く、/tmp に書けて、幹 (/mnt・/tmp) と
+# /mnt 直下は守られること。/etc は ramdisk の ETC/ を指す
+drive test-br.log 60 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send ls /\n
+wait hello.txt
+wait mnt/
+wait tmp/
+wait dev/
+wait etc/
+wait usr/
+wait nish>
+send ls /mnt\n
+wait sd/
+wait nish>
+send ls /mnt/sd\n
+wait HELLO.TXT
+wait SUB/
+wait ETC/
+wait nish>
+send ls /etc\n
+wait nish>
+send ls /sd\n
+wait ls: no such directory
+wait nish>
+send write /tmp/br.txt br-tmp\n
+wait wrote /tmp/br.txt
+wait nish>
+send cat /tmp/br.txt\n
+wait br-tmp
+wait nish>
+send mkdir /mnt/x\n
+wait mkdir: cannot create
+wait nish>
+send write /mnt/x y\n
+wait write: cannot create
+wait nish>
+send rm /tmp\n
+wait rm: cannot remove
+wait nish>
+send chmod +x /tmp\n
+wait chmod: cannot change mode
+wait nish>
+send cd /mnt/sd\n
+wait nish>
+send pwd\n
+wait /mnt/sd
+wait nish>
+send cd ../..\n
+wait nish>
+send pwd\n
+wait nish>
+send echo br-done\n
+wait br-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-br.log)
+rc=0
+check_order "$out" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" \
+    "usr/" "sd/" "HELLO.TXT" "SUB/" "ETC/" \
+    "ls: no such directory" "br-tmp" \
+    "mkdir: cannot create" "rm: cannot remove" \
+    "chmod: cannot change mode" "/mnt/sd" "br-done" \
+    "[kernel] back from user program" || rc=1
+report "BR namespace (/mnt/sd, /etc, /tmp)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

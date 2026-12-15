@@ -8,7 +8,7 @@
  * 流して、dirty な行を oled_line (56) で描く。
  *
  * キューを drain する常駐は 1 つだけという約束で、
- * getty が /sd/OLEDCON があるときに vtcon の代わりに
+ * getty が /etc/OLEDCON があるときに vtcon の代わりに
  * こちらを起こす (doc/userland-design.md 決定 7 の型)。
  * 行き先が両方ならシリアルも保守路として生き続ける。
  *
