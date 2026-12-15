@@ -87,8 +87,8 @@ test/test.mp3  test.mp3      file optional:ikesu  virt
 share/hello.txt @hello       file required       all
 # man ページ (段1の試行。まず数件。ページは RAM FS の
 # 枠を使わずディスク側に置く実証を兼ねる)
-share/man/wm.txt    man/wm.txt    file required all
-share/man/paint.txt man/paint.txt file required all
-share/man/fnv.txt   man/fnv.txt   file required all
-share/man/uname.txt man/uname.txt file required all
-share/man/man.txt   man/man.txt   file required all
+share/man/wm.md     man/wm.md    file required all
+share/man/paint.md  man/paint.md file required all
+share/man/fnv.md    man/fnv.md   file required all
+share/man/uname.md  man/uname.md file required all
+share/man/man.md    man/man.md   file required all

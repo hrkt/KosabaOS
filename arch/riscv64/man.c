@@ -1,8 +1,12 @@
 /* man.c -- マニュアルページを表示する小さいコマンド
  *
  *   man <name>
- *     /usr/share/man/<name>.txt をそのまま表示する。
- *     ページはプレーンテキストで、ディスク側 rootfs に
+ *     /usr/share/man/<name>.md をそのまま表示する。
+ *     旧形式の <name>.txt しか無いときはそちらを表示する
+ *     (.md 優先。既存の SD カードの旧ページが、ページ側を
+ *     入れ替えなくてもそのまま読めるようにするため)。
+ *     ページは Markdown 書式だが表示はプレーンテキストで、
+ *     端末で読んでも崩れない書き方に揃える。ディスク側 rootfs に
  *     置く (doc/rootfs-design.md 段1)。man 自体も
  *     ディスク側 (/usr/bin/man) に置くので、RAM FS の
  *     ファイル枠も arena も使わない。ディスクが無いときは
@@ -54,8 +58,8 @@ void _start(int argc, char **argv)
     static unsigned char buf[512];
     char path[64];
     const char *prefix = "/usr/share/man/";
-    const char *suffix = ".txt";
-    int i, n = 0;
+    const char *suffix = ".md";
+    int i, n = 0, base;
     long fd, r;
 
     if (argc < 2) {
@@ -84,12 +88,24 @@ void _start(int argc, char **argv)
         puts_fd(2, "usage: man <name>\n");
         exit_(2);
     }
+    base = n;
     for (i = 0; suffix[i] != '\0'; i++) {
         path[n++] = suffix[i];
     }
     path[n] = '\0';
 
     fd = syscall3(SYS_OPEN, (long)path, 0, 0);
+    if (fd < 0) {
+        /* 旧形式 .txt へのフォールバック (.md が優先)。
+         * 拡張子だけ差し替えて開き直す */
+        const char *old_suffix = ".txt";
+        n = base;
+        for (i = 0; old_suffix[i] != '\0'; i++) {
+            path[n++] = old_suffix[i];
+        }
+        path[n] = '\0';
+        fd = syscall3(SYS_OPEN, (long)path, 0, 0);
+    }
     if (fd < 0) {
         puts_fd(2, "man: no manual entry for ");
         puts_fd(2, argv[1]);
