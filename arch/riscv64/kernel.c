@@ -288,7 +288,7 @@ void kmain(void)
      * 残り、dmesg で読み返せる。ブート後は uname が
      * kernel_version syscall (35) で同じ文字列を出す */
     kputs("version: KosabaOS ");
-    kputs(KERNEL_VERSION);
+    kputs(KERNEL_VERSION_STRING);
     kputs("\n");
 
     /* 壁時計の状態を 1 行残す (doc/time.md)。

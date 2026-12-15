@@ -3844,7 +3844,7 @@ static int do_syscall(uint64_t *frame)
          * 35 番)。getcwd と同じ流儀で、NUL 込みの長さを
          * 返す。ブートログの version: 行と同じ文字列で、
          * uname がブート後の確認に使う */
-        const char *ver = KERNEL_VERSION;
+        const char *ver = KERNEL_VERSION_STRING;
         uint64_t len = 0;
         while (ver[len] != '\0') {
             len++;

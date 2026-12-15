@@ -181,10 +181,23 @@ def main():
     files = collect(read_manifest(args.board))
     alias_of = alias_paths(files)
 
+    # 番号はリポジトリ直下の VERSION が正本。カーネルと
+    # rootfs が同じ番号を名乗ることで、対応が目で分かる。
+    # 読めなければ unknown (生成は壊れない)
+    try:
+        with open(os.path.join(HERE, "..", "..", "VERSION"),
+                  encoding="utf-8") as f:
+            number = f.read().strip()
+    except OSError:
+        number = "unknown"
+    if not number or any(c in number for c in " \t\r\n"):
+        number = "unknown"
     version = ("rootfs-format: %d\n"
+               "version: %s\n"
                "kernel: %s\n"
                "board: %s\n"
-               % (FORMAT_VERSION, args.kernel_version, args.board)
+               % (FORMAT_VERSION, number,
+                  args.kernel_version, args.board)
                ).encode()
     listed = files + [("VERSION.TXT", version, False)]
     lines = ["# KosabaOS rootfs MANIFEST (format %d)" % FORMAT_VERSION,

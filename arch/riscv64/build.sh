@@ -259,8 +259,11 @@ if [ "$BOARD" = virt ]; then
     python3 make_sd_image.py sd.img $SD_FILES
 fi
 
-# カーネルのバージョン文字列 (version.h)。git の短い
-# ハッシュを基本に、作業ツリーが汚れていれば -dirty を
+# カーネルのバージョン文字列 (version.h)。人の呼び名に
+# なる番号はリポジトリ直下の VERSION ファイルが正本で、
+# 正確な出所は git の短いハッシュで示す。表示は
+# 「0.1.0 (<ハッシュ>)」の形に組み立てる (version.h)。
+# ハッシュは作業ツリーが汚れていれば -dirty を
 # 付ける。git describe --dirty は追跡ファイルの変更だけ
 # 見るので、未追跡の新規ソースも汚れとして数えるよう
 # git status --porcelain でも確かめる (ビルド成果物は
@@ -283,7 +286,20 @@ if [ -z "${KERNEL_VERSION:-}" ]; then
 fi
 echo "build: KERNEL_VERSION=$KERNEL_VERSION"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
+# 番号は VERSION ファイルから読む。環境変数
+# KOSABAOS_VERSION で明示もできる (再現ビルド用)。
+# -D の文字列にそのまま入るので、数字とドットと
+# ハイフンだけの素直な形以外は unknown に落とす
+# (引用符の混入でビルドが壊れるのを避けるため)。
+if [ -z "${KOSABAOS_VERSION:-}" ]; then
+    KOSABAOS_VERSION=$(tr -d ' \t\r\n' < ../../VERSION 2>/dev/null || echo unknown)
+fi
+case "$KOSABAOS_VERSION" in
+    *[!0-9A-Za-z.-]*|"") KOSABAOS_VERSION=unknown ;;
+esac
+echo "build: KOSABAOS_VERSION=$KOSABAOS_VERSION"
+
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
