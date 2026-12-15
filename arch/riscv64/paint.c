@@ -11,8 +11,10 @@
  * 宣言して全画面を直接描く単独プログラム。絵そのもの
  * (canvas) と表示用バッファ (fb) を分け、fb は canvas に
  * 色見本とポインタの十字を重ねた姿にする。十字を絵に
- * 焼き込まないためで、移動のたびに合成し直して
- * fb_flush (71) で全面送る。ポインタ入力は
+ * 焼き込まないため。合成と fb_flush (71) は汚れた
+ * 矩形だけに絞る。全面送りは 320x240x2 バイトの
+ * ストアになり、Wasm デモのエミュレータでは線が
+ * マウスに追いつかなかったため。ポインタ入力は
  * input_event (57)、キーは getc。表示と入力は別経路
  * なので、全画面描画中もキーは前面プログラムへ届く。
  */
@@ -89,14 +91,68 @@ static int pen = 0;             /* palette の添字 */
 static int ptr_x = SCREEN_W / 2;
 static int ptr_y = SCREEN_H / 2;
 static int buttons;
+
+/* 汚れた矩形 (右下は排他)。dirty_full のときは全面。
+ * 線・十字・色見本のどこが変わったかをここへ積み、
+ * 合成と flush はこの矩形だけに絞る */
 static int dirty = 1;
+static int dirty_full = 1;
+static int dr_x0, dr_y0, dr_x1, dr_y1;
+
+static void mark_dirty(int x0, int y0, int x1, int y1)
+{
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 > SCREEN_W)
+        x1 = SCREEN_W;
+    if (y1 > SCREEN_H)
+        y1 = SCREEN_H;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    if (!dirty || dirty_full) {
+        dr_x0 = x0;
+        dr_y0 = y0;
+        dr_x1 = x1;
+        dr_y1 = y1;
+    } else {
+        if (x0 < dr_x0)
+            dr_x0 = x0;
+        if (y0 < dr_y0)
+            dr_y0 = y0;
+        if (x1 > dr_x1)
+            dr_x1 = x1;
+        if (y1 > dr_y1)
+            dr_y1 = y1;
+    }
+    dirty = 1;
+}
+
+static void mark_full(void)
+{
+    dirty = 1;
+    dirty_full = 1;
+}
+
+/* ポインタ十字 (半径 5) が占める範囲 */
+static void mark_cross(int x, int y)
+{
+    mark_dirty(x - 5, y - 5, x + 6, y + 6);
+}
+
+/* 色見本の帯。選択枠の移動はここだけが変わる */
+static void mark_strip(void)
+{
+    mark_dirty(0, DRAW_H, SCREEN_W, SCREEN_H);
+}
 
 static void clear_canvas(void)
 {
     int i;
     for (i = 0; i < SCREEN_W * SCREEN_H; i++)
         canvas[i] = COL_BG;
-    dirty = 1;
+    mark_full();
 }
 
 /* 3x3 の筆。帯の中には描かない */
@@ -112,7 +168,7 @@ static void stamp(int x, int y)
             canvas[py * SCREEN_W + px] = palette[pen];
         }
     }
-    dirty = 1;
+    mark_dirty(x - 1, y - 1, x + 2, y + 2);
 }
 
 /* 前の位置から今の位置まで点を補間して線にする。
@@ -132,56 +188,83 @@ static void draw_line(int x0, int y0, int x1, int y1)
         stamp(x0 + dx * i / steps, y0 + dy * i / steps);
 }
 
+/* 合成中の矩形。fill_fb はこの中だけに描く */
+static int clip_x0, clip_y0, clip_x1, clip_y1;
+
 static void fill_fb(int x, int y, int w, int h,
                     unsigned short color)
 {
     int px, py;
-    for (py = y; py < y + h; py++) {
-        if (py < 0 || py >= SCREEN_H)
-            continue;
-        for (px = x; px < x + w; px++) {
-            if (px < 0 || px >= SCREEN_W)
-                continue;
+    int x0 = x > clip_x0 ? x : clip_x0;
+    int y0 = y > clip_y0 ? y : clip_y0;
+    int x1 = x + w < clip_x1 ? x + w : clip_x1;
+    int y1 = y + h < clip_y1 ? y + h : clip_y1;
+    for (py = y0; py < y1; py++)
+        for (px = x0; px < x1; px++)
             fb[py * SCREEN_W + px] = color;
-        }
-    }
 }
 
-/* canvas に色見本の帯とポインタの十字を重ねて送る。
- * 十字は画素の反転で描くので、白地でも黒い線の上でも
- * 見える */
+/* 汚れた矩形だけ、canvas に色見本の帯とポインタの
+ * 十字を重ねて送る。帯にかかる矩形では帯も合成し直す
+ * ので、線が帯へはみ出して見えることはない (筆は
+ * 帯の中に描かない)。十字は画素の反転で描くので、
+ * 白地でも黒い線の上でも見える */
 static void compose_and_flush(void)
 {
-    int i, n;
-    for (i = 0; i < SCREEN_W * SCREEN_H; i++)
-        fb[i] = canvas[i];
+    int i, n, px, py;
+    if (dirty_full) {
+        clip_x0 = 0;
+        clip_y0 = 0;
+        clip_x1 = SCREEN_W;
+        clip_y1 = SCREEN_H;
+    } else {
+        clip_x0 = dr_x0;
+        clip_y0 = dr_y0;
+        clip_x1 = dr_x1;
+        clip_y1 = dr_y1;
+    }
 
-    fill_fb(0, DRAW_H, SCREEN_W, STRIP_H, COL_STRIP);
-    for (n = 0; n < 8; n++) {
-        int x = 4 + n * 24;
-        fill_fb(x, DRAW_H + 3, 20, STRIP_H - 6, palette[n]);
-        if (n == pen) {
-            /* 選択中の見本は白い枠で囲む */
-            fill_fb(x - 2, DRAW_H + 1, 24, 2, 0xffff);
-            fill_fb(x - 2, SCREEN_H - 3, 24, 2, 0xffff);
-            fill_fb(x - 2, DRAW_H + 1, 2, STRIP_H - 2, 0xffff);
-            fill_fb(x + 20, DRAW_H + 1, 2, STRIP_H - 2, 0xffff);
+    for (py = clip_y0; py < clip_y1; py++)
+        for (px = clip_x0; px < clip_x1; px++)
+            fb[py * SCREEN_W + px] =
+                canvas[py * SCREEN_W + px];
+
+    if (clip_y1 > DRAW_H) {
+        fill_fb(0, DRAW_H, SCREEN_W, STRIP_H, COL_STRIP);
+        for (n = 0; n < 8; n++) {
+            int x = 4 + n * 24;
+            fill_fb(x, DRAW_H + 3, 20, STRIP_H - 6,
+                    palette[n]);
+            if (n == pen) {
+                /* 選択中の見本は白い枠で囲む */
+                fill_fb(x - 2, DRAW_H + 1, 24, 2, 0xffff);
+                fill_fb(x - 2, SCREEN_H - 3, 24, 2, 0xffff);
+                fill_fb(x - 2, DRAW_H + 1, 2, STRIP_H - 2,
+                        0xffff);
+                fill_fb(x + 20, DRAW_H + 1, 2, STRIP_H - 2,
+                        0xffff);
+            }
         }
     }
 
     for (i = -5; i <= 5; i++) {
         int x = ptr_x + i, y = ptr_y;
-        if (x >= 0 && x < SCREEN_W)
+        if (x >= clip_x0 && x < clip_x1 &&
+            y >= clip_y0 && y < clip_y1)
             fb[y * SCREEN_W + x] ^= 0xffff;
         x = ptr_x;
         y = ptr_y + i;
-        if (y >= 0 && y < SCREEN_H)
+        if (x >= clip_x0 && x < clip_x1 &&
+            y >= clip_y0 && y < clip_y1)
             fb[y * SCREEN_W + x] ^= 0xffff;
     }
 
-    syscall4(SYS_FB_FLUSH, (long)fb, SCREEN_W * 2, 0,
-             SCREEN_W | (SCREEN_H << 16));
+    syscall4(SYS_FB_FLUSH, (long)fb, SCREEN_W * 2,
+             clip_x0 | (clip_y0 << 16),
+             (clip_x1 - clip_x0) |
+                 ((clip_y1 - clip_y0) << 16));
     dirty = 0;
+    dirty_full = 0;
 }
 
 /* 帯のクリックは色替え。見本の並びと対応させる */
@@ -226,7 +309,7 @@ void _start(int argc, char **argv)
             break;
         if (c >= '1' && c <= '8') {
             pen = (int)(c - '1');
-            dirty = 1;
+            mark_strip();
         } else if (c == 'c') {
             clear_canvas();
         }
@@ -234,32 +317,41 @@ void _start(int argc, char **argv)
         while (syscall3(SYS_INPUT_EVENT, (long)ev, 0, 0) == 1) {
             int x = ev[1], y = ev[2];
             if (ev[0] == 1) {          /* 移動 */
+                /* 十字の旧位置を消し、新位置を描く分と、
+                 * 線の分 (stamp が積む) が汚れ矩形になる */
+                mark_cross(ptr_x, ptr_y);
                 if (buttons != 0 && y < DRAW_H)
                     draw_line(ptr_x, ptr_y, x, y);
                 ptr_x = x;
                 ptr_y = y;
-                dirty = 1;
+                mark_cross(ptr_x, ptr_y);
             } else if (ev[0] == 2) {   /* ボタン */
                 int was = buttons;
                 buttons = ev[3];
+                mark_cross(ptr_x, ptr_y);
                 ptr_x = x;
                 ptr_y = y;
+                mark_cross(ptr_x, ptr_y);
                 if (buttons != 0 && was == 0) {
                     if (y >= DRAW_H) {
                         int n = strip_pick(x);
-                        if (n >= 0)
+                        if (n >= 0) {
                             pen = n;
+                            mark_strip();
+                        }
                     } else {
                         stamp(x, y);
                     }
                 }
-                dirty = 1;
             }
         }
 
         if (dirty)
             compose_and_flush();
-        syscall3(SYS_SLEEP_MS, 16, 0, 0);
+        /* 入力の回収間隔。エミュレータでは実時間より
+         * 遅く進むので、16ms だと線の追随が鈍る。
+         * 矩形 flush で 1 回が軽くなった分、短くする */
+        syscall3(SYS_SLEEP_MS, 4, 0, 0);
     }
 
     syscall3(SYS_FB_CLAIM, 0, 0, 0);

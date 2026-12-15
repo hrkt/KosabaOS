@@ -6,15 +6,28 @@
 <link rel="stylesheet" href="xtermjs/xterm.css">
 <script src="xtermjs/xterm.js"></script>
 <style>
+  * { box-sizing: border-box; }
   body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; }
   header { padding: 8px 12px; font-size: 14px; }
-  #main { display: flex; flex-wrap: wrap; align-items: flex-start; }
-  #terminal { flex: 1 1 640px; height: calc(100vh - 44px); min-width: 320px; }
-  #screen-wrap { padding: 8px 12px; }
+  /* Terminal and LCD side by side when they fit, stacked
+     when they do not. Neither may shrink below its content
+     and overlap the other: the terminal keeps the width
+     xterm asks for (80 cols), the canvas keeps an integer
+     scale (2x, or 1x on narrow screens). */
+  #main { display: flex; flex-wrap: wrap; align-items: flex-start;
+          gap: 8px 12px; padding: 0 12px 12px; }
+  #terminal { flex: 0 1 auto; min-width: 0; max-width: 100%;
+              height: calc(100vh - 60px); overflow: auto; }
+  #screen-wrap { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0; }
   #screen-wrap figcaption { font-size: 12px; color: #999; padding-top: 4px; }
-  #screen { width: 640px; max-width: 100%; image-rendering: pixelated;
+  #screen { display: block; width: min(640px, calc(100vw - 24px));
+            height: auto; image-rendering: pixelated;
             background: #000; border: 1px solid #444;
             touch-action: none; cursor: crosshair; }
+  @media (max-width: 700px) {
+    #terminal { height: 50vh; }
+    #screen { width: min(320px, calc(100vw - 24px)); }
+  }
 </style>
 </head>
 <body>
@@ -34,7 +47,11 @@
 <script type="module">
 import init, { WasmRiscv } from './pkg/riscv_emu_rust_wasm.js';
 
-const terminal = new Terminal({ cursorBlink: true, convertEol: true, cols: 100, rows: 32 });
+// 80 cols at 13px keeps the terminal about 630px wide, so
+// it and the 640px (2x) LCD fit side by side on a typical
+// laptop window instead of overlapping.
+const terminal = new Terminal({ cursorBlink: true, convertEol: true,
+                                cols: 80, rows: 36, fontSize: 13 });
 terminal.open(document.getElementById('terminal'));
 terminal.writeln('Loading KosabaOS...');
 
@@ -266,22 +283,58 @@ function sendPointer(pos, buttons) {
     sendMouseFrame(guestButtons, 0, 0);
   }
 }
+// Coalesce pointermove: the emulator runs slower than
+// real time, so shipping every move event makes the guest
+// work through a stale backlog and the line lags behind
+// the mouse. Keep only the latest position and send it
+// once per animation frame. Button changes go out
+// immediately (after flushing any pending move, so the
+// order move-then-button is preserved).
+let pendingPointer = null;
+function flushPendingPointer() {
+  if (!pendingPointer) return;
+  const p = pendingPointer;
+  pendingPointer = null;
+  sendPointer(p.pos, p.buttons);
+}
 screenCanvas.addEventListener('pointermove', e => {
-  sendPointer(guestPos(e), e.buttons & 7);
+  const buttons = e.buttons & 7;
+  if (buttons !== guestButtons) {
+    // A button change rides along with the move; do not
+    // let it wait for the next frame.
+    flushPendingPointer();
+    sendPointer(guestPos(e), buttons);
+    return;
+  }
+  pendingPointer = { pos: guestPos(e), buttons };
 });
 screenCanvas.addEventListener('pointerdown', e => {
   screenCanvas.setPointerCapture(e.pointerId);
+  flushPendingPointer();
   sendPointer(guestPos(e), e.buttons & 7);
   terminal.focus();
   e.preventDefault();
 });
 screenCanvas.addEventListener('pointerup', e => {
+  flushPendingPointer();
   sendPointer(guestPos(e), e.buttons & 7);
 });
 screenCanvas.addEventListener('pointercancel', e => {
+  flushPendingPointer();
   sendPointer(guestPos(e), 0);
 });
 screenCanvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// Display refresh and pointer sending ride the animation
+// frame: converting the whole 320x240 frame inside every
+// emulator slice wasted host time, and the canvas cannot
+// show more than one frame per refresh anyway.
+function animationTick() {
+  flushPendingPointer();
+  pollDisplay();
+  requestAnimationFrame(animationTick);
+}
+requestAnimationFrame(animationTick);
 
 // Run the emulator in time slices so the page stays responsive.
 function runSlice() {
@@ -290,7 +343,6 @@ function runSlice() {
     riscv.run_cycles(200000);
     drainOutput();
     pollBridge();
-    pollDisplay();
   }
   setTimeout(runSlice, 0);
 }
