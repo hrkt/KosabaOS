@@ -17,7 +17,10 @@
   #main { display: flex; flex-wrap: wrap; align-items: flex-start;
           gap: 8px 12px; padding: 0 12px 12px; }
   #terminal { flex: 0 1 auto; min-width: 0; max-width: 100%;
-              height: calc(100vh - 60px); overflow: auto; }
+              height: calc(100vh - 150px); overflow: auto; }
+  footer { padding: 0 12px 12px; font-size: 13px; color: #aaa; }
+  footer p { margin: 4px 0; }
+  footer a { color: #8ab4f8; }
   #screen-wrap { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0; }
   #screen-wrap figcaption { font-size: 12px; color: #999; padding-top: 4px; }
   #screen { display: block; width: min(640px, calc(100vw - 24px));
@@ -44,6 +47,17 @@
 <figcaption>KosabaOS display (320x240, virtual LCD)</figcaption>
 </figure>
 </div>
+<footer>
+<p>KosabaOS 本体のリポジトリ: <a href="https://github.com/hrkt/KosabaOS">github.com/hrkt/KosabaOS</a></p>
+<p>このデモは <strong><a href="https://github.com/takahirox/riscv-rust">riscv-rust</a></strong>
+  (ブラウザで動く RISC-V エミュレータ) を使わせていただいて動いています。
+  あわせて <a href="https://github.com/riscv-software-src/opensbi">OpenSBI</a> と
+  <a href="https://github.com/xtermjs/xterm.js">xterm.js</a> も使わせていただいています。
+  ありがとうございます。
+  (ライセンス: <a href="LICENSES/riscv-rust-MIT.txt">riscv-rust (MIT)</a> /
+  <a href="LICENSES/OpenSBI-BSD-2-Clause.txt">OpenSBI (BSD-2-Clause)</a> /
+  <a href="LICENSES/xterm.js-MIT.txt">xterm.js (MIT)</a>)</p>
+</footer>
 <script type="module">
 import init, { WasmRiscv } from './pkg/riscv_emu_rust_wasm.js';
 
