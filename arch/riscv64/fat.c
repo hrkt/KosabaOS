@@ -429,6 +429,8 @@ struct dir_entry {
     char alias[13];    /* 8.3 別名の "NAME.EXT" 形 */
     uint64_t lfn_off;  /* 対応する LFN 項の先頭位置 (削除用) */
     int lfn_count;     /* 対応する LFN 項の数 (無ければ 0) */
+    uint64_t mtime;    /* 更新時刻 (epoch 秒、stat 用) */
+    int mtime_valid;   /* 日付欄が読めたか */
 };
 
 /* パスから要素を 1 つ取り出す。区切り '/' と '.' 要素は
@@ -714,6 +716,27 @@ static void entry_fill(const unsigned char *e,
         (e[8] == 'E' || e[8] == 'e') &&
         (e[9] == 'L' || e[9] == 'l') &&
         (e[10] == 'F' || e[10] == 'f');
+    /* 更新日時 (時刻 22、日付 24。2 秒分解能、地方時) を
+     * epoch 秒へ。日付欄 0 や範囲外は不明として落とす
+     * (RTC 未設定で書かれた項を 1980 年と誤らないため) */
+    {
+        uint16_t tim = rd16(e + 22);
+        uint16_t date = rd16(e + 24);
+        struct datetime dt;
+        dt.year = 1980 + (date >> 9);
+        dt.month = (date >> 5) & 0xF;
+        dt.day = date & 0x1F;
+        dt.hour = tim >> 11;
+        dt.minute = (tim >> 5) & 0x3F;
+        dt.second = (tim & 0x1F) * 2;
+        if (date != 0 && time_valid(&dt)) {
+            out->mtime = time_to_epoch(&dt);
+            out->mtime_valid = 1;
+        } else {
+            out->mtime = 0;
+            out->mtime_valid = 0;
+        }
+    }
     alias_display(e, out->alias);
     out->lfn_off = 0;
     out->lfn_count = 0;
@@ -831,6 +854,8 @@ static int fat_lookup(const char *path, struct dir_entry *out,
         out->alias[0] = '\0';
         out->lfn_off = 0;
         out->lfn_count = 0;
+        out->mtime = 0;
+        out->mtime_valid = 0;
         if (dir_cluster_out != 0) {
             *dir_cluster_out = root_cluster;
         }
@@ -899,6 +924,8 @@ int fat_find(const char *path, struct fat_file *out)
     out->read_index = 0;
     out->read_cache_valid = 0;
     out->is_exec = e.is_exec;
+    out->mtime = e.mtime;
+    out->mtime_valid = e.mtime_valid;
     return 0;
 }
 
@@ -911,6 +938,32 @@ int fat_stat(const char *path, int *is_dir, int *is_exec)
     *is_dir = e.is_dir;
     *is_exec = e.is_exec;
     return 0;
+}
+
+int fat_stat_info(const char *path, struct fat_stat_info *out)
+{
+    struct dir_entry e;
+    uint32_t dir_cluster;
+    uint64_t off;
+    if (fat_lookup(path, &e, &dir_cluster, &off) != 0) {
+        return -1;
+    }
+    out->is_dir = e.is_dir;
+    out->is_exec = e.is_exec;
+    out->size = e.is_dir ? 0 : e.size;
+    out->mtime = e.mtime;
+    out->mtime_valid = e.mtime_valid;
+    /* inode 相当は目録項の位置。/sd 経由でも /usr 経由でも
+     * 同じ項に当たるので同じ値になる (マウント点の違いは
+     * classify が基点へ付け替えるだけ) */
+    out->ino = ((uint64_t)dir_cluster << 32) | (off / 32 + 1);
+    out->blksize = sec_per_cluster * SECTOR;
+    return 0;
+}
+
+uint32_t fat_blksize(void)
+{
+    return mounted ? sec_per_cluster * SECTOR : SECTOR;
 }
 
 uint64_t fat_read_at(struct fat_file *f, uint64_t pos,
@@ -1343,6 +1396,8 @@ int fat_create(const char *path, struct fat_file *out, int append)
         out->read_index = 0;
         out->read_cache_valid = 0;
         out->is_exec = exist.is_exec;
+        out->mtime = exist.mtime;
+        out->mtime_valid = exist.mtime_valid;
         return 0;
     }
     if (r == 0) {
@@ -1386,6 +1441,22 @@ int fat_create(const char *path, struct fat_file *out, int append)
     /* 既存を切り捨てた場合は別名の判定、新規は作った名前の判定 */
     out->is_exec = (r == 0) ? exist.is_exec
         : (name83[8] == 'E' && name83[9] == 'L' && name83[10] == 'F');
+    /* 目録項へは今の日時を刻んだので、fstat でも同じ値を返す。
+     * RTC が読めなければ date が 0 で不明のまま */
+    if (date != 0) {
+        struct datetime dt;
+        dt.year = 1980 + (date >> 9);
+        dt.month = (date >> 5) & 0xF;
+        dt.day = date & 0x1F;
+        dt.hour = tim >> 11;
+        dt.minute = (tim >> 5) & 0x3F;
+        dt.second = (tim & 0x1F) * 2;
+        out->mtime = time_valid(&dt) ? time_to_epoch(&dt) : 0;
+        out->mtime_valid = time_valid(&dt);
+    } else {
+        out->mtime = 0;
+        out->mtime_valid = 0;
+    }
     return 0;
 }
 

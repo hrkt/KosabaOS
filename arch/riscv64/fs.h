@@ -43,6 +43,7 @@ void fs_list(void);                          /* 一覧をコンソールに出�
 int fs_count(void);                          /* ファイルの数 */
 uint64_t fs_used(void);                      /* arena の使用バイト数 */
 struct fs_file *fs_at(int index);            /* 番号で引く (readdir 用) */
+int fs_index(struct fs_file *f);             /* 表の項番号 (stat の inode 相当用、無ければ -1) */
 /* 作成。append = 0 は同名を空にし、1 は同名の中身を
  * 保ったまま返す (追記用、Nish の >> 用)。無ければ
  * どちらも空のファイルを作る。ディレクトリは 0 */

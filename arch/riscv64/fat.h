@@ -44,6 +44,22 @@ struct fat_file {
      * 拡張子が無いので、実行可否は別名側で判定する
      * (doc/rootfs-design.md 4 節) */
     int is_exec;
+    /* 目録項の更新時刻 (epoch 秒)。fstat (64) が返す材料で、
+     * 開いた時点の写し。書き込みで進んだ分は close 時の
+     * 書き戻しで目録項へ入り、パス版 stat に現れる */
+    uint64_t mtime;
+    int mtime_valid;
+};
+
+/* パス版 stat (65) の材料。目録項から読めるものをまとめる */
+struct fat_stat_info {
+    int is_dir;
+    int is_exec;
+    uint64_t size;
+    uint64_t mtime;      /* epoch 秒 (mtime_valid が 0 なら不明) */
+    int mtime_valid;
+    uint64_t ino;        /* 目録項の位置 (親クラスタと項番号) */
+    uint32_t blksize;    /* クラスタのバイト数 */
 };
 
 /* デバイスを掴んでマウントする (最初の /sd アクセス用)。
@@ -62,6 +78,18 @@ int fat_find(const char *path, struct fat_file *out);
  * "" はボリュームのルートで、ディレクトリとして成功する。
  * 成功 0、無ければ -1 */
 int fat_stat(const char *path, int *is_dir, int *is_exec);
+
+/* パスの詳細情報 (stat syscall 65 用)。成功 0、無ければ -1。
+ * 書き込み用に開いているファイルは目録項の古い大きさ・
+ * 時刻を返す (書き戻しは close 時) */
+int fat_stat_info(const char *path, struct fat_stat_info *out);
+
+/* クラスタのバイト数 (fstat の blksize 用。未マウントなら 512) */
+uint32_t fat_blksize(void);
+
+/* パスの詳細情報 (stat syscall 65 用)。成功 0、無ければ -1。
+ * 書き込み用に開いているファイルは目録項の古い大きさ・
+ * 時刻を返す (書き戻しは close 時) */
 
 /* 位置を指定して読む (末尾で止まる。fs_read_at と同じ約束) */
 uint64_t fat_read_at(struct fat_file *f, uint64_t pos,

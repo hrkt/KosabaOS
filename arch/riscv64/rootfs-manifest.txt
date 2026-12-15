@@ -65,6 +65,7 @@ test/seek      seek.elf      exec required       all
 test/fdtest    fdtest.elf    exec required       all
 test/redirtest redirtest.elf exec required       all
 test/devtest   devtest.elf   exec required       all
+test/stattest  stattest.elf  exec required       all
 test/mmaptest  mmaptest.elf  exec required       all
 test/fattest   fattest.elf   exec required       all
 test/misalign  misalign.elf  exec required       all

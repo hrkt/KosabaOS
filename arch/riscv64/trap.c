@@ -303,6 +303,9 @@ void trap_init(void)
  * doc/syscalls.md のモードの節) */
 #define SYS_CHMOD 60
 #define SYS_FILE_MODE 61
+/* 62 / 63 は symlink / readlink 用に予約 (doc/rootfs-design.md) */
+#define SYS_FSTAT 64
+#define SYS_STAT 65
 /* 70〜 は表示バッファ (WM 段2、doc/wm-design.md 案B) */
 #define SYS_FB_CLAIM 70
 #define SYS_FB_FLUSH 71
@@ -760,39 +763,201 @@ static int dev_lookup(const char *rel)
     return -1;
 }
 
-/* 解決済み絶対パスのモード。RAM FS は実物、FAT 配下は
- * 別名 .ELF の判定から合成する。マウント点自身は、メディアや
- * KOSABA/ が無くても 0755 のディレクトリとして見せる
- * (配下の操作は失敗として返す。空に見せると「中身が消えた」
- * のか「カードが無い」のか区別できないため)。
- * file_mode (61) と Nish のコマンド解決で使う */
-static long mode_of_abs(const char *abs)
+/* --- stat (64 / 65、doc/stat-design.md 段1) ----------------------
+ * 結果はカーネル固定レイアウトの 64 バイトで、libc が
+ * struct stat へ写す。レイアウトの正本は doc/syscalls.md の
+ * stat の節で、ここでは同じ並びの構造体で組み立てる
+ * (lp64 では自然な配置がそのまま表のオフセットに一致する) */
+#define KSTAT_SIZE 64
+#define KSTAT_S_IFREG 0100000
+#define KSTAT_S_IFDIR 0040000
+#define KSTAT_S_IFCHR 0020000
+#define KSTAT_FLAG_MTIME 1  /* flags ビット 0 = 更新時刻が有効 */
+
+struct kstat {
+    uint32_t size;      /* 構造体の大きさ (64) */
+    uint32_t mode;      /* 種類ビット + 9 ビット */
+    uint64_t file_size;
+    uint64_t mtime;     /* epoch 秒 (0 = 不明) */
+    uint64_t ino;       /* inode 相当 */
+    uint32_t dev;       /* デバイス番号 (ボリューム単位) */
+    uint32_t nlink;
+    uint32_t blksize;
+    uint32_t flags;
+    uint32_t reserved[4];
+};
+
+/* デバイス番号。/sd と /usr は同じ FAT ボリュームなので
+ * 同じ値にし、inode 相当と組で同一性照合が効くようにする */
+#define KSTAT_DEV_RAM 1
+#define KSTAT_DEV_DEV 2
+#define KSTAT_DEV_FAT 3
+
+static void kstat_init(struct kstat *st, uint32_t mode, uint32_t dev)
+{
+    int i;
+    unsigned char *b = (unsigned char *)st;
+    for (i = 0; i < KSTAT_SIZE; i++) {
+        b[i] = 0;
+    }
+    st->size = KSTAT_SIZE;
+    st->mode = mode;
+    st->dev = dev;
+    st->nlink = 1;
+    st->blksize = 1;
+}
+
+/* デバイスファイルとコンソールの stat。標準 fd の初期値も
+ * /dev/console と揃えて S_IFCHR・0666 とする */
+static void kstat_device(struct kstat *st, int dev_id)
+{
+    kstat_init(st, KSTAT_S_IFCHR | 0666, KSTAT_DEV_DEV);
+    st->ino = (uint64_t)dev_id + 1;  /* console=1, null=2, zero=3 */
+}
+
+/* 解決済み絶対パスの stat。RAM FS は実物、FAT 配下は目録項、
+ * デバイスは固定値。マウント点自身は、メディアや KOSABA/ が
+ * 無くても 0755 のディレクトリとして見せる (配下の操作は
+ * 失敗として返す。空に見せると「中身が消えた」のか
+ * 「カードが無い」のか区別できないため)。FAT のマウント点は
+ * 実体 (ルート / KOSABA/) が読めればその項の inode 相当と
+ * 時刻を返し、/sd/KOSABA と /usr の同一性が保たれる。
+ * 成功 0、無ければ -1 */
+static int stat_of_abs(const char *abs, struct kstat *st)
 {
     struct classified c;
     classify(abs, &c);
-    if (c.is_point) {
-        return FS_MODE_DIR;  /* ルートとマウント点 */
-    }
     if (c.mnt->kind == MOUNT_DEV) {
-        /* デバイスは 0666 (実行ビットなし)。無い名前は -1 */
-        return dev_lookup(c.rel) >= 0 ? 0666 : -1;
-    }
-    if (c.mnt->kind == MOUNT_FAT) {
-        int is_dir, is_exec;
-        if (fat_stat(c.rel, &is_dir, &is_exec) != 0) {
+        int id;
+        if (c.is_point) {
+            kstat_init(st, KSTAT_S_IFDIR | FS_MODE_DIR, KSTAT_DEV_DEV);
+            st->ino = DEV_COUNT + 1;
+            st->nlink = 2;
+            return 0;
+        }
+        id = dev_lookup(c.rel);
+        if (id < 0) {
             return -1;
         }
-        if (is_dir) {
-            return FS_MODE_DIR;
+        kstat_device(st, id);
+        return 0;
+    }
+    if (c.mnt->kind == MOUNT_FAT) {
+        struct fat_stat_info fi;
+        if (fat_stat_info(c.rel, &fi) != 0) {
+            if (!c.is_point) {
+                return -1;
+            }
+            /* メディアや KOSABA/ が無いマウント点: 点だけ見せる */
+            kstat_init(st, KSTAT_S_IFDIR | FS_MODE_DIR, KSTAT_DEV_FAT);
+            st->nlink = 2;
+            st->blksize = 512;
+            return 0;
         }
-        return is_exec ? FS_MODE_EXEC : FS_MODE_FILE;
+        kstat_init(st,
+                   (fi.is_dir ? KSTAT_S_IFDIR | FS_MODE_DIR
+                    : KSTAT_S_IFREG |
+                          (fi.is_exec ? FS_MODE_EXEC : FS_MODE_FILE)),
+                   KSTAT_DEV_FAT);
+        st->file_size = fi.size;
+        st->mtime = fi.mtime;
+        if (fi.mtime_valid) {
+            st->flags |= KSTAT_FLAG_MTIME;
+        }
+        st->ino = fi.ino;
+        st->nlink = fi.is_dir ? 2 : 1;
+        st->blksize = fi.blksize;
+        return 0;
+    }
+    /* RAM FS。ルート (マウント点) は表に項が無いので合成する */
+    if (c.is_point) {
+        kstat_init(st, KSTAT_S_IFDIR | FS_MODE_DIR, KSTAT_DEV_RAM);
+        st->ino = 1;
+        st->nlink = 2;
+        st->blksize = 4096;
+        return 0;
     }
     {
         struct fs_file *f = fs_find(c.rel);
+        int idx;
         if (f == 0) {
             return -1;
         }
-        return (long)f->mode;
+        kstat_init(st,
+                   (f->is_dir ? KSTAT_S_IFDIR : KSTAT_S_IFREG) |
+                       (f->mode & 0777),
+                   KSTAT_DEV_RAM);
+        st->file_size = f->is_dir ? 0 : f->size;
+        /* 更新時刻は当面不明 (段3 で fs_file へ欄を足す候補) */
+        idx = fs_index(f);
+        st->ino = idx >= 0 ? (uint64_t)idx + 2 : 0;
+        st->nlink = f->is_dir ? 2 : 1;
+        st->blksize = 4096;
+        return 0;
+    }
+}
+
+/* 解決済み絶対パスのモード (9 ビット)。stat の下位と常に
+ * 一致するよう stat_of_abs へ寄せる。file_mode (61) と
+ * Nish のコマンド解決で使う */
+static long mode_of_abs(const char *abs)
+{
+    struct kstat st;
+    if (stat_of_abs(abs, &st) != 0) {
+        return -1;
+    }
+    return (long)(st.mode & 0777);
+}
+
+/* 開いている fd の stat。ファイルは現在の大きさ (書き込み中
+ * でも fd 側の値) を返し、位置は動かさない。コンソールと
+ * デバイスは文字デバイスとして返す。成功 0、閉じた fd は -1 */
+static int stat_of_fd(struct fd_entry *e, struct kstat *st)
+{
+    if (!e->used) {
+        return -1;
+    }
+    if (e->kind == FD_KIND_CONSOLE_IN ||
+        e->kind == FD_KIND_CONSOLE_OUT) {
+        kstat_device(st, DEV_CONSOLE);
+        return 0;
+    }
+    if (e->kind == FD_KIND_DEVICE) {
+        kstat_device(st, e->dev);
+        return 0;
+    }
+    if (e->is_sd) {
+        /* FAT ファイル。大きさは fd の現在の値、時刻と inode
+         * 相当は開いた時点の目録項の写し */
+        kstat_init(st,
+                   KSTAT_S_IFREG |
+                       (e->fat.is_exec ? FS_MODE_EXEC : FS_MODE_FILE),
+                   KSTAT_DEV_FAT);
+        st->file_size = e->fat.size;
+        st->mtime = e->fat.mtime;
+        if (e->fat.mtime_valid) {
+            st->flags |= KSTAT_FLAG_MTIME;
+        }
+        if (e->fat.has_dir) {
+            st->ino = ((uint64_t)e->fat.dir_cluster << 32) |
+                      (e->fat.dir_off / 32 + 1);
+        }
+        st->blksize = fat_blksize();
+        return 0;
+    }
+    {
+        struct fs_file *f = e->file;
+        int idx;
+        if (f == 0) {
+            return -1;
+        }
+        kstat_init(st, KSTAT_S_IFREG | (f->mode & 0777),
+                   KSTAT_DEV_RAM);
+        st->file_size = f->size;
+        idx = fs_index(f);
+        st->ino = idx >= 0 ? (uint64_t)idx + 2 : 0;
+        st->blksize = 4096;
+        return 0;
     }
 }
 
@@ -3733,6 +3898,42 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         frame[FRAME_A0] = (uint64_t)mode_of_abs(abs);
+        break;
+    }
+    case SYS_FSTAT: {
+        /* fstat (64、doc/stat-design.md 段1): 開いている fd の
+         * ファイル情報を 64 バイト固定レイアウトで書く。
+         * 位置は動かさない (代用実装の lseek 往復との差) */
+        struct kstat st;
+        uint64_t fd = frame[FRAME_A0];
+        if (fd >= MAX_FD || stat_of_fd(&fd_table[fd], &st) != 0 ||
+            copy_to_user(frame[FRAME_A1],
+                         (const unsigned char *)&st,
+                         KSTAT_SIZE) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = 0;
+        break;
+    }
+    case SYS_STAT: {
+        /* stat (65): パスのファイル情報。flags は当面 0 のみ
+         * (ビット 0 は将来の lstat 相当用に予約し、未知ビットは
+         * 黙って無視せず -1) */
+        char name[PATH_MAX];
+        char abs[PATH_MAX];
+        struct kstat st;
+        if (frame[FRAME_A2] != 0 ||
+            copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            resolve_path(name, abs) != 0 ||
+            stat_of_abs(abs, &st) != 0 ||
+            copy_to_user(frame[FRAME_A1],
+                         (const unsigned char *)&st,
+                         KSTAT_SIZE) != 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = 0;
         break;
     }
     case SYS_CREATE: {
