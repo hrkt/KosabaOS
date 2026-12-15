@@ -400,9 +400,9 @@ static int fat_mount(struct blkdev *d)
         }
     }
     mounted = 1;
-    /* マウントは遅延 (最初の /sd アクセス時) なので、起きた
+    /* マウントは遅延 (最初の /mnt/sd アクセス時) なので、起きた
      * ことをログに残す (コンソールにも出る) */
-    kputs("[fat] /sd mounted\n");
+    kputs("[fat] /mnt/sd mounted\n");
     return 0;
 }
 
@@ -953,7 +953,7 @@ int fat_stat_info(const char *path, struct fat_stat_info *out)
     out->size = e.is_dir ? 0 : e.size;
     out->mtime = e.mtime;
     out->mtime_valid = e.mtime_valid;
-    /* inode 相当は目録項の位置。/sd 経由でも /usr 経由でも
+    /* inode 相当は目録項の位置。/mnt/sd 経由でも /usr 経由でも
      * 同じ項に当たるので同じ値になる (マウント点の違いは
      * classify が基点へ付け替えるだけ) */
     out->ino = ((uint64_t)dir_cluster << 32) | (off / 32 + 1);

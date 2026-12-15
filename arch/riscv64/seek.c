@@ -206,8 +206,8 @@ void _start(int argc, char **argv)
     (void)argv;
 
     test_file("seektest.txt", "ram", 10);
-    test_file("/sd/SEEKTEST.TXT", "sd", 40);
-    syscall3(SYS_UNLINK, (long)"/sd/SEEKTEST.TXT", 0, 0);
+    test_file("/mnt/sd/SEEKTEST.TXT", "sd", 40);
+    syscall3(SYS_UNLINK, (long)"/mnt/sd/SEEKTEST.TXT", 0, 0);
 
     puts_("seek ok\n");
     exit_(0);

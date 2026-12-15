@@ -21,10 +21,10 @@
 #   KOSABA_STATE  pidfile とシリアルログの置き場 (既定 ~/.kosaba-qemu)
 #   KOSABA_TELNET 1 で chardev を telnet モードにする (既定は raw、
 #                 つまりシリアルのバイト列そのまま)
-#   KOSABA_SD     /sd として見せるイメージファイル (virtio-blk。
+#   KOSABA_SD     /mnt/sd として見せるイメージファイル (virtio-blk。
 #                 既定は $KOSABA_STATE/sd.img で、無ければ空の
 #                 FAT イメージを作る。none で無効: その場合は
-#                 カーネル内蔵の RAM イメージが /sd になる)
+#                 カーネル内蔵の RAM イメージが /mnt/sd になる)
 
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -60,7 +60,7 @@ running_pid() {
 
 SD_PATH=${KOSABA_SD:-"$STATE/sd.img"}
 
-# /sd 用の QEMU 引数を出す (イメージが無ければ作る)。
+# /mnt/sd 用の QEMU 引数を出す (イメージが無ければ作る)。
 # 引数は空白区切りの文字列で返し、呼び出し側で分割する
 sd_args() {
     if [ "$SD_PATH" = "none" ]; then
@@ -72,7 +72,7 @@ sd_args() {
             echo "sd イメージを作る: $SD_PATH" >&2
             python3 "$mk" "$SD_PATH" >&2 || return 1
         else
-            echo "sd イメージが無く make_sd_image.py も無いので、/sd は RAM イメージで起動する" >&2
+            echo "sd イメージが無く make_sd_image.py も無いので、/mnt/sd は RAM イメージで起動する" >&2
             return 0
         fi
     fi

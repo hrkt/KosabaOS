@@ -62,7 +62,7 @@ struct fat_stat_info {
     uint32_t blksize;    /* クラスタのバイト数 */
 };
 
-/* デバイスを掴んでマウントする (最初の /sd アクセス用)。
+/* デバイスを掴んでマウントする (最初の /mnt/sd アクセス用)。
  * 既にマウント済みなら何もしない。成功 0、失敗 -1 */
 int fat_ensure_mounted(void);
 

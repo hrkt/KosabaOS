@@ -4,7 +4,7 @@
  *
  * コンソール UART から Kermit の芯だけのプロトコル
  * (stop-and-wait + CRC-16) でバイナリを受け取り、
- * /sd/<NAME> へ書く。Hatoba の file_push が送り側。
+ * /mnt/sd/<NAME> へ書く。Hatoba の file_push が送り側。
  *
  * IwaC の C サブセットで書く (nami と同じ流儀)。
  * 入口は main(argc, argv) で、戻り値が終了ステータス。
@@ -36,7 +36,7 @@
 #define SYS_WRITE 10
 
 char g_buf[1024];   /* フレームの payload */
-char g_path[64];    /* "/sd/" + 名前 + NUL */
+char g_path[64];    /* "/mnt/sd/" + 名前 + NUL */
 
 void out_str(char *s)
 {
@@ -161,17 +161,23 @@ int32 main(int32 argc, char **argv)
         return 2;
     }
 
-    /* パス "/sd/<NAME>" を組む (47='/', 115='s', 100='d') */
+    /* パス "/mnt/sd/<NAME>" を組む (47='/', 109='m', 110='n',
+     * 116='t', 115='s', 100='d')。名前は最大 40 文字なので
+     * 8 + 40 + NUL は g_path[64] に収まる */
     g_path[0] = 47;
-    g_path[1] = 115;
-    g_path[2] = 100;
-    g_path[3] = 47;
+    g_path[1] = 109;
+    g_path[2] = 110;
+    g_path[3] = 116;
+    g_path[4] = 47;
+    g_path[5] = 115;
+    g_path[6] = 100;
+    g_path[7] = 47;
     i = 0;
     while (i < n) {
-        g_path[4 + i] = name[i];
+        g_path[8 + i] = name[i];
         i = i + 1;
     }
-    g_path[4 + n] = 0;
+    g_path[8 + n] = 0;
 
     /* create は同名があれば空にする (上書きの割り切り) */
     fd = syscall3(SYS_CREATE, g_path, 0, 0);

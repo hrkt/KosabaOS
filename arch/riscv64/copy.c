@@ -5,7 +5,7 @@
  * Nish の write はテキスト前提 (引数の文字列を書く) なので、
  * ELF のようなバイナリは化けて書けない。SD からの exec
  * (doc/sd-exec-design.md) の実機確認で「RAM FS 上の ELF を
- * /sd へ運ぶ」ために用意したもので、使うのは既存 syscall
+ * /mnt/sd へ運ぶ」ために用意したもので、使うのは既存 syscall
  * (open / read / create / write / close) だけ。
  * 成功したら "copied N bytes" を出してステータス 0、
  * 失敗したら理由を出してステータス 1 で終わる。

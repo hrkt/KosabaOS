@@ -1,6 +1,6 @@
 /* wavgen.c -- テスト用 WAV を作る小さな生成プログラム
  *
- *   run wavgen /sd/TEST.WAV
+ *   run wavgen /mnt/sd/TEST.WAV
  *
  * nami (doc/nami-design.md) の実機確認用。nami と同じく
  * IwaC の C サブセットで書く。実機のカードへ WAV を

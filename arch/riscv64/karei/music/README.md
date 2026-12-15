@@ -31,7 +31,7 @@ python3 make_repertoire.py [出力ディレクトリ]
 (取得済みのファイルがカレントディレクトリにあれば
 それを使う)。出力は MOZ545.MID / MOZ331.MID で、
 build.sh があれば SD イメージにも載る (素材として
-/sd から `run smfplay /sd/MOZ545.MID` のように使う)。
+/mnt/sd から `run smfplay /mnt/sd/MOZ545.MID` のように使う)。
 
 変換の内容:
 
