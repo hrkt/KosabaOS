@@ -76,6 +76,8 @@ extern unsigned char fdtest_prog_start[];
 extern unsigned char fdtest_prog_end[];
 extern unsigned char redirtest_prog_start[];
 extern unsigned char redirtest_prog_end[];
+extern unsigned char stattest_prog_start[];
+extern unsigned char stattest_prog_end[];
 extern unsigned char devtest_prog_start[];
 extern unsigned char devtest_prog_end[];
 extern unsigned char mmaptest_prog_start[];
@@ -451,6 +453,20 @@ int fs_rmdir(const char *name)
     return 0;
 }
 
+/* ファイル表の項番号。stat (64 / 65) の inode 相当の材料で、
+ * 項が生きている間は安定する (削除して作り直すと再利用
+ * され得るのは Unix の inode と同じ割り切り) */
+int fs_index(struct fs_file *f)
+{
+    int i;
+    for (i = 0; i < FS_MAX_FILES; i++) {
+        if (&files[i] == f) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 /* dir の子を表の順に数え、index 番目の要素名 (名前の最後の
  * 要素だけ) を base に返す。readdir (trap.c) から使う */
 int fs_child(const char *dir, int index, char *base, int base_max,
@@ -683,6 +699,8 @@ void fs_init(void)
            (uint64_t)(fdtest_prog_end - fdtest_prog_start), FS_MODE_EXEC);
     fs_add("test/redirtest", redirtest_prog_start,
            (uint64_t)(redirtest_prog_end - redirtest_prog_start), FS_MODE_EXEC);
+    fs_add("test/stattest", stattest_prog_start,
+           (uint64_t)(stattest_prog_end - stattest_prog_start), FS_MODE_EXEC);
     fs_add("test/devtest", devtest_prog_start,
            (uint64_t)(devtest_prog_end - devtest_prog_start), FS_MODE_EXEC);
     fs_add("test/mmaptest", mmaptest_prog_start,

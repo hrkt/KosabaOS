@@ -2784,6 +2784,50 @@ check_order "$out" "paint: start" "paint: done" \
     "bp-done" "[kernel] back from user program" || rc=1
 report "BP paint (mouse input + fb_claim)" $rc
 
+echo "== scenario BQ: stat syscalls (fstat/stat) =="
+# stat 系 syscall (64 / 65、doc/stat-design.md 段1)。
+# stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
+# flags・位置不変・書き込み中 FAT の大きさの差を確かめ、
+# rootfs 付きでは FAT の時刻と /usr と /sd の同一性も見る
+if ! python3 make_rootfs.py > test-bq-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bq-rootfs.log)"
+    report "BQ stat syscalls (fstat/stat)" 1
+else
+cp rootfs.img test-rootfs.img
+drive test-bq1.log 30 <<'EOF'
+wait nish>
+send /test/stattest\n
+wait stattest ok
+wait nish>
+send echo bq-nodisk\n
+wait bq-nodisk
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+drive test-bq2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send /test/stattest\n
+wait stattest fat ok
+wait stattest ok
+wait nish>
+send echo bq-done\n
+wait bq-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bq1.log; strip_ticks < test-bq2.log)
+rc=0
+[ "$(echo "$out" | grep -c "stattest ok")" -eq 2 ] || rc=1
+[ "$(echo "$out" | grep -c "stattest fat ok")" -eq 1 ] || rc=1
+case "$out" in *"stattest FAIL"*) echo "  unexpected: stattest FAIL"; rc=1 ;; esac
+check_order "$out" "stattest ok" "bq-nodisk" \
+    "stattest fat ok" "bq-done" \
+    "[kernel] back from user program" || rc=1
+report "BQ stat syscalls (fstat/stat)" $rc
+fi
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

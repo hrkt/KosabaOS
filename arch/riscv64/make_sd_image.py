@@ -408,7 +408,15 @@ def build_tree(entries, total_sectors=TOTAL_SECTORS):
         e = bytearray(32)
         e[0:11] = name83
         e[11] = attr
+        # 日時は固定値 (2026-01-01) を刻む。決定的生成を保ち
+        # つつ、stat (65) の更新時刻が不明にならないようにする
+        date = ((2026 - 1980) << 9) | (1 << 5) | 1
+        struct.pack_into("<H", e, 14, 0)     # 作成時刻
+        struct.pack_into("<H", e, 16, date)  # 作成日
+        struct.pack_into("<H", e, 18, date)  # アクセス日
         struct.pack_into("<H", e, 20, (cluster >> 16) & 0xFFFF)
+        struct.pack_into("<H", e, 22, 0)     # 更新時刻
+        struct.pack_into("<H", e, 24, date)  # 更新日
         struct.pack_into("<H", e, 26, cluster & 0xFFFF)
         struct.pack_into("<I", e, 28, size)
         return bytes(e)
