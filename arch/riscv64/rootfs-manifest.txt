@@ -35,6 +35,7 @@ bin/ima      ima.elf      exec required        all
 bin/ed       ed.elf       exec required        all
 bin/ptr      ptr.elf      exec required        all
 bin/wm       wm.elf       exec required        all
+bin/paint    paint.elf    exec required        all
 bin/uux      uux.elf      exec required        all
 bin/uname    uname.elf    exec required        all
 bin/oled     oled.elf     exec required        all
@@ -86,6 +87,7 @@ share/hello.txt @hello       file required       all
 # man ページ (段1の試行。まず数件。ページは RAM FS の
 # 枠を使わずディスク側に置く実証を兼ねる)
 share/man/wm.txt    man/wm.txt    file required all
+share/man/paint.txt man/paint.txt file required all
 share/man/fnv.txt   man/fnv.txt   file required all
 share/man/uname.txt man/uname.txt file required all
 share/man/man.txt   man/man.txt   file required all

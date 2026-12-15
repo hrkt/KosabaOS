@@ -97,6 +97,12 @@ wm_prog_start:
     .incbin "wm.elf"
 wm_prog_end:
 
+    .globl paint_prog_start
+    .globl paint_prog_end
+paint_prog_start:
+    .incbin "paint.elf"
+paint_prog_end:
+
     .globl seek_prog_start
     .globl seek_prog_end
 seek_prog_start:
