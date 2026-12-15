@@ -122,9 +122,13 @@ if [ -z "$WBG" ]; then
     fi
 fi
 
+# cargo の target は clone の外に置く。Actions のキャッシュが
+# target だけを復元すると、clone 先が空でなくなって
+# git clone が失敗し、Pages が古いまま更新されなくなるため
+export CARGO_TARGET_DIR="$WEB_DIR/.build/cargo-target"
 (cd "$SRC" && cargo build --release --target wasm32-unknown-unknown \
     -p riscv_emu_rust_wasm)
-WASM="$SRC/target/wasm32-unknown-unknown/release/riscv_emu_rust_wasm.wasm"
+WASM="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/riscv_emu_rust_wasm.wasm"
 mkdir -p "$WEB_DIR/.build/pkg-web" "$WEB_DIR/node-test/pkg"
 "$WBG" "$WASM" --out-dir "$WEB_DIR/.build/pkg-web" \
     --target web --no-typescript
