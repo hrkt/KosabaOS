@@ -22,16 +22,30 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
 
 ## 単体でデモする手順
 
-必要なもの:
+必要なもの（足りないものは `build-demo.sh` が冒頭で全部挙げて
+止まるので、まず回してみてもよい）:
 
+- git、make（OpenSBI と riscv-rust の取得とビルド）
 - RISC-V クロスコンパイラ（カーネルと OpenSBI のビルド。
   リポジトリの隣の `tools/riscv-gcc/` があればそれ、
   無ければシステムの `riscv64-linux-gnu-gcc`。
-  `CROSS_COMPILE` で差し替え可能）
+  `CROSS_COMPILE` で差し替え可能。
+  例: `sudo apt install gcc-riscv64-linux-gnu`）
 - Node（起動確認用）、Python 3（rootfs 生成と静的配信）
-- rustup（Wasm エミュレータのビルド。初回だけ。
-  wasm32-unknown-unknown ターゲットと wasm-bindgen-cli 0.2.130 は
-  スクリプトが揃える）
+- Rust（Wasm エミュレータのビルド。生成済み pkg があれば
+  2回目以降は不要）。cargo と wasm32-unknown-unknown
+  ターゲットが要る。入れ方は rustup 経由がおすすめ:
+
+  ```sh
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+  # 新しいシェルを開いてから
+  rustup target add wasm32-unknown-unknown
+  ```
+
+  rustup 自体はターゲット追加のためだけに使うので、
+  distro の cargo でも wasm32-unknown-unknown ターゲットが
+  入っていれば進める。wasm-bindgen-cli 0.2.130 は無ければ
+  スクリプトが `cargo install` する（初回だけ少し重い）
 - 任意: IwaC と ikesu の素材。隣にあれば fnv / ikesu が
   デモに入り、無ければその分だけ無いデモになる
 
