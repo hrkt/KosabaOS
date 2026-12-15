@@ -9,27 +9,31 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; }
   header { padding: 8px 12px; font-size: 14px; }
-  /* Terminal and LCD side by side when they fit, stacked
-     when they do not. Neither may shrink below its content
-     and overlap the other: the terminal keeps the width
-     xterm asks for (80 cols), the canvas keeps an integer
-     scale (2x, or 1x on narrow screens). */
-  #main { display: flex; flex-wrap: wrap; align-items: flex-start;
-          gap: 8px 12px; padding: 0 12px 12px; }
-  #terminal { flex: 0 1 auto; min-width: 0; max-width: 100%;
-              height: calc(100vh - 150px); overflow: auto; }
+  /* Terminal and LCD always side by side (stacked only on
+     narrow screens). Wrapping the canvas below the tall
+     terminal pushed it off-screen on windows narrower than
+     about 1310px, so instead the canvas shrinks: full 2x
+     (640px) when there is room next to the 80-col terminal
+     (about 630px), down to 1x (320px), and the terminal
+     column takes whatever is left. */
+  #main { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+          align-items: start; gap: 8px 12px; padding: 0 12px 12px; }
+  #terminal { min-width: 0; height: calc(100vh - 150px);
+              overflow: auto; }
   footer { padding: 0 12px 12px; font-size: 13px; color: #aaa; }
   footer p { margin: 4px 0; }
   footer a { color: #8ab4f8; }
-  #screen-wrap { flex: 0 0 auto; max-width: 100%; margin: 0; padding: 0; }
+  #screen-wrap { margin: 0; padding: 0; }
   #screen-wrap figcaption { font-size: 12px; color: #999; padding-top: 4px; }
-  #screen { display: block; width: min(640px, calc(100vw - 24px));
+  #screen { display: block;
+            width: clamp(320px, calc(100vw - 690px), 640px);
             height: auto; image-rendering: pixelated;
             background: #000; border: 1px solid #444;
             touch-action: none; cursor: crosshair; }
   @media (max-width: 700px) {
-    #terminal { height: 50vh; }
-    #screen { width: min(320px, calc(100vw - 24px)); }
+    #main { grid-template-columns: minmax(0, 1fr); }
+    #terminal { height: 45vh; }
+    #screen { width: min(640px, calc(100vw - 24px)); }
   }
 </style>
 </head>

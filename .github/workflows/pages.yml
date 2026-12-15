@@ -49,8 +49,8 @@ jobs:
           path: |
             ~/.cargo/bin/wasm-bindgen
             ~/.cargo/registry
-            web-demo/.deps/riscv-rust/target
-          key: wasm-bindgen-0.2.130-${{ runner.os }}
+            web-demo/.build/cargo-target
+          key: wasm-bindgen-0.2.130-v2-${{ runner.os }}
 
       # カーネル (virt) ビルド → rootfs.img 生成 →
       # riscv-rust 取得と fork パッチ適用 → pkg 生成 →
