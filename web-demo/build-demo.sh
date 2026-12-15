@@ -40,6 +40,43 @@ if [ -z "${CROSS_COMPILE:-}" ]; then
     fi
 fi
 
+# --- 前提チェック ---
+# ビルドを始める前に、足りないものを全部挙げて止まる。
+# 途中で「rustup: not found」のような形で落ちると原因が
+# 分かりにくいため (実際に手元でそうなった)
+MISSING=""
+add_missing() { MISSING="$MISSING
+  - $1
+      $2"; }
+command -v git >/dev/null 2>&1 || \
+    add_missing "git (OpenSBI / riscv-rust の clone に使う)" \
+        "例: sudo apt install git / brew install git"
+command -v python3 >/dev/null 2>&1 || \
+    add_missing "python3 (rootfs 生成と配信に使う)" \
+        "例: sudo apt install python3 / brew install python3"
+command -v node >/dev/null 2>&1 || \
+    add_missing "node (起動確認に使う)" \
+        "例: sudo apt install nodejs / brew install node"
+command -v make >/dev/null 2>&1 || \
+    add_missing "make (OpenSBI のビルドに使う)" \
+        "例: sudo apt install make / brew install make"
+for tool in gcc objcopy ld; do
+    command -v "${CROSS_COMPILE}$tool" >/dev/null 2>&1 || \
+        add_missing "${CROSS_COMPILE}$tool (カーネルと OpenSBI のビルドに使う)" \
+            "例: sudo apt install gcc-riscv64-linux-gnu (その場合は CROSS_COMPILE=riscv64-linux-gnu-)。手持ちの toolchain は CROSS_COMPILE=<接頭辞> で指定できる"
+done
+if [ -n "$MISSING" ]; then
+    echo "build-demo: 前提コマンドが足りません:$MISSING" >&2
+    echo "build-demo: 揃えてからもう一度実行してください (詳細は README.md の「単体でデモする手順」)" >&2
+    exit 1
+fi
+# Wasm エミュレータ生成が要る場合だけ Rust 側の前提も先に見る。
+# pkg が既にあれば Rust 無しでもデモ生成は通る
+if [ ! -f "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ] || \
+   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ]; then
+    sh "$WEB_DIR/build-wasm.sh" --check
+fi
+
 MAIN_HASH=$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
 if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     # 汚れた木では KERNEL_VERSION が -dirty になるので、
