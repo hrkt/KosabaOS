@@ -1,7 +1,8 @@
 /* uname.c -- カーネルのバージョンを出す小さいコマンド
  *
  *   run uname
- *     KosabaOS <バージョン> と 1 行出す。バージョンは
+ *     KosabaOS <番号> (<ハッシュ>) と 1 行出す。番号は
+ *     リポジトリ直下の VERSION ファイルが正本、ハッシュは
  *     ビルド時の git の短いハッシュ (汚れていれば
  *     -dirty 付き) で、kernel_version syscall (35) で
  *     カーネルから読む。ブートログの version: 行と

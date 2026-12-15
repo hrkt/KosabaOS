@@ -80,11 +80,11 @@ check('quiet boot (no resident start lines on console)',
   !out.includes('vtcon: start') && !out.includes('clock: start') &&
   !out.includes('getty: start'));
 
-const vm = out.match(/version: KosabaOS (\S+)/);
+const vm = out.match(/version: KosabaOS (\S+) \(([0-9a-f]{7}(?:-dirty)?|unknown)\)/);
 check('boot version line', !!vm, vm && vm[0]);
 if (expected) {
   check('version matches main ' + expected,
-    !!vm && vm[1] === expected, vm && vm[1]);
+    !!vm && vm[2] === expected, vm && vm[0]);
 }
 check('host bridge present',
   out.includes('bridge: host bridge present'));
@@ -104,7 +104,7 @@ for (const name of binNames) {
 }
 
 send('uname');
-const um = out.match(/KosabaOS ([0-9a-f]{7}(?:-dirty)?|unknown)\r?\n/g);
+const um = out.match(/KosabaOS [0-9][0-9A-Za-z.-]* \((?:[0-9a-f]{7}(?:-dirty)?|unknown)\)\r?\n/g);
 check('uname output', !!um && um.length >= 1,
   um && um[um.length - 1].trim());
 if (expected) {
