@@ -1,0 +1,60 @@
+# KosabaOS (QEMU virt) を Docker コンテナで動かす試作。
+#
+# ビルドはリポジトリ直下をコンテキストにする:
+#   docker build -f docker/Dockerfile \
+#     --build-arg KERNEL_VERSION=$(git rev-parse --short=7 HEAD) \
+#     -t kosabaos .
+# 実行:
+#   docker run --rm -it kosabaos
+# 詳しくは docker/README.md。
+#
+# 構成はマルチステージ。builder でカーネル (virt) と
+# rootfs.img をソースから生成し、runtime には QEMU と
+# 成果物だけを入れる。生成済み成果物を取り込む形に
+# しないのは、イメージの中身がソースと対応することと、
+# 素材依存プログラム (fnv / ikesu / nami 等、リポジトリ外の
+# 成果物が要るもの) が入らない割り切りを、web-demo の
+# Actions 版と同じく明示するため。
+
+FROM debian:bookworm-slim AS builder
+
+# riscv64-linux-gnu-gcc が build.sh のシステムツール経路に
+# 当たる。python3 は make_sd_image.py / make_rootfs.py 用。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      gcc-riscv64-linux-gnu python3 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+# バージョン番号は VERSION ファイルが正本。git ハッシュは
+# .git をコンテキストに入れないので build-arg で受ける
+# (省略すると unknown 表示になる)。
+ARG KERNEL_VERSION=unknown
+RUN cd arch/riscv64 \
+ && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" ./build.sh \
+ && python3 make_rootfs.py --board virt \
+      --kernel-version "$KERNEL_VERSION"
+
+FROM debian:bookworm-slim
+
+# qemu-system-misc が qemu-system-riscv64 を含む。
+# -bios default の OpenSBI ファームウェアは依存の
+# qemu-system-data が /usr/share/qemu/ へ置くものを読む。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      qemu-system-misc \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /src/arch/riscv64/kernel.bin /opt/kosabaos/kernel.bin
+COPY --from=builder /src/arch/riscv64/rootfs.img /opt/kosabaos/rootfs.img
+COPY docker/entrypoint.sh /usr/local/bin/kosabaos-entrypoint
+RUN chmod +x /usr/local/bin/kosabaos-entrypoint
+
+# /mnt/sd の FAT イメージは /data/sd.img に置く。ボリュームを
+# 付けると永続化でき、付けなければコンテナ内の一時コピーで
+# 動く (entrypoint が初回に rootfs.img から複製する)。
+VOLUME ["/data"]
+
+ENTRYPOINT ["/usr/local/bin/kosabaos-entrypoint"]

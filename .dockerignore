@@ -1,0 +1,19 @@
+# Docker ビルドのコンテキストから外すもの。
+# 成果物はイメージ内で生成するので、持ち込まない
+# (素材依存プログラムの写しが紛れるのも防ぐ)。
+.git
+*.elf
+*.bin
+*.o
+arch/riscv64/rootfs/
+arch/riscv64/rootfs.img
+arch/riscv64/sd.img
+arch/riscv64/test.wav
+arch/riscv64/player.wasm
+arch/riscv64/test.mp3
+arch/riscv64/st44.mp3
+web-demo/demo/
+web-demo/.build/
+web-demo/.deps/
+__pycache__/
+*.log
