@@ -32,6 +32,24 @@ LCD の絵も出る。`ls`、`man wm`、`paint`、`uux wiki 富士山`
 などがそのまま試せる。手元で生成して試す手順と仕組みは
 [`web-demo/README.md`](web-demo/README.md) にある。
 
+## Docker で試す
+
+QEMU virt の上で KosabaOS を起動し、シリアルコンソールで
+Nish のプロンプトに直行する Docker 版もある。Web デモと
+違い QEMU なので実時間で動き、`/mnt/sd` の FAT イメージを
+ボリュームに置けば書き込んだファイルが次回起動にも残る
+(音と画面は当面なし)。リポジトリ直下で:
+
+```sh
+docker build -f docker/Dockerfile \
+  --build-arg KERNEL_VERSION=$(git rev-parse --short=7 HEAD) \
+  -t kosabaos .
+docker run --rm -it kosabaos
+```
+
+終了は Ctrl-A x。永続化やディスク無し起動などの詳しい
+手順は [`docker/README.md`](docker/README.md) にある。
+
 ## 現状: arch/riscv64 の最小カーネル
 
 - 起動: QEMU virt + デフォルト BIOS (OpenSBI) の下で S-mode に入る
