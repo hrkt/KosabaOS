@@ -2911,6 +2911,127 @@ check_order "$out" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" \
     "[kernel] back from user program" || rc=1
 report "BR namespace (/mnt/sd, /etc, /tmp)" $rc
 
+echo "== scenario BS: pipe + Nish pipeline (pipe stage 0) =="
+# パイプ (pipe 67、doc/pipe-design.md 段0)。pipetest の
+# 自己確認 (作成・fd_kind/fstat・dup2 参照数・EOF・
+# 読み手不在)、容量 4096 を超える流れ、読み手が先に
+# 終わる形、終了ステータスは最後の段、リダイレクトとの
+# 組み合わせ、構文エラーで起動しないこと、ジョブ枠不足、
+# 背景パイプライン、常駐ジョブの生存を見る。
+# rootfs 付きでは man pipe / man nish と、IwaC 素材が
+# ある環境では cat hello.txt | wc も見る
+drive test-bs1.log 60 <<'EOF'
+wait nish>
+send /test/pipetest\n
+wait pipetest ok
+wait nish>
+send /test/pipetest gen 100000 | /test/pipetest sink\n
+wait sink 100000 12492401
+wait nish>
+send /test/pipetest gen 100000 | /test/pipetest head1\n
+wait head1 10
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest fail\n
+wait exit status 7
+wait nish>
+send /test/pipetest gen 5 2> bs-err.txt | /test/pipetest sink\n
+wait sink 5 10
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest sink > bs-out.txt\n
+wait nish>
+send cat bs-out.txt\n
+wait sink 5 10
+wait nish>
+send | /test/pipetest sink\n
+wait pipeline: empty stage
+wait nish>
+send /test/pipetest gen 5 |\n
+wait pipeline: empty stage
+wait nish>
+send /test/pipetest gen 5 || /test/pipetest sink\n
+wait pipeline: || is not supported
+wait nish>
+send echo x | /test/pipetest sink\n
+wait echo: command not found
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest sink | /test/pipetest sink\n
+wait pipeline: only 2 stages for now
+wait nish>
+send /test/nap 4 &\n
+wait started
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest sink\n
+wait pipeline: no free job slot
+wait nish>
+send kill 3\n
+wait killed job 3
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest sink &\n
+wait sink 5 10
+send jobs\n
+wait /sbin/clock
+wait /sbin/vtcon
+wait nish>
+send echo bs-done\n
+wait bs-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bs1.log)
+rc=0
+case "$out" in *"pipetest FAIL"*) echo "  unexpected: pipetest FAIL"; rc=1 ;; esac
+check_order "$out" "pipetest ok" "sink 100000 12492401" \
+    "head1 10" "exit status 7" "sink 5 10" \
+    "pipeline: empty stage" "pipeline: || is not supported" \
+    "echo: command not found" \
+    "pipeline: only 2 stages for now" \
+    "pipeline: no free job slot" "killed job 3" \
+    "/sbin/clock" "/sbin/vtcon" "bs-done" \
+    "[kernel] back from user program" || rc=1
+if ! python3 make_rootfs.py > test-bs-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bs-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bs2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send man pipe\n
+wait anonymous pipe
+wait nish>
+send man nish\n
+wait KosabaOS shell
+wait nish>
+send echo bs-man-done\n
+wait bs-man-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bs2.log)
+check_order "$out" "anonymous pipe" "KosabaOS shell" \
+    "bs-man-done" "[kernel] back from user program" || rc=1
+if [ -f iwac-materials/wc.elf ] && [ -f iwac-materials/cat.elf ]; then
+drive test-bs3.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send cat hello.txt | wc\n
+wait 82
+wait nish>
+send echo bs-catwc-done\n
+wait bs-catwc-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bs3.log)
+check_order "$out" "82" "bs-catwc-done" \
+    "[kernel] back from user program" || rc=1
+else
+echo "  (iwac materials absent: cat | wc skipped)"
+fi
+fi
+report "BS pipe + Nish pipeline (pipe stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

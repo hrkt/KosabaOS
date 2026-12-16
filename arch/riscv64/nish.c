@@ -34,7 +34,14 @@
  *   <名前> [引数..] 2> <ファイル>   標準エラーをファイルへ
  *   <名前> [引数..] < <ファイル>    標準入力をファイルから
  *     リダイレクトはプログラム実行だけに付く (組み込み
- *     コマンドには付かない)。複数指定可、パイプは無い
+ *     コマンドには付かない)。複数指定可
+ *   <名前> [引数..] | <名前> [引数..]
+ *     2 段のパイプライン (doc/pipe-design.md 段0)。
+ *     各段はジョブとして起動し、終了ステータスは最後の
+ *     段のもの。組み込みコマンドは段にしないが、cat は
+ *     パイプライン内では外部コマンドとして解決する
+ *     (単独の cat は組み込み)。末尾の & で全体を
+ *     バックグラウンドにする
  *   run <名前> [引数..]  上と同じ実行の旧い書き方 (互換用)。
  *     解決の仕方は裸の形式と同じ
  *   jobs            バックグラウンドジョブの一覧
@@ -79,6 +86,7 @@
 #define SYS_KLOG_READ 30
 #define SYS_CHMOD 60
 #define SYS_FILE_MODE 61
+#define SYS_PIPE 67
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
@@ -728,7 +736,7 @@ static void cmd_kill(char *arg)
  * 最後が勝つ (先に指定したファイルは作られない)。
  * 2>&1 の形はまだ無い。組み込みコマンド (ls や echo 等)
  * へのリダイレクトは対象外で、プログラム実行だけに付く。
- * パイプは無い。
+ * パイプは下記の cmd_pipeline が段ごとにこの解釈を使う。
  *
  * やり方は「元の fd 0/1/2 を空き番号へ退避 → ファイルを
  * 開いて dup2 で差し替え → exec / job_run (子は fd 0/1/2 を
@@ -1331,6 +1339,251 @@ static void cmd_run(char *arg, int via_run)
     }
 }
 
+/* --- パイプライン (doc/pipe-design.md 段0) -----------------------
+ * `a | b` の 2 段だけを扱う。各段をジョブとして起動し、
+ * Nish が全段の終了を待つ。exec の親は凍結するので、両端を
+ * exec の親子には置けないためである。組み立ては、全段の
+ * 解決とジョブ枠の確認を先に済ませ、パイプを作って段を
+ * 起動し、渡した端は Nish がその場で閉じる順序にする
+ * (閉じ忘れると読み手が EOF を受け取れない)。
+ * リダイレクトは段ごとに解釈し、明示リダイレクトが
+ * パイプより勝つ (a >out | b では b が EOF を読む)。
+ * 組み込みコマンドは段にしない。ただし cat は組み込みと
+ * /usr/bin/cat が同名なので、パイプライン内では外部
+ * コマンドとして解決する (単独の cat は組み込みのまま)。
+ * 終了ステータスは最後の段のもの。途中の段がフォルト
+ * した場合は、その旨を表示する */
+
+struct pipe_stage {
+    char text[LINE_MAX];       /* 段の文字列 (parse_run が書き換える) */
+    char cmd[LINE_MAX];        /* リダイレクトを除いた並び */
+    char name[LINE_MAX];       /* コマンド名 */
+    char path[LINE_MAX + 16];  /* 解決した実行ファイル */
+    struct redir redirs[3];
+    int bg;
+    long job;
+};
+
+/* 空きジョブ枠の数。JOB_MAX はカーネルの vm.h と同じ 4
+ * (常駐 2 本で残り 2 本が通常の形) */
+static int free_job_slots(void)
+{
+    char buf[256];
+    long n = syscall3(SYS_JOB_LIST, (long)buf, sizeof(buf) - 1, 0);
+    long i;
+    int used = 0;
+    if (n <= 0) {
+        return 4;
+    }
+    for (i = 0; i < n; i++) {
+        if (buf[i] == '\n') {
+            used++;
+        }
+    }
+    return 4 - used;
+}
+
+/* 標準 fd 1 本を空き番号へ退避する。退避先を返す (-1 = 失敗) */
+static int save_std_fd(int fd)
+{
+    int slot;
+    for (slot = 7; slot >= 3; slot--) {
+        if (syscall3(SYS_FD_KIND, slot, 0, 0) < 0) {
+            break;
+        }
+    }
+    if (slot < 3 || syscall3(SYS_DUP2, fd, slot, 0) != slot) {
+        return -1;
+    }
+    return slot;
+}
+
+static void restore_std_fd(int fd, int slot)
+{
+    if (slot >= 0) {
+        syscall3(SYS_DUP2, slot, fd, 0);
+        syscall3(SYS_CLOSE, slot, 0, 0);
+    }
+}
+
+/* 段を 1 つ起動する。pipe_fd はこの段へ渡すパイプの端
+ * (段1 は書き端、段2 は読み端)、target_fd は差し替える
+ * 標準 fd (段1 は 1、段2 は 0)。明示リダイレクトが
+ * target_fd にあればそちらが勝ち、パイプの端は Nish が
+ * 閉じるだけになる。成功したらジョブ番号、失敗したら -1
+ * (エラー表示済み)。pipe_fd はどちらの場合も Nish 側では
+ * 閉じ済みになる */
+static long launch_stage(struct pipe_stage *st, int pipe_fd,
+                         int target_fd)
+{
+    int saved[3];
+    int saved_target = -1;
+    long r;
+
+    if (!st->redirs[target_fd].set) {
+        saved_target = save_std_fd(target_fd);
+        if (saved_target < 0) {
+            puts_(st->name);
+            puts_(": no free fd for pipeline\n");
+            syscall3(SYS_CLOSE, pipe_fd, 0, 0);
+            return -1;
+        }
+        syscall3(SYS_DUP2, pipe_fd, target_fd, 0);
+    }
+    /* 渡した端 (またはリダイレクトに負けた端) は Nish 側で
+     * 閉じる。fd の空きをリダイレクトの退避・一時 fd に
+     * 回すためでもある (MAX_FD = 8) */
+    syscall3(SYS_CLOSE, pipe_fd, 0, 0);
+    if (redir_apply(st->redirs, saved, st->name) != 0) {
+        restore_std_fd(target_fd, saved_target);
+        return -1;
+    }
+    r = syscall3(SYS_JOB_RUN, (long)st->path, (long)st->cmd, 0);
+    redir_restore(saved);
+    restore_std_fd(target_fd, saved_target);
+    if (r < 0) {
+        puts_(st->name);
+        puts_(": cannot start\n");
+        return -1;
+    }
+    job_notified_mask &= ~(1 << (int)r);
+    return r;
+}
+
+static void cmd_pipeline(char *line)
+{
+    struct pipe_stage stages[2];
+    char *p = line;
+    char *bar = 0;
+    int bars = 0;
+    int i;
+    unsigned int pfds[2];
+
+    /* 旧い run 形式の頭は落とす (run a | b も受ける) */
+    while (*p == ' ') {
+        p++;
+    }
+    if (p[0] == 'r' && p[1] == 'u' && p[2] == 'n' && p[3] == ' ') {
+        p += 4;
+        while (*p == ' ') {
+            p++;
+        }
+    }
+    for (i = 0; p[i] != '\0'; i++) {
+        if (p[i] == '|') {
+            if (p[i + 1] == '|') {
+                puts_("pipeline: || is not supported\n");
+                return;
+            }
+            bars++;
+            bar = p + i;
+        }
+    }
+    if (bars != 1) {
+        puts_("pipeline: only 2 stages for now\n");
+        return;
+    }
+    *bar = '\0';
+    /* 段の文字列を写す (parse_run が書き換えるため) */
+    for (i = 0; p[i] != '\0' && i < LINE_MAX - 1; i++) {
+        stages[0].text[i] = p[i];
+    }
+    stages[0].text[i] = '\0';
+    for (i = 0; bar[1 + i] != '\0' && i < LINE_MAX - 1; i++) {
+        stages[1].text[i] = bar[1 + i];
+    }
+    stages[1].text[i] = '\0';
+
+    for (i = 0; i < 2; i++) {
+        struct pipe_stage *st = &stages[i];
+        int j = 0;
+        int resolved;
+        if (parse_run(st->text, st->cmd, st->redirs, &st->bg,
+                      "pipeline") != 0) {
+            return;
+        }
+        if (st->cmd[0] == '\0') {
+            puts_("pipeline: empty stage\n");
+            return;
+        }
+        while (st->cmd[j] != '\0' && st->cmd[j] != ' ') {
+            st->name[j] = st->cmd[j];
+            j++;
+        }
+        st->name[j] = '\0';
+        /* 組み込みは段にしない。外部コマンドとして解決
+         * できない名前 (echo や ls 等) はここで弾く。
+         * cat は /usr/bin/cat があればそちらに当たる */
+        resolved = resolve_command(st->name, st->path,
+                                   sizeof(st->path));
+        if (resolved <= 0) {
+            puts_(st->name);
+            puts_(resolved < 0 ? ": permission denied\n"
+                               : ": command not found\n");
+            return;
+        }
+        st->job = -1;
+    }
+    if (stages[0].bg) {
+        puts_("pipeline: & is only allowed at the end\n");
+        return;
+    }
+    if (free_job_slots() < 2) {
+        puts_("pipeline: no free job slot\n");
+        return;
+    }
+    if (syscall3(SYS_PIPE, (long)pfds, 0, 0) != 0) {
+        puts_("pipeline: cannot create pipe\n");
+        return;
+    }
+    stages[0].job = launch_stage(&stages[0], (int)pfds[1], 1);
+    if (stages[0].job < 0) {
+        syscall3(SYS_CLOSE, (int)pfds[0], 0, 0);
+        return;
+    }
+    stages[1].job = launch_stage(&stages[1], (int)pfds[0], 0);
+    if (stages[1].job < 0) {
+        /* 起動済みの段を巻き戻す */
+        syscall3(SYS_JOB_KILL, stages[0].job, 0, 0);
+        job_notified_mask &= ~(1 << (int)stages[0].job);
+        return;
+    }
+    if (stages[1].bg) {
+        for (i = 0; i < 2; i++) {
+            puts_("job ");
+            put_dec_(stages[i].job);
+            puts_(": ");
+            puts_(stages[i].path);
+            puts_(" started\n");
+        }
+        return;
+    }
+    /* 前面: 段の順に待つ。待っている間コンソールの持ち主は
+     * その段になるので、先頭段がコンソールから読む形でも
+     * 入力が届く。下流はジョブとして進み、パイプが満杯に
+     * なれば上流が待ちに入って下流へ番が回る */
+    {
+        long status[2];
+        for (i = 0; i < 2; i++) {
+            status[i] = syscall3(SYS_JOB_WAIT, stages[i].job, 0, 0);
+            job_notified_mask &= ~(1 << (int)stages[i].job);
+        }
+        if (status[0] == -2) {
+            puts_(stages[0].name);
+            puts_(": program faulted\n");
+        }
+        if (status[1] == -2) {
+            puts_(stages[1].name);
+            puts_(": program faulted\n");
+        } else if (status[1] != 0 && status[1] != -1) {
+            puts_(stages[1].name);
+            puts_(": exit status ");
+            put_dec_(status[1]);
+            putc_('\n');
+        }
+    }
+}
+
 /* chmod <+x|-x|8進> <名前>: ファイルのモードを変える
  * (chmod 60 / file_mode 61、doc/syscalls.md のモードの
  * 節)。コンパイラの出力に実行ビットを立てるのが主な
@@ -1478,6 +1731,23 @@ void _start(void)
         puts_(PROMPT);
         readline(line);
 
+        /* パイプラインは組み込み判定より先に拾う。
+         * `|` を含む行は演算子として読む (クォートが無い
+         * ため、`|` を含む引数は書けない) */
+        {
+            int i;
+            int has_bar = 0;
+            for (i = 0; line[i] != '\0'; i++) {
+                if (line[i] == '|') {
+                    has_bar = 1;
+                }
+            }
+            if (has_bar) {
+                cmd_pipeline(line);
+                continue;
+            }
+        }
+
         /* コマンドと引数を最初の空白で分ける */
         arg = line;
         while (*arg != '\0' && *arg != ' ') {
@@ -1510,6 +1780,8 @@ void _start(void)
             puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
             puts_("<name> [..] 2> <file>  stderr to a file\n");
             puts_("<name> [..] < <file>   stdin from a file\n");
+            puts_("<a> | <b>       pipeline (2 stages, programs only;\n");
+            puts_("                cat in a pipeline is the external cat)\n");
             puts_("run <name> [..] same as above (old form)\n");
             puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");

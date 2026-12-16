@@ -306,6 +306,8 @@ void trap_init(void)
 /* 62 / 63 は symlink / readlink 用に予約 (doc/rootfs-design.md) */
 #define SYS_FSTAT 64
 #define SYS_STAT 65
+/* 66 は cred_get 候補に予約 (doc/privilege-design.md) */
+#define SYS_PIPE 67
 /* 70〜 は表示バッファ (WM 段2、doc/wm-design.md 案B) */
 #define SYS_FB_CLAIM 70
 #define SYS_FB_FLUSH 71
@@ -448,6 +450,7 @@ static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
 #define FD_KIND_CONSOLE_IN 1   /* コンソール入力 (標準入力の初期値) */
 #define FD_KIND_CONSOLE_OUT 2  /* コンソール出力 (標準出力・標準エラーの初期値) */
 #define FD_KIND_DEVICE 3       /* デバイスファイル (/dev、doc/dev-design.md 段1) */
+#define FD_KIND_PIPE 4         /* パイプ (doc/pipe-design.md 段0) */
 
 /* デバイスファイルの実体 (段1 は状態を持たない 3 つだけ)。
  * 読み書き両用の console と null / zero が FD_KIND_DEVICE
@@ -467,10 +470,96 @@ struct fd_entry {
     int kind;      /* FD_KIND_* (行き先の種類) */
     int dev;       /* DEV_* (デバイスファイルのとき。でなければ -1) */
     int access;    /* open のアクセス方式: 0 = 読み、1 = 書き、2 = 両用 */
+    int pipe;      /* パイプ実体の番号 (kind がパイプのとき。でなければ -1) */
 };
 
 static struct fd_entry fd_tables[VM_LEVELS][MAX_FD];  /* exec の段 + ジョブの段 */
 static struct fd_entry *fd_table;  /* trap_init で fd_tables[0] を指す */
+
+/* --- パイプ (doc/pipe-design.md 段0) --------------------------------
+ * カーネル内の固定長リングバッファを読み端・書き端の fd で
+ * 渡す。バッファ本体はページプールから 1 ページ借り、両端の
+ * 参照が無くなったら返す (静的配列だと 16 本 x 4096 バイトが
+ * BSS に常駐するため)。fd は実体への参照を持ち、dup2 と
+ * exec / job_run の標準 fd 引き継ぎで参照数が増え、close と
+ * 終了時後始末で減る。KosabaOS で最初の「複製しても同じ
+ * 実体を指す fd」である */
+#define PIPE_MAX 16
+#define PIPE_CAPACITY 4096
+
+struct pipe {
+    int used;
+    uint64_t page;   /* ページプールから借りた 1 ページ (物理アドレス) */
+    int head;        /* 次に読む位置 */
+    int tail;        /* 次に書く位置 */
+    int count;       /* 溜まっているバイト数 */
+    int readers;     /* 読み端の参照数 */
+    int writers;     /* 書き端の参照数 */
+    uint64_t id;     /* fstat の inode 相当用、再利用で増える */
+};
+static struct pipe pipes[PIPE_MAX];
+static uint64_t pipe_next_id = 1;
+
+/* パイプ待ちの走者を起こす (実体はジョブの節。待ち状態の
+ * 持ち主がそちらにあるため)。for_write = 1 なら書き待ち、
+ * 0 なら読み待ちを起こす */
+static void pipe_wake(int idx, int for_write);
+
+/* パイプ fd の参照を 1 つ増やす (dup2 / 引き継ぎ用)。
+ * アクセス方式が読み端 (0) か書き端 (1) かで数える先が違う */
+static void pipe_ref_inc(struct fd_entry *e)
+{
+    struct pipe *pp = &pipes[e->pipe];
+    if (e->access == 0) {
+        pp->readers++;
+    } else {
+        pp->writers++;
+    }
+}
+
+/* パイプ fd の参照を 1 つ減らす。相手側の待ちを起こし、
+ * 両端とも無くなったらページを返して実体を空きに戻す */
+static void pipe_ref_dec(struct fd_entry *e)
+{
+    struct pipe *pp = &pipes[e->pipe];
+    if (e->access == 0) {
+        pp->readers--;
+        if (pp->readers == 0) {
+            pipe_wake(e->pipe, 1);  /* 書き手に読み手不在を知らせる */
+        }
+    } else {
+        pp->writers--;
+        if (pp->writers == 0) {
+            pipe_wake(e->pipe, 0);  /* 読み手に EOF へ進ませる */
+        }
+    }
+    if (pp->readers == 0 && pp->writers == 0) {
+        page_free(pp->page);
+        pp->page = 0;
+        pp->used = 0;
+        pp->count = 0;
+    }
+}
+
+/* fd エントリを閉じる共通処理: SD 書き込みの締めと
+ * パイプ参照の解放を行い、未使用にする。戻り値は
+ * SD の書き戻しの結果 (0 / -1) */
+static int fd_close_entry(struct fd_entry *e)
+{
+    int r = 0;
+    if (!e->used) {
+        return 0;
+    }
+    if (e->kind == FD_KIND_FILE && e->is_sd && e->writable) {
+        r = fat_close_write(&e->fat);
+    }
+    if (e->kind == FD_KIND_PIPE) {
+        pipe_ref_dec(e);
+    }
+    e->used = 0;
+    e->pipe = -1;
+    return r;
+}
 
 /* 標準 fd の初期値を仕込む: 0 = コンソール入力、
  * 1 = コンソール出力、2 = コンソール出力 */
@@ -487,6 +576,7 @@ static void fd_set_std(struct fd_entry *t)
         t[i].writable = (i != 0);
         t[i].dev = -1;
         t[i].access = (i == 0) ? 0 : 1;
+        t[i].pipe = -1;
     }
 }
 
@@ -507,7 +597,17 @@ static void fd_table_init(void)
  * の節) */
 static void fd_copy_entry(struct fd_entry *dst, struct fd_entry *src)
 {
+    /* 複製先にパイプ fd が入っていたら、先に参照を減らす
+     * (dup2 は呼び出し側でも締めるが、引き継ぎ経路でも
+     * 漏らさないようここでも守る。dst == src は dup2 側で
+     * 除外済み) */
+    if (dst->used && dst->kind == FD_KIND_PIPE) {
+        pipe_ref_dec(dst);
+    }
     *dst = *src;
+    if (src->kind == FD_KIND_PIPE) {
+        pipe_ref_inc(dst);  /* 同じ実体を指す参照が 1 つ増える */
+    }
     if (src->kind == FD_KIND_FILE && src->is_sd && src->writable) {
         src->fat.dirty = 0;  /* 書き戻しは複製先だけが行う */
     }
@@ -807,6 +907,7 @@ static int dev_lookup(const char *rel)
 #define KSTAT_S_IFREG 0100000
 #define KSTAT_S_IFDIR 0040000
 #define KSTAT_S_IFCHR 0020000
+#define KSTAT_S_IFIFO 0010000
 #define KSTAT_FLAG_MTIME 1  /* flags ビット 0 = 更新時刻が有効 */
 
 struct kstat {
@@ -827,6 +928,7 @@ struct kstat {
 #define KSTAT_DEV_RAM 1
 #define KSTAT_DEV_DEV 2
 #define KSTAT_DEV_FAT 3
+#define KSTAT_DEV_PIPE 4
 
 static void kstat_init(struct kstat *st, uint32_t mode, uint32_t dev)
 {
@@ -961,6 +1063,15 @@ static int stat_of_fd(struct fd_entry *e, struct kstat *st)
         kstat_device(st, e->dev);
         return 0;
     }
+    if (e->kind == FD_KIND_PIPE) {
+        /* パイプは FIFO として返す (doc/pipe-design.md 段0)。
+         * 大きさ 0、更新時刻は不明、ブロック大きさの目安は
+         * パイプ容量、inode 相当は実体の id */
+        kstat_init(st, KSTAT_S_IFIFO | 0600, KSTAT_DEV_PIPE);
+        st->ino = pipes[e->pipe].id;
+        st->blksize = PIPE_CAPACITY;
+        return 0;
+    }
     if (e->is_sd) {
         /* FAT ファイル。大きさは fd の現在の値、時刻と inode
          * 相当は開いた時点の目録項の写し */
@@ -996,30 +1107,16 @@ static int stat_of_fd(struct fd_entry *e, struct kstat *st)
     }
 }
 
-/* SD 書き込みの締め忘れを拾う: テーブルの持ち主が close
- * しないまま終わった書き込み用 fd があれば、目録への
- * 書き戻し (fat_close_write) を済ませる。RAM FS 側は
- * close で何も起きないので対象は SD だけ */
-static void flush_sd_fds(struct fd_entry *t)
-{
-    int i;
-    for (i = 0; i < MAX_FD; i++) {
-        if (t[i].used && t[i].kind == FD_KIND_FILE &&
-            t[i].is_sd && t[i].writable) {
-            fat_close_write(&t[i].fat);
-        }
-    }
-}
-
 /* テーブルを使い回す前の初期化: 前の持ち主の SD 書き込みを
  * 締め、全 fd を閉じ、標準 fd の初期値を仕込む。exec /
  * job_run の子はこの後で親の標準 fd を引き継いで上書きする */
 static void clear_fds(struct fd_entry *t)
 {
     int i;
-    flush_sd_fds(t);  /* 使い回す前に前の持ち主の書き込みを締める */
+    /* 使い回す前に前の持ち主の SD 書き込みを締め、パイプの
+     * 参照を解放する (相手側の待ちもここで起こる) */
     for (i = 0; i < MAX_FD; i++) {
-        t[i].used = 0;
+        fd_close_entry(&t[i]);
     }
     fd_set_std(t);
 }
@@ -1057,10 +1154,12 @@ static void resume_parent(uint64_t *frame, uint64_t result)
     int i;
     gfx_fb_release_level(exec_depth);  /* 表示の持ち主なら返す (WM 段2) */
     exec_charge_pop();  /* 子の CPU を精算してから段を戻す */
-    /* 子が閉じ忘れた SD 書き込みはここで締める (子の fd
-     * テーブルはこの後しばらく残るが、目録の書き戻しは
-     * プログラムの終了時点で済ませるのが約束) */
-    flush_sd_fds(fd_tables[exec_depth]);
+    /* 子が閉じ忘れた SD 書き込みはここで締め、パイプの
+     * 参照も解放する (子の fd テーブルはこの後しばらく
+     * 残るが、目録の書き戻しはプログラムの終了時点で
+     * 済ませるのが約束。パイプの EOF も終了時点で相手へ
+     * 届く必要がある) */
+    clear_fds(fd_tables[exec_depth]);
     vm_pages_release(exec_depth);  /* 子のページをプールへ返す */
     exec_depth--;
     for (i = 0; i < 32; i++) {
@@ -1313,6 +1412,7 @@ static int do_exec(uint64_t *frame)
 #define JOB_STOPPED 2  /* 入力待ちで停止 (bg の getc) */
 #define JOB_DONE 3     /* 終わった (回収待ち、status が有効) */
 #define JOB_SLEEPING 4 /* sleep_ms で寝ている (sleep_until まで) */
+#define JOB_PIPE_WAIT 5 /* パイプの読み書き待ち (pipe_wait の実体) */
 
 struct job_slot {
     uint64_t frame[32];   /* 退避したレジスタ一式 */
@@ -1324,6 +1424,8 @@ struct job_slot {
     char cwd[PATH_MAX];
     uint64_t cpu;         /* 使った CPU 時間の積算 (time CSR の刻み) */
     uint64_t sleep_until; /* JOB_SLEEPING の起床時刻 (time CSR) */
+    int pipe_wait;        /* JOB_PIPE_WAIT のパイプ実体番号 (-1 = なし) */
+    int pipe_wait_write;  /* 1 = 書き待ち、0 = 読み待ち */
 };
 
 static struct job_slot jobs[JOB_MAX];
@@ -1343,7 +1445,9 @@ static struct {
     int sleeping;  /* sleep_ms で寝ている */
     uint64_t sleep_until; /* 前面の起床時刻 (time CSR) */
     uint64_t getc_until;  /* getc タイムアウトの期限 (0 = 無限) */
-} fg_save;
+    int pipe_wait;        /* パイプ待ちの実体番号 (-1 = なし) */
+    int pipe_wait_write;  /* 1 = 書き待ち、0 = 読み待ち */
+} fg_save = { .pipe_wait = -1 };
 
 static int cur_runner = 0;     /* 今走っている走者 (0 = 前面) */
 static int console_owner = 0;  /* コンソールの持ち主 (0 = 前面) */
@@ -1433,7 +1537,8 @@ static void charge_runner(void)
         return;
     }
     if (cur_runner == 0) {
-        if (!fg_getc_wait && !fg_save.blocked && !fg_save.sleeping) {
+        if (!fg_getc_wait && !fg_save.blocked && !fg_save.sleeping &&
+            fg_save.pipe_wait < 0) {
             fg_cpu[exec_depth] += now - runner_charge_last;
         }
     } else {
@@ -1511,6 +1616,7 @@ static int tasks_append_runners(char *buf, int n, int max)
     n = buf_puts(buf, n, max,
                  fg_save.blocked ? "waiting" :
                  fg_save.sleeping ? "sleeping" :
+                 fg_save.pipe_wait >= 0 ? "pipe" :
                  fg_getc_wait ? "input" : "running");
     n = buf_puts(buf, n, max, " cpu=");
     n = buf_put_dec(buf, n, max,
@@ -1529,7 +1635,8 @@ static int tasks_append_runners(char *buf, int n, int max)
         n = buf_puts(buf, n, max,
                      j->state == JOB_RUNNING ? "running" :
                      j->state == JOB_STOPPED ? "stopped" :
-                     j->state == JOB_SLEEPING ? "sleeping" : "done");
+                     j->state == JOB_SLEEPING ? "sleeping" :
+                     j->state == JOB_PIPE_WAIT ? "pipe" : "done");
         n = buf_puts(buf, n, max, " cpu=");
         n = buf_put_dec(buf, n, max, j->cpu / (TIMER_HZ / 1000));
         n = buf_put_ch(buf, n, max, '\n');
@@ -1631,7 +1738,7 @@ static void restore_runner(uint64_t *frame, int runner)
 static int runner_runnable(int r)
 {
     if (r == 0) {
-        if (fg_save.blocked) {
+        if (fg_save.blocked || fg_save.pipe_wait >= 0) {
             return 0;
         }
         /* 寝ている前面は、起床時刻を過ぎたら実行可能に戻る */
@@ -1655,6 +1762,27 @@ static int pick_next_runner(void)
         }
     }
     return cur_runner;
+}
+
+/* パイプ待ちの走者を起こす (pipe_ref_dec と読み書きの
+ * 完了から呼ぶ)。該当する待ち全員を起こしてよい。最初に
+ * 走った者が条件を消費し、他は syscall のやり直しで
+ * 待ち直す。公平さの保証は当面しない */
+static void pipe_wake(int idx, int for_write)
+{
+    int i;
+    if (fg_save.pipe_wait == idx &&
+        fg_save.pipe_wait_write == for_write) {
+        fg_save.pipe_wait = -1;
+    }
+    for (i = 0; i < JOB_MAX; i++) {
+        struct job_slot *j = &jobs[i];
+        if (j->state == JOB_PIPE_WAIT && j->pipe_wait == idx &&
+            j->pipe_wait_write == for_write) {
+            j->pipe_wait = -1;
+            j->state = JOB_RUNNING;
+        }
+    }
 }
 
 /* 生きているジョブ (FREE でないスロット) があるか */
@@ -1811,6 +1939,7 @@ static void jobs_kill_all(void)
     fg_save.sleeping = 0;
     fg_save.sleep_until = 0;
     fg_save.getc_until = 0;
+    fg_save.pipe_wait = -1;
     console_owner = 0;
     cur_runner = 0;
     gfx_set_focus(0);
@@ -1990,6 +2119,8 @@ static void do_job_run(uint64_t *frame)
         copy_str(j->cwd, proc_cwd(), PATH_MAX);  /* cwd は引き継ぐ */
         j->cpu = 0;
         j->sleep_until = 0;
+        j->pipe_wait = -1;
+        j->pipe_wait_write = 0;
         j->state = JOB_RUNNING;
         gfx_window_open(slot + 1, j->name);  /* ジョブの窓 (段B) */
         frame[FRAME_A0] = (uint64_t)(slot + 1);
@@ -2023,6 +2154,7 @@ static int job_line(char *buf, int max, int n, int idx)
     s = j->state == JOB_RUNNING ? "running"
         : j->state == JOB_STOPPED ? "stopped"
         : j->state == JOB_SLEEPING ? "sleeping"
+        : j->state == JOB_PIPE_WAIT ? "pipe"
                                   : "done status=";
     while (*s != '\0' && n < max) {
         buf[n++] = *s++;
@@ -2101,6 +2233,13 @@ static int do_job_wait(uint64_t *frame)
     console_owner = (int)num;
     if (j->state == JOB_STOPPED) {
         j->state = JOB_RUNNING;  /* 持ち主になるので再開 */
+    }
+    if (j->state == JOB_PIPE_WAIT) {
+        /* 持ち主として再開し、パイプ syscall をやり直させる。
+         * 条件がまだ整っていなければ、そちらで待ち直して
+         * 相手の段へ番が回る */
+        j->pipe_wait = -1;
+        j->state = JOB_RUNNING;
     }
     save_runner(frame, r_sepc());  /* ecall の位置で退避 */
     fg_save.blocked = 1;
@@ -2808,6 +2947,170 @@ static void kput_hex16(uint64_t x)
     }
 }
 
+/* --- パイプの読み書き (doc/pipe-design.md 段0) ----------------------
+ * 待ちはコンソール入力・sleep_ms と同じ作法: 文脈を ecall の
+ * 位置で保存して他の走者へ番を回し、再開時に syscall を
+ * やり直す。パイプ待ちの走者は実行可能として数えず、相手の
+ * 読み書きや close で pipe_wake が起こす。誰も走れない間は
+ * その場で trap_poll_priority と sched_poll を回しながら
+ * 条件を見直す (寝ている相手の起床もここで拾う)。 */
+
+static int pipe_wait_block(uint64_t *frame, int idx, int is_write)
+{
+    int next;
+    charge_runner();  /* 待ちに入る前に走っていた分を精算 */
+    if (cur_runner == 0) {
+        fg_save.pipe_wait = idx;
+        fg_save.pipe_wait_write = is_write;
+    } else {
+        struct job_slot *j = &jobs[cur_runner - 1];
+        j->pipe_wait = idx;
+        j->pipe_wait_write = is_write;
+        j->state = JOB_PIPE_WAIT;
+    }
+    next = pick_next_runner();
+    if (next == cur_runner) {
+        /* 起こせる相手が居ない: 待ち印を戻して呼び出し側の
+         * ポーリングへ落とす */
+        if (cur_runner == 0) {
+            fg_save.pipe_wait = -1;
+        } else {
+            struct job_slot *j = &jobs[cur_runner - 1];
+            j->pipe_wait = -1;
+            j->state = JOB_RUNNING;
+        }
+        return 0;
+    }
+    save_runner(frame, r_sepc());  /* ecall の位置で退避 */
+    restore_runner(frame, next);
+    return 1;
+}
+
+/* パイプから読む。is_getc = 1 は getc (1 バイト、EOF は -1)、
+ * 0 は read (a1 = バッファ、a2 = 最大バイト数、EOF は 0)。
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
+static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
+                        int is_getc)
+{
+    uint64_t max = is_getc ? 1 : frame[FRAME_A2];
+    if (e->access != 0) {
+        frame[FRAME_A0] = (uint64_t)-1;  /* 書き端からは読めない */
+        return 0;
+    }
+    if (max == 0) {
+        frame[FRAME_A0] = 0;
+        return 0;
+    }
+    /* バッファの範囲は待つ前に確かめる (データを消費して
+     * から失敗しない) */
+    if (!is_getc && !user_range_ok(frame[FRAME_A1], max)) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    for (;;) {
+        struct pipe *pp = &pipes[e->pipe];
+        unsigned char *ring = (unsigned char *)pp->page;
+        if (pp->count > 0) {
+            uint64_t n = max < (uint64_t)pp->count
+                             ? max : (uint64_t)pp->count;
+            uint64_t done = 0;
+            unsigned char first = ring[pp->head];
+            while (done < n) {
+                uint64_t seg = n - done;
+                uint64_t room = (uint64_t)(PIPE_CAPACITY - pp->head);
+                if (seg > room) {
+                    seg = room;
+                }
+                if (!is_getc &&
+                    copy_to_user(frame[FRAME_A1] + done,
+                                 ring + pp->head, seg) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    return 0;
+                }
+                pp->head = (pp->head + (int)seg) % PIPE_CAPACITY;
+                pp->count -= (int)seg;
+                done += seg;
+            }
+            pipe_wake(e->pipe, 1);  /* 空きができたので書き手を起こす */
+            frame[FRAME_A0] = is_getc ? (uint64_t)first : n;
+            return 0;
+        }
+        if (pp->writers == 0) {
+            frame[FRAME_A0] = is_getc ? (uint64_t)-1 : 0;  /* EOF */
+            return 0;
+        }
+        if (pipe_wait_block(frame, e->pipe, 0)) {
+            return 1;
+        }
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
+/* パイプへ書く。is_putc = 1 は putc (1 バイト、戻り値は常に
+ * 0 で、読み手が居なければ捨てる)、0 は write (a1 = バッファ、
+ * a2 = バイト数、部分書き込み可、読み手不在は -1)。
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
+static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
+                         int is_putc)
+{
+    uint64_t len = is_putc ? 1 : frame[FRAME_A2];
+    if (e->access != 1) {
+        frame[FRAME_A0] = is_putc ? 0 : (uint64_t)-1;
+        return 0;
+    }
+    if (len == 0) {
+        frame[FRAME_A0] = 0;
+        return 0;
+    }
+    /* fd の向きと範囲を先に確かめ、その後に読み手不在を見る */
+    if (!is_putc && !user_range_ok(frame[FRAME_A1], len)) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    for (;;) {
+        struct pipe *pp = &pipes[e->pipe];
+        unsigned char *ring = (unsigned char *)pp->page;
+        int space;
+        if (pp->readers == 0) {
+            frame[FRAME_A0] = is_putc ? 0 : (uint64_t)-1;
+            return 0;
+        }
+        space = PIPE_CAPACITY - pp->count;
+        if (space > 0) {
+            uint64_t n = len < (uint64_t)space ? len
+                                               : (uint64_t)space;
+            uint64_t done = 0;
+            while (done < n) {
+                uint64_t seg = n - done;
+                uint64_t room = (uint64_t)(PIPE_CAPACITY - pp->tail);
+                if (seg > room) {
+                    seg = room;
+                }
+                if (is_putc) {
+                    ring[pp->tail] = (unsigned char)frame[FRAME_A0];
+                } else if (copy_from_user(ring + pp->tail,
+                                          frame[FRAME_A1] + done,
+                                          seg) != 0) {
+                    frame[FRAME_A0] = (uint64_t)-1;
+                    return 0;
+                }
+                pp->tail = (pp->tail + (int)seg) % PIPE_CAPACITY;
+                pp->count += (int)seg;
+                done += seg;
+            }
+            pipe_wake(e->pipe, 0);  /* データが入ったので読み手を起こす */
+            frame[FRAME_A0] = is_putc ? 0 : n;
+            return 0;
+        }
+        if (pipe_wait_block(frame, e->pipe, 1)) {
+            return 1;
+        }
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
 /* コンソール入力の読み (getc syscall と、コンソール入力 fd
  * への read の共通経路。仕様は doc/syscalls.md の 2 番と
  * 5 番)。is_read = 0 は getc: a1 = タイムアウト (ミリ秒、
@@ -3082,6 +3385,12 @@ static int do_syscall(uint64_t *frame)
          * 通らない */
         char c = (char)frame[FRAME_A0];
         struct fd_entry *e = &fd_table[1];
+        if (e->used && e->kind == FD_KIND_PIPE) {
+            if (do_pipe_write(frame, e, 1)) {
+                return 1;  /* 走者切り替え済み */
+            }
+            break;
+        }
         if (e->used && (e->kind == FD_KIND_CONSOLE_OUT ||
                         (e->kind == FD_KIND_DEVICE &&
                          e->dev == DEV_CONSOLE && e->access != 0))) {
@@ -3212,7 +3521,11 @@ static int do_syscall(uint64_t *frame)
          * 位置から 1 バイト (終端は -1)、閉じている・
          * 書く向きなら -1 */
         struct fd_entry *e = &fd_table[0];
-        if (e->used && (e->kind == FD_KIND_CONSOLE_IN ||
+        if (e->used && e->kind == FD_KIND_PIPE) {
+            if (do_pipe_read(frame, e, 1)) {
+                return 1;  /* 走者切り替え済み */
+            }
+        } else if (e->used && (e->kind == FD_KIND_CONSOLE_IN ||
                         (e->kind == FD_KIND_DEVICE &&
                          e->dev == DEV_CONSOLE && e->access != 1))) {
             if (do_console_read(frame, 0)) {
@@ -3263,7 +3576,7 @@ static int do_syscall(uint64_t *frame)
          * テーブルに残す) */
         gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();
-        flush_sd_fds(fd_table);
+        clear_fds(fd_table);  /* SD の締めとパイプ参照の解放 */
         user_exit_jump();  /* ここからは戻ってこない */
         break;
     case SYS_OPEN: {
@@ -3329,6 +3642,7 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].is_sd = is_sd;
                 fd_table[i].dev = dev;
                 fd_table[i].access = access;
+                fd_table[i].pipe = -1;
                 if (dev == DEV_CONSOLE && access == 0) {
                     fd_table[i].kind = FD_KIND_CONSOLE_IN;
                 } else if (dev == DEV_CONSOLE && access == 1) {
@@ -3358,6 +3672,12 @@ static int do_syscall(uint64_t *frame)
              fd_table[fd].access == 1)) {
             /* 書き専用で開いたデバイスからは読めない */
             frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_PIPE) {
+            if (do_pipe_read(frame, &fd_table[fd], 0)) {
+                return 1;  /* 走者切り替え済み */
+            }
             break;
         }
         if (fd_table[fd].kind == FD_KIND_DEVICE &&
@@ -3459,14 +3779,10 @@ static int do_syscall(uint64_t *frame)
         } else {
             /* SD の書き込み用 fd は、閉じるときに目録への
              * 書き戻しまで済ませる (書き込み対応 段2/3)。
-             * 失敗したら -1 を返す */
-            int r = 0;
-            if (fd_table[fd].kind == FD_KIND_FILE &&
-                fd_table[fd].is_sd && fd_table[fd].writable) {
-                r = fat_close_write(&fd_table[fd].fat);
-            }
-            fd_table[fd].used = 0;
-            frame[FRAME_A0] = (uint64_t)r;
+             * パイプは参照を減らして相手側の待ちを起こす。
+             * SD の書き戻しが失敗したら -1 を返す */
+            frame[FRAME_A0] =
+                (uint64_t)fd_close_entry(&fd_table[fd]);
         }
         break;
     }
@@ -4004,6 +4320,80 @@ static int do_syscall(uint64_t *frame)
         frame[FRAME_A0] = 0;
         break;
     }
+    case SYS_PIPE: {
+        /* pipe (67): パイプを作り、読み端・書き端の fd を
+         * 結果バッファ (u32 x2) へ書く。flags は当面 0 のみ
+         * 有効で、未知のビットは黙って無視せず -1
+         * (doc/pipe-design.md 段0、doc/syscalls.md の
+         * パイプの節)。空き fd が 2 本無い・実体の上限・
+         * ページ不足では片方だけ作らずに -1 */
+        uint32_t fds[2];
+        int i, rfd = -1, wfd = -1, idx = -1;
+        uint64_t page;
+        if (frame[FRAME_A1] != 0 ||
+            !user_range_ok(frame[FRAME_A0], sizeof(fds))) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        for (i = 3; i < MAX_FD; i++) {
+            if (!fd_table[i].used) {
+                if (rfd < 0) {
+                    rfd = i;
+                } else {
+                    wfd = i;
+                    break;
+                }
+            }
+        }
+        for (i = 0; i < PIPE_MAX; i++) {
+            if (!pipes[i].used) {
+                idx = i;
+                break;
+            }
+        }
+        if (rfd < 0 || wfd < 0 || idx < 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        page = page_alloc();
+        if (page == 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        pipes[idx].used = 1;
+        pipes[idx].page = page;
+        pipes[idx].head = 0;
+        pipes[idx].tail = 0;
+        pipes[idx].count = 0;
+        pipes[idx].readers = 1;
+        pipes[idx].writers = 1;
+        pipes[idx].id = pipe_next_id++;
+        for (i = 0; i < 2; i++) {
+            struct fd_entry *e = &fd_table[i == 0 ? rfd : wfd];
+            e->file = 0;
+            e->pos = 0;
+            e->used = 1;
+            e->writable = i;       /* 読み端 0、書き端 1 */
+            e->is_sd = 0;
+            e->kind = FD_KIND_PIPE;
+            e->dev = -1;
+            e->access = i;         /* 読み端 0、書き端 1 */
+            e->pipe = idx;
+        }
+        fds[0] = (uint32_t)rfd;
+        fds[1] = (uint32_t)wfd;
+        if (copy_to_user(frame[FRAME_A0],
+                         (const unsigned char *)fds,
+                         sizeof(fds)) != 0) {
+            /* 範囲は確認済みなので通常来ない。来たら巻き戻す */
+            fd_close_entry(&fd_table[rfd]);
+            fd_close_entry(&fd_table[wfd]);
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        frame[FRAME_A0] = 0;
+        break;
+    }
     case SYS_CREATE: {
         char name[PATH_MAX];
         char abs[PATH_MAX];
@@ -4073,6 +4463,7 @@ static int do_syscall(uint64_t *frame)
                 fd_table[i].is_sd = is_sd;
                 fd_table[i].kind = FD_KIND_FILE;
                 fd_table[i].dev = -1;
+                fd_table[i].pipe = -1;
                 fd_table[i].access = 1;
                 frame[FRAME_A0] = (uint64_t)i;
                 break;
@@ -4094,6 +4485,12 @@ static int do_syscall(uint64_t *frame)
              fd_table[fd].access == 0)) {
             /* 読み専用で開いたデバイスへは書けない */
             frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (fd_table[fd].kind == FD_KIND_PIPE) {
+            if (do_pipe_write(frame, &fd_table[fd], 0)) {
+                return 1;  /* 走者切り替え済み */
+            }
             break;
         }
         if (fd_table[fd].kind == FD_KIND_DEVICE &&
@@ -4222,14 +4619,10 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = newfd;  /* そのまま */
             break;
         }
-        /* 先に SD の書き込み用ファイルが入っていたら、
-         * 差し替え前に目録への書き戻しを済ませる
+        /* 先に SD の書き込み用ファイルやパイプが入っていたら、
+         * 差し替え前に締めと参照解放を済ませる
          * (close と同じ締め) */
-        if (fd_table[newfd].used &&
-            fd_table[newfd].kind == FD_KIND_FILE &&
-            fd_table[newfd].is_sd && fd_table[newfd].writable) {
-            fat_close_write(&fd_table[newfd].fat);
-        }
+        fd_close_entry(&fd_table[newfd]);
         fd_copy_entry(&fd_table[newfd], &fd_table[oldfd]);
         frame[FRAME_A0] = newfd;
         break;
@@ -4237,7 +4630,7 @@ static int do_syscall(uint64_t *frame)
     case SYS_FD_KIND: {
         /* fd_kind (19): 行き先の種類 (0 = ファイル、
          * 1 = コンソール入力、2 = コンソール出力、
-         * 3 = デバイス) を返す。
+         * 3 = デバイス、4 = パイプ) を返す。
          * 閉じている fd・範囲外は -1 */
         uint64_t fd = frame[FRAME_A0];
         if (fd >= MAX_FD || !fd_table[fd].used) {
@@ -5023,7 +5416,7 @@ void trap_handler(uint64_t *frame, int from_user)
         }
         gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();  /* 根が落ちたらジョブも全部終わらせる */
-        flush_sd_fds(fd_table);  /* 根のプログラムの書き込みも締める */
+        clear_fds(fd_table);  /* 根の SD の締めとパイプ参照の解放 */
         user_exit_jump();  /* ここからは戻ってこない */
     }
 

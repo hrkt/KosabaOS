@@ -66,6 +66,7 @@ test/fdtest    fdtest.elf    exec required       all
 test/redirtest redirtest.elf exec required       all
 test/devtest   devtest.elf   exec required       all
 test/stattest  stattest.elf  exec required       all
+test/pipetest  pipetest.elf  exec required       all
 test/mmaptest  mmaptest.elf  exec required       all
 test/fattest   fattest.elf   exec required       all
 test/misalign  misalign.elf  exec required       all
@@ -93,6 +94,8 @@ share/man/fnv.md    man/fnv.md   file required all
 share/man/uname.md  man/uname.md file required all
 share/man/man.md    man/man.md   file required all
 share/man/iwac.md   man/iwac.md  file required all
+share/man/nish.md   man/nish.md  file required all
+share/man/pipe.md   man/pipe.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail)、

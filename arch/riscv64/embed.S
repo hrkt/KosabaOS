@@ -127,6 +127,12 @@ stattest_prog_start:
     .incbin "stattest.elf"
 stattest_prog_end:
 
+    .globl pipetest_prog_start
+    .globl pipetest_prog_end
+pipetest_prog_start:
+    .incbin "pipetest.elf"
+pipetest_prog_end:
+
     .globl devtest_prog_start
     .globl devtest_prog_end
 devtest_prog_start:
