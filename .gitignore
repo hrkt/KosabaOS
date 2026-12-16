@@ -21,3 +21,7 @@ arch/riscv64/.test-select-run.sh
 __pycache__/
 test-vblk.img
 test-rootfs.img
+
+# IwaC 素材 (build-iwac-materials.sh の生成物と取得先)
+/arch/riscv64/iwac-materials/
+/arch/riscv64/.iwac-src/

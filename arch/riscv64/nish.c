@@ -1456,6 +1456,18 @@ void _start(void)
     char line[LINE_MAX];
 
     puts_("Nish, the KosabaOS shell. Type 'help'.\n");
+    /* 同梱ツールの案内 (motd 的な1行)。IwaC 素材が
+     * 入っている構成 (Web デモ / Docker 版) でだけ出す。
+     * 静かな起動の方針どおり、常駐の開始行ではなく
+     * シェルの挨拶の一部として出す */
+    {
+        long fd = syscall3(SYS_OPEN, (long)"/usr/bin/iwac", 0, 0);
+        if (fd >= 0) {
+            syscall3(SYS_CLOSE, fd, 0, 0);
+            puts_("Bundled: iwac (C compiler), wc/cat/head/tail "
+                  "(OpenBSD ports). Licenses: /usr/share/licenses/\n");
+        }
+    }
     /* スタートアップ (常駐プログラムの起動) は段4 から
      * 番人 getty の仕事。Nish はシェルに専念する
      * (doc/userland-design.md 決定 7) */
