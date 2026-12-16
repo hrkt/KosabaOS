@@ -88,17 +88,22 @@ else
 fi
 echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
 
-# --- 1. 素材を用意する (あれば) ---
-# fnv は IwaC 製で成果物があるときだけ埋め込まれる。
-# IwaC が隣にあれば毎回ビルドし直してソースに追随させる
-MATERIALS=""
-if [ -f "$ARCH/fnv/build-fnv.sh" ] && \
-   [ -d "${IWAC_DIR:-$REPO/../../iwac/iwac}" ]; then
+# --- 1. 素材を用意する ---
+# IwaC 一式 (iwac 本体、OpenBSD 移植の wc/cat/head/tail、
+# libc) はデモの目玉として常に入れる。取得と版の固定は
+# arch/riscv64/build-iwac-materials.sh が担い、手元に IwaC が
+# 無ければ公開リポジトリから固定コミットを取得する。
+# fnv も同じ IwaC で毎回ビルドし直してソースに追随させる
+MATERIALS=iwac
+CROSS_COMPILE="$CROSS_COMPILE" sh "$ARCH/build-iwac-materials.sh"
+if [ -z "${IWAC_DIR:-}" ] && [ ! -d "$REPO/../../iwac/iwac" ]; then
+    IWAC_DIR="$ARCH/.iwac-src"
+    export IWAC_DIR
+fi
+if [ -f "$ARCH/fnv/build-fnv.sh" ]; then
     sh "$ARCH/fnv/build-fnv.sh" >/dev/null
     echo "build-demo: fnv material built"
-    MATERIALS=fnv
-else
-    echo "build-demo: IwaC が無いので fnv 素材なしで進める" >&2
+    MATERIALS="$MATERIALS,fnv"
 fi
 # ikesu 素材も同様。無ければ ikesu 無しのデモになる
 IKESU_DIR=${IKESU_DIR:-$REPO/../../ikesu}

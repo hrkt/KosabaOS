@@ -1,0 +1,184 @@
+#!/bin/sh
+# build-iwac-materials.sh -- IwaC 素材を rootfs 用に用意する
+#
+# Web デモ (web-demo/build-demo.sh) と Docker 版
+# (docker/Dockerfile) の両方から呼ばれる共通手順。
+# 最新 IwaC をビルドして、rootfs マニフェストの
+# optional:iwac 組の成果物を iwac-materials/ 配下へ置く:
+#
+#   iwac-materials/iwac.elf   KosabaOS 上で動く iwac 本体
+#   iwac-materials/wc.elf     OpenBSD wc の移植 (examples/wc.c)
+#   iwac-materials/cat.elf    OpenBSD cat の移植
+#   iwac-materials/head.elf   OpenBSD head の移植
+#   iwac-materials/tail.elf   OpenBSD tail の移植
+#   iwac-materials/libc/...   libc のヘッダとソース一式
+#   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
+#   iwac-materials/NOTICE.md  出所・版・ライセンス表記
+#
+# IwaC の取得と固定:
+#   既定は公開リポジトリ https://github.com/hrkt/IwaC.git を
+#   IWAC_REV (下の固定コミット) で取得する。KosabaOS
+#   リポジトリへ IwaC のソースやバイナリはコミットしない
+#   (fnv / ikesu 等の素材と同じ流儀)。最新へ追随するときは
+#   IWAC_REV を新しいコミットへ書き換える。
+#   手元に IwaC がある場合は IWAC_DIR で指せる。その場合は
+#   その作業木をそのまま使う (版は NOTICE に記録する)。
+#
+# iwac 本体は kosaba/build-kosaba.sh の形 (アリーナ既定
+# 約1.9MB、std プリセット) で組む。virt のデータ領域
+# 4MB 向けで、K210 の 1MB には収まらないため、マニフェスト
+# 側でも対象は virt のみ。BSD ツールはホスト版 iwac で
+# 各ソース冒頭のビルド例どおりに訳す。
+set -eu
+cd "$(dirname "$0")"
+ARCH=$(pwd)
+
+IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
+IWAC_REV=${IWAC_REV:-8dfd370dced1a379dd730f87c9e06d495b330f05}
+OUT="$ARCH/iwac-materials"
+
+# --- IwaC の作業木を用意する ---
+if [ -n "${IWAC_DIR:-}" ]; then
+    SRC=$IWAC_DIR
+elif [ -d "$ARCH/../../../../iwac/iwac/src" ]; then
+    # 手元の並び (~/workspace/iwac/iwac) があればそれを使う
+    SRC=$(cd "$ARCH/../../../../iwac/iwac" && pwd)
+else
+    SRC="$ARCH/.iwac-src"
+    if [ ! -d "$SRC/.git" ]; then
+        echo "iwac-materials: clone $IWAC_REPO"
+        git clone -q "$IWAC_REPO" "$SRC"
+    fi
+    git -C "$SRC" fetch -q origin "$IWAC_REV" 2>/dev/null || \
+        git -C "$SRC" fetch -q origin
+    git -C "$SRC" checkout -q "$IWAC_REV"
+fi
+REV=$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo unknown)
+echo "iwac-materials: IwaC $REV ($SRC)"
+
+# --- ホスト版 iwac をビルドする (BSD ツールの翻訳用) ---
+(cd "$SRC" && ./build.sh >/dev/null)
+IWAC="$SRC/iwac"
+
+# --- KosabaOS 上で動く iwac 本体 ---
+# build-kosaba.sh は CC の選び方を内蔵している。ここでは
+# 呼び出し側の CROSS_COMPILE があればそれを渡す
+if [ -n "${CROSS_COMPILE:-}" ]; then
+    (cd "$SRC" && CC="${CROSS_COMPILE}gcc" sh kosaba/build-kosaba.sh >/dev/null)
+else
+    (cd "$SRC" && sh kosaba/build-kosaba.sh >/dev/null)
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/licenses"
+cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
+
+# --- BSD ツール (OpenBSD 移植) ---
+# レシピは各ソース冒頭のビルド例と IwaC test.sh の
+# KosabaOS 向け ELF 生成に合わせる
+LIBC_COMMON="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
+(cd "$SRC" && "$IWAC" -I libc examples/wc.c $LIBC_COMMON \
+    > "$OUT/wc.elf")
+(cd "$SRC" && "$IWAC" -I libc examples/cat.c $LIBC_COMMON \
+    > "$OUT/cat.elf")
+(cd "$SRC" && "$IWAC" -I libc examples/head.c \
+    libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c \
+    libc/errno.c libc/err.c libc/getopt.c libc/malloc.c \
+    libc/kosaba_io.c \
+    > "$OUT/head.elf")
+(cd "$SRC" && "$IWAC" -I libc examples/tail/tail.c \
+    examples/tail/forward.c examples/tail/reverse.c \
+    examples/tail/read.c examples/tail/misc.c \
+    $LIBC_COMMON > "$OUT/tail.elf")
+echo "iwac-materials: wc/cat/head/tail built"
+
+# --- libc とサンプルソース ---
+# KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
+# 例: iwac --out hello.elf -I /usr/include hello.c \
+#       /usr/lib/stdio.c \
+#       /usr/lib/string.c /usr/lib/malloc.c \
+#       /usr/lib/kosaba_io.c
+cp "$SRC"/libc/*.c "$SRC"/libc/*.h "$OUT/libc/"
+cp "$SRC"/libc/sys/*.h "$OUT/libc/sys/"
+cp "$SRC/examples/hello-libc.c" "$SRC/examples/hello-kosaba.c" \
+   "$SRC/examples/wc.c" "$SRC/examples/cat.c" \
+   "$SRC/examples/head.c" "$OUT/examples/"
+cp "$SRC"/examples/tail/*.c "$SRC"/examples/tail/*.h \
+   "$SRC/examples/tail/README.md" "$OUT/examples/tail/"
+
+# --- BSD ツールのライセンス文 ---
+# バイナリ配布時の条件 (著作権表示とライセンス条件の
+# 再現) を満たすため、各ソース冒頭の表示をそのまま
+# 抜き出して /usr/share/licenses/ 配下へ置く
+python3 - "$SRC" "$OUT/licenses" <<'PYEOF'
+import os, re, sys
+src, out = sys.argv[1], sys.argv[2]
+tools = {
+    'wc':   [('OpenBSD usr.bin/wc', ['examples/wc.c'])],
+    'cat':  [('OpenBSD bin/cat', ['examples/cat.c'])],
+    'head': [('OpenBSD usr.bin/head', ['examples/head.c'])],
+    'tail': [('OpenBSD usr.bin/tail',
+              ['examples/tail/tail.c', 'examples/tail/forward.c',
+               'examples/tail/reverse.c', 'examples/tail/read.c',
+               'examples/tail/misc.c', 'examples/tail/extern.h'])],
+}
+for name, groups in tools.items():
+    parts = []
+    for origin, files in groups:
+        parts.append('%s (%s)\n' % (name, origin))
+        for rel in files:
+            text = open(os.path.join(src, rel),
+                        encoding='utf-8', errors='replace').read()
+            # Copyright を含む最初のブロックコメントを抜く
+            m = None
+            for cand in re.finditer(r'/\*.*?\*/', text, re.S):
+                if 'Copyright' in cand.group(0):
+                    m = cand
+                    break
+            if m is None:
+                sys.exit('license not found in ' + rel)
+            block = m.group(0)
+            # コメント記号を外して素の文にする
+            lines = []
+            for line in block.splitlines():
+                line = re.sub(r'^\s*/\*[- ]?', '', line)
+                line = re.sub(r'^\s*\* ?', '', line)
+                line = re.sub(r'\*/\s*$', '', line)
+                lines.append(line.rstrip())
+            parts.append('\n[%s]\n%s\n' % (rel, '\n'.join(lines).strip()))
+    with open(os.path.join(out, name + '.txt'), 'w',
+              encoding='utf-8') as f:
+        f.write('\n'.join(parts))
+print('iwac-materials: licenses written')
+PYEOF
+
+# --- 出所とライセンス表記 ---
+cat > "$OUT/NOTICE.md" <<EOF
+# IwaC 素材について
+
+この rootfs には IwaC (自作 C コンパイラ) 一式が入っています。
+
+- IwaC: https://github.com/hrkt/IwaC
+- 版 (コミット): $REV
+- /usr/bin/iwac は KosabaOS 上で動く iwac 本体です。
+  例: iwac --out hello.elf hello.c、chmod +x hello.elf、
+  hello.elf の順で実行
+- libc のヘッダは /usr/include/、ソースは /usr/lib/ にあります。
+  printf を使う例は /usr/share/examples/hello-libc.c
+
+## BSD ツール
+
+/usr/bin/wc、cat、head、tail は OpenBSD のユーティリティを
+IwaC + libc へ移植したものです。元ソースは
+/usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
+BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
+写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
+tail.txt) にも置いてあります。
+
+- wc: OpenBSD usr.bin/wc (wc.c v1.12)
+- cat: OpenBSD bin/cat (cat.c v1.19)
+- head: OpenBSD usr.bin/head (head.c v1.11)
+- tail: OpenBSD usr.bin/tail (tail.c v1.16 ほか)
+EOF
+echo "iwac-materials: done -> $OUT"
+ls -l "$OUT"/*.elf

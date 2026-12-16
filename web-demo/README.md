@@ -46,8 +46,15 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
   distro の cargo でも wasm32-unknown-unknown ターゲットが
   入っていれば進める。wasm-bindgen-cli 0.2.130 は無ければ
   スクリプトが `cargo install` する（初回だけ少し重い）
-- 任意: IwaC と ikesu の素材。隣にあれば fnv / ikesu が
-  デモに入り、無ければその分だけ無いデモになる
+- IwaC 一式（iwac 本体、OpenBSD 移植の wc/cat/head/tail、
+  libc）は常に入る。手元に IwaC が無ければ公開リポジトリ
+  https://github.com/hrkt/IwaC から固定コミットを取得して
+  ビルドする（取得と固定は
+  `arch/riscv64/build-iwac-materials.sh`）。BSD ツールの
+  ライセンス文は rootfs 内の `/usr/share/licenses/` と
+  `/usr/share/doc/iwac/NOTICE.md` にある
+- 任意: ikesu の素材。隣にあれば ikesu がデモに入り、
+  無ければその分だけ無いデモになる
 
 ```sh
 cd web-demo

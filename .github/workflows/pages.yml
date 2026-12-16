@@ -7,8 +7,10 @@
 # Pages 成果物として上げるだけにする。ローカルと Actions で
 # 手順が二重管理にならないようにするため。
 #
-# 素材依存の埋め込みプログラム (fnv / ikesu 等) は Actions 上に
-# 素材が無いので入らない。build-demo.sh は素材なしでも通る。
+# IwaC 一式 (iwac 本体、OpenBSD 移植ツール、libc) は
+# build-demo.sh が公開リポジトリから固定コミットを取得して
+# ビルドし、rootfs へ入れる。ikesu 等の素材依存プログラムは
+# Actions 上に素材が無いので入らない。
 name: Deploy KosabaOS web demo to Pages
 
 on:

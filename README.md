@@ -107,3 +107,38 @@ riscv64-linux-gnu-gcc --version
 - xv6 など他の人のコードは `../reference/` に置き、参照だけする。
   ここへ丸ごと取り込まない。コミットはしないが、こちらも
   ローカルに溜まっていってよい。
+
+## 同梱ツールと謝辞
+
+使わせていただいているものと、同梱しているものを、
+何の目的で使っているかの区分ごとに挙げる。起動時の
+Nish の挨拶にも同梱ツールの案内が短く出る。
+
+### デモの土台として使っているもの
+
+- [riscv-rust](https://github.com/takahirox/riscv-rust) (MIT)
+  — Web デモの RISC-V エミュレータ
+- [OpenSBI](https://github.com/riscv-software-src/opensbi)
+  (BSD-2-Clause) — ブートファームウェア
+- [xterm.js](https://github.com/xtermjs/xterm.js) (MIT)
+  — Web デモのターミナル表示
+
+ライセンス文は `web-demo/LICENSES/` にある。
+
+### ユーザーランドとして入っているもの
+
+Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
+次のツールが同梱される。
+
+- [IwaC](https://github.com/hrkt/IwaC) — 自作 C コンパイラ。
+  ゲスト上で `iwac` として動き、libc (ヘッダは
+  `/usr/include/`、ソースは `/usr/lib/`) と合わせて
+  KosabaOS 上でコンパイルできる。取得と版の固定は
+  `arch/riscv64/build-iwac-materials.sh`、出所と版は
+  ゲスト内の `/usr/share/doc/iwac/NOTICE.md` に記録される
+- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail`
+  — IwaC + libc へ移植したもの。元ソースはゲスト内の
+  `/usr/share/examples/`、ライセンス文 (BSD 3 条項) の
+  写しは `/usr/share/licenses/` 配下に置いてある
+
+ありがとうございます。
