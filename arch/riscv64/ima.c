@@ -79,7 +79,8 @@ static char upper_(char c)
     return c;
 }
 
-/* 単語列を 1 行 cap 文字までに折り返す。'|' は改行。
+/* 単語列を 1 行 cap 文字までに折り返す。'|' と "\\n" は改行
+ * (Nish では | がパイプ演算子なので、シェルからは \\n と書く)。
  * 行は大文字化して lines に詰める。行数を返す。
  * cap より長い単語は途中で割る。行がいっぱいになったら
  * 以降の単語は落とす (バッファの外へは書かない) */
@@ -97,7 +98,8 @@ static int wrap(char **words, int nwords, int cap,
         if (nl >= MAX_LINES) {
             break;
         }
-        if (wl == 1 && w[0] == '|') {
+        if ((wl == 1 && w[0] == '|') ||
+            (wl == 2 && w[0] == '\\' && w[1] == 'n')) {
             lines[nl][cur] = '\0';
             nl++;
             cur = 0;

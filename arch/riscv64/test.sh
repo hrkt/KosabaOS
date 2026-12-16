@@ -1292,7 +1292,7 @@ drive test-ag.log 15 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run ima fs-seek | seek merge\n
+send run ima fs-seek \\n seek merge\n
 wait ima: done
 wait nish>
 send dmesg\n
@@ -1338,7 +1338,7 @@ drive test-ai.log 15 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send run oled hello | new display\n
+send run oled hello \\n new display\n
 wait oled: done
 wait nish>
 send dmesg\n
