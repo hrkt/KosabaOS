@@ -21,9 +21,11 @@ FROM debian:bookworm-slim AS builder
 
 # riscv64-linux-gnu-gcc が build.sh のシステムツール経路に
 # 当たる。python3 は make_sd_image.py / make_rootfs.py 用。
+# libc6-dev はホスト iwac のリンクに要る (--no-install-recommends
+# では gcc だけでは Scrt1.o / crti.o が入らない)。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      gcc-riscv64-linux-gnu gcc python3 git ca-certificates \
+      gcc-riscv64-linux-gnu gcc libc6-dev python3 git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
