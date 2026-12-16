@@ -119,8 +119,24 @@ if (materials.includes('fnv')) {
 }
 
 send('ls /usr/bin');
-for (const name of ['man*', 'wm*']) {
+const usrBinNames = ['man*', 'wm*'];
+if (materials.includes('iwac')) {
+  usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*');
+}
+for (const name of usrBinNames) {
   check('ls /usr/bin has ' + name, out.includes(name));
+}
+
+if (materials.includes('iwac')) {
+  send('wc hello.txt');
+  check('wc hello.txt', /2\s+14\s+82\s+hello\.txt/.test(out));
+  send('ls /usr/share/licenses');
+  for (const name of ['wc.txt', 'cat.txt', 'head.txt', 'tail.txt']) {
+    check('ls /usr/share/licenses has ' + name, out.includes(name));
+  }
+  send('head -n 3 /usr/share/licenses/wc.txt');
+  check('license text visible',
+    out.includes('Copyright') && out.includes('OpenBSD'));
 }
 
 send('man wm');

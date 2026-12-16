@@ -53,14 +53,22 @@
 </div>
 <footer>
 <p>KosabaOS 本体のリポジトリ: <a href="https://github.com/hrkt/KosabaOS">github.com/hrkt/KosabaOS</a></p>
-<p>このデモは <strong><a href="https://github.com/takahirox/riscv-rust">riscv-rust</a></strong>
-  (ブラウザで動く RISC-V エミュレータ) を使わせていただいて動いています。
-  あわせて <a href="https://github.com/riscv-software-src/opensbi">OpenSBI</a> と
-  <a href="https://github.com/xtermjs/xterm.js">xterm.js</a> も使わせていただいています。
+<p>デモの土台として使わせていただいているもの:
+  <strong><a href="https://github.com/takahirox/riscv-rust">riscv-rust</a></strong>
+  (ブラウザで動く RISC-V エミュレータ)、
+  <a href="https://github.com/riscv-software-src/opensbi">OpenSBI</a>、
+  <a href="https://github.com/xtermjs/xterm.js">xterm.js</a>。
   ありがとうございます。
   (ライセンス: <a href="LICENSES/riscv-rust-MIT.txt">riscv-rust (MIT)</a> /
   <a href="LICENSES/OpenSBI-BSD-2-Clause.txt">OpenSBI (BSD-2-Clause)</a> /
   <a href="LICENSES/xterm.js-MIT.txt">xterm.js (MIT)</a>)</p>
+<p>ユーザーランドとして同梱しているもの:
+  <a href="https://github.com/hrkt/IwaC">IwaC</a> (自作 C コンパイラ。
+  ゲスト上で <code>iwac</code> として動きます)、
+  OpenBSD ユーティリティの移植 <code>wc</code> / <code>cat</code> /
+  <code>head</code> / <code>tail</code>。
+  各ツールのライセンス文はゲスト内の <code>/usr/share/licenses/</code> と
+  <code>/usr/share/doc/iwac/NOTICE.md</code> に置いてあります。</p>
 </footer>
 <script type="module">
 import init, { WasmRiscv } from './pkg/riscv_emu_rust_wasm.js';
