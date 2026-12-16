@@ -12,9 +12,10 @@
 # rootfs.img をソースから生成し、runtime には QEMU と
 # 成果物だけを入れる。生成済み成果物を取り込む形に
 # しないのは、イメージの中身がソースと対応することと、
-# 素材依存プログラム (fnv / ikesu / nami 等、リポジトリ外の
-# 成果物が要るもの) が入らない割り切りを、web-demo の
-# Actions 版と同じく明示するため。
+# IwaC 一式 (iwac 本体、OpenBSD 移植ツール、libc) は
+# builder が公開リポジトリから固定コミットを取得して
+# ビルドし、rootfs へ入れる (web-demo と同じ)。
+# ikesu / nami 等の素材依存プログラムは入らない。
 
 FROM debian:bookworm-slim AS builder
 
@@ -22,7 +23,7 @@ FROM debian:bookworm-slim AS builder
 # 当たる。python3 は make_sd_image.py / make_rootfs.py 用。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      gcc-riscv64-linux-gnu python3 \
+      gcc-riscv64-linux-gnu gcc python3 git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -33,6 +34,7 @@ COPY . .
 # (省略すると unknown 表示になる)。
 ARG KERNEL_VERSION=unknown
 RUN cd arch/riscv64 \
+ && sh build-iwac-materials.sh \
  && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" ./build.sh \
  && python3 make_rootfs.py --board virt \
       --kernel-version "$KERNEL_VERSION"

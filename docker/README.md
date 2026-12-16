@@ -65,10 +65,36 @@ docker run --rm -it -e KOSABA_SD=none kosabaos
 (virt) と rootfs.img を生成し、runtime には
 qemu-system-riscv64、OpenSBI、成果物だけが入る。
 
-素材依存プログラム (fnv、ikesu、nami、karei 等、
-リポジトリ外の成果物が要るもの) は入らない。
+ikesu、nami、karei 等の素材依存プログラムは入らない。
 web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
 の顔ぶれは素材のある手元ビルドより小さい。
+
+## 同梱ツールと謝辞
+
+目的の区分ごとに挙げる。起動時の Nish の挨拶にも
+同梱ツールの案内が短く出る。
+
+### 実行の土台として使っているもの
+
+- QEMU (qemu-system-riscv64) — virt マシンの実行
+- [OpenSBI](https://github.com/riscv-software-src/opensbi)
+  (BSD-2-Clause) — ブートファームウェア
+
+### ユーザーランドとして入っているもの
+
+- [IwaC](https://github.com/hrkt/IwaC) — 自作 C コンパイラ。
+  ゲスト上で `iwac` として動き、libc (ヘッダは
+  `/usr/include/`、ソースは `/usr/lib/`) と合わせて
+  KosabaOS 上でコンパイルできる。ビルド時に公開
+  リポジトリから固定コミットを取得する
+  (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
+  ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
+- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail`
+  — 元ソースはゲスト内の `/usr/share/examples/`、
+  ライセンス文 (BSD 3 条項) の写しは
+  `/usr/share/licenses/` 配下に置いてある
+
+ありがとうございます。
 
 バージョン番号はリポジトリ直下の VERSION が正本。
 git ハッシュは `.git` をビルドコンテキストに入れない
