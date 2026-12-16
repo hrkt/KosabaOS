@@ -134,7 +134,7 @@ if (materials.includes('iwac')) {
   for (const name of ['wc.txt', 'cat.txt', 'head.txt', 'tail.txt']) {
     check('ls /usr/share/licenses has ' + name, out.includes(name));
   }
-  send('head -n 3 /usr/share/licenses/wc.txt');
+  send('head -n 6 /usr/share/licenses/wc.txt');
   check('license text visible',
     out.includes('Copyright') && out.includes('OpenBSD'));
 }
