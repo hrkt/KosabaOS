@@ -137,6 +137,9 @@ if (materials.includes('iwac')) {
   send('head -n 6 /usr/share/licenses/wc.txt');
   check('license text visible',
     out.includes('Copyright') && out.includes('OpenBSD'));
+  send('cat hello.txt | wc');
+  check('cat hello.txt | wc (pipe)',
+    /2\s+14\s+82/.test(out));
 }
 
 send('man wm');
