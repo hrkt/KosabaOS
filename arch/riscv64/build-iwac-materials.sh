@@ -34,7 +34,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-8dfd370dced1a379dd730f87c9e06d495b330f05}
+IWAC_REV=${IWAC_REV:-81556440fe77e2af651ca2e07779a6ef0d8b64ae}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
