@@ -2,13 +2,13 @@
 
 ## Synopsis
 
-    nish
+    nish [-v]
 
 ## Description
 
 KosabaOS のシェル。組み込みコマンド (help / nils / nicat /
 write / rm / chmod / mkdir / rmdir / cd / pwd / echo /
-vt / ps / dmesg / clear / jobs / fg / kill / exit) と、
+vt / ps / dmesg / clear / jobs / fg / kill / set / exit) と、
 プログラムの実行を受け付ける。
 
 プログラム名は、組み込みが優先し、次に実行ビットのある
@@ -38,6 +38,15 @@ OpenBSD 移植) として解決する。組み込みの `nils` と
 エラーになる。`||` は未対応で、空の段は構文エラー。
 クォートが無いため、`|` を含む引数は書けない。
 ima / oled の改行の合図は `\n` と書く。
+
+前面実行とパイプラインでは、既定で正常終了を表示しない。
+終了ステータスが非0のときとフォルトしたときは表示する。
+`nish -v` で起動するか、組み込みの `set -v` を使うと、
+各プログラムの終了を `job: done <パス> status=<値>` の形で
+表示する。`set +v` で既定に戻り、引数なしの `set` は
+現在の状態を表示する。バックグラウンドジョブの完了通知は、
+この設定にかかわらずプロンプトの前に表示する。カーネルの
+ジョブ終了記録は画面ではなく `dmesg` 側に残る。
 
 ## See Also
 
