@@ -13,9 +13,10 @@
 # rootfs.img をソースから生成し、runtime には QEMU と
 # 成果物だけを入れる。生成済み成果物を取り込む形に
 # しないのは、イメージの中身がソースと対応することと、
-# IwaC 一式 (iwac 本体、OpenBSD 移植ツール、libc) は
-# builder が公開リポジトリから固定コミットを取得して
-# ビルドし、rootfs へ入れる (web-demo と同じ)。
+# IwaC 一式 (iwac 本体、OpenBSD 移植ツール、libc) と
+# tako + Microsoft BASIC は builder が公開リポジトリから
+# 固定コミットを取得してビルドし、rootfs へ入れる
+# (web-demo と同じ)。
 # ikesu / nami 等の素材依存プログラムは入らない。
 
 FROM debian:bookworm-slim AS builder
@@ -24,9 +25,10 @@ FROM debian:bookworm-slim AS builder
 # 当たる。python3 は make_sd_image.py / make_rootfs.py 用。
 # libc6-dev はホスト iwac のリンクに要る (--no-install-recommends
 # では gcc だけでは Scrt1.o / crti.o が入らない)。
+# cc65 は tako の basic.bin 組み立てに使う。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      gcc-riscv64-linux-gnu gcc libc6-dev python3 git ca-certificates \
+      gcc-riscv64-linux-gnu gcc libc6-dev python3 git ca-certificates cc65 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -39,6 +41,7 @@ ARG KERNEL_VERSION=unknown
 ARG KOSABA_BUILD_NUMBER=unknown
 RUN cd arch/riscv64 \
  && sh build-iwac-materials.sh \
+ && sh build-tako-materials.sh \
  && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" \
       KOSABA_BUILD_NUMBER="$KOSABA_BUILD_NUMBER" ./build.sh \
  && python3 make_rootfs.py --board virt \

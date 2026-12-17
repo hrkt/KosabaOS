@@ -23,6 +23,15 @@
 
 ## Unreleased
 
+### 追加
+
+- Web デモと Docker 版に tako + Microsoft BASIC を同梱:
+  `/usr/bin/tako` (自作 6502 エミュレータ) と
+  `/usr/share/tako/basic.bin` (mist64/msbasic)、
+  `man tako`、ライセンス表記
+  (`/usr/share/licenses/tako.txt`)。起動は
+  `tako /usr/share/tako/basic.bin`、終了は ESC
+
 ## 0.2.0 - 2026-12-18
 
 0.1.0 (2026-12-15) 以降の機能追加をまとめて真ん中を

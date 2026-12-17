@@ -60,6 +60,11 @@ command -v node >/dev/null 2>&1 || \
 command -v make >/dev/null 2>&1 || \
     add_missing "make (OpenSBI のビルドに使う)" \
         "例: sudo apt install make / brew install make"
+if [ -z "${CC65_DIR:-}" ]; then
+    command -v ca65 >/dev/null 2>&1 && command -v ld65 >/dev/null 2>&1 || \
+        add_missing "cc65 (ca65 / ld65、tako の basic.bin 組み立てに使う)" \
+            "例: sudo apt install cc65 / brew install cc65。場所は CC65_DIR で指せる"
+fi
 for tool in gcc objcopy ld; do
     command -v "${CROSS_COMPILE}$tool" >/dev/null 2>&1 || \
         add_missing "${CROSS_COMPILE}$tool (カーネルと OpenSBI のビルドに使う)" \
@@ -90,12 +95,14 @@ echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
 
 # --- 1. 素材を用意する ---
 # IwaC 一式 (iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls、
-# libc) はデモの目玉として常に入れる。取得と版の固定は
-# arch/riscv64/build-iwac-materials.sh が担い、手元に IwaC が
-# 無ければ公開リポジトリから固定コミットを取得する。
+# libc) と tako + Microsoft BASIC はデモの目玉として常に
+# 入れる。取得と版の固定は build-iwac-materials.sh と
+# build-tako-materials.sh が担い、手元に無ければ公開
+# リポジトリから固定コミットを取得する。
 # fnv も同じ IwaC で毎回ビルドし直してソースに追随させる
-MATERIALS=iwac
+MATERIALS=iwac,tako
 CROSS_COMPILE="$CROSS_COMPILE" sh "$ARCH/build-iwac-materials.sh"
+sh "$ARCH/build-tako-materials.sh"
 if [ -z "${IWAC_DIR:-}" ] && [ ! -d "$REPO/../../iwac/iwac" ]; then
     IWAC_DIR="$ARCH/.iwac-src"
     export IWAC_DIR

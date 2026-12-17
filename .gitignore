@@ -25,3 +25,8 @@ test-rootfs.img
 # IwaC 素材 (build-iwac-materials.sh の生成物と取得先)
 /arch/riscv64/iwac-materials/
 /arch/riscv64/.iwac-src/
+# tako 素材 (build-tako-materials.sh の生成物と取得先)
+/arch/riscv64/tako-materials/
+/arch/riscv64/.tako-src/
+/arch/riscv64/.msbasic-src/
+/arch/riscv64/.tako-work/

@@ -43,6 +43,10 @@
   <code>uux wiki KosabaOS</code> で Wikipedia の要約をホストブリッジ経由で引けます。
   <code>man wm</code> でコマンドの説明も読めます。
   パイプも使えます (<code>cat hello.txt | wc</code>)。
+  <code>tako /usr/share/tako/basic.bin</code> で Microsoft BASIC も
+  動きます (MEMORY SIZE? と TERMINAL WIDTH? はそのまま Enter、
+  キーワードと変数名は大文字、INPUT の区切りはセミコロン、
+  終了は ESC)。
   右の画面は LCD の絵で、<code>vt both</code> で端末画面、<code>wm</code> でデスクトップが見えます。
   <code>paint</code> を起動すると、右の画面の上でマウスやタッチで絵が描けます (色は 1〜8 キー、q で終了)。</header>
 <div id="main">
@@ -67,9 +71,13 @@
   <a href="https://github.com/hrkt/IwaC">IwaC</a> (自作 C コンパイラ。
   ゲスト上で <code>iwac</code> として動きます)、
   OpenBSD ユーティリティの移植 <code>wc</code> / <code>cat</code> /
-  <code>head</code> / <code>tail</code> / <code>ls</code>。
+  <code>head</code> / <code>tail</code> / <code>ls</code>、
+  <a href="https://github.com/hrkt/tako">tako</a>
+  (自作 6502 エミュレータ) と Microsoft BASIC
+  (<a href="https://github.com/mist64/msbasic">mist64/msbasic</a>)。
   各ツールのライセンス文はゲスト内の <code>/usr/share/licenses/</code> と
-  <code>/usr/share/doc/iwac/NOTICE.md</code> に置いてあります。</p>
+  <code>/usr/share/doc/iwac/NOTICE.md</code>、
+  <code>/usr/share/doc/tako/NOTICE.md</code> に置いてあります。</p>
 </footer>
 <script type="module">
 import init, { WasmRiscv } from './pkg/riscv_emu_rust_wasm.js';

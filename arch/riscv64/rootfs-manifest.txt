@@ -96,6 +96,7 @@ share/man/man.md    man/man.md   file required all
 share/man/iwac.md   man/iwac.md  file required all
 share/man/nish.md   man/nish.md  file required all
 share/man/pipe.md   man/pipe.md  file required all
+share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls)、
@@ -179,3 +180,13 @@ share/licenses/cat.txt iwac-materials/licenses/cat.txt file optional:iwac virt
 share/licenses/head.txt iwac-materials/licenses/head.txt file optional:iwac virt
 share/licenses/tail.txt iwac-materials/licenses/tail.txt file optional:iwac virt
 share/licenses/ls.txt iwac-materials/licenses/ls.txt file optional:iwac virt
+
+# --- tako 素材 (build-tako-materials.sh が用意する) ---
+# 6502 エミュレータ tako と Microsoft BASIC (msbasic) の
+# basic.bin。Web デモと Docker 版に同梱する。出所と
+# ライセンスは share/doc/tako/NOTICE.md と
+# share/licenses/tako.txt による。
+bin/tako              tako-materials/tako.elf       exec optional:tako all
+share/tako/basic.bin  tako-materials/basic.bin      file optional:tako all
+share/licenses/tako.txt tako-materials/licenses/tako.txt file optional:tako all
+share/doc/tako/NOTICE.md tako-materials/NOTICE.md   file optional:tako all
