@@ -1858,15 +1858,18 @@ static void job_round_robin(uint64_t *frame)
     }
 }
 
-/* 符号つき 10 進をログへ (終了ステータスは -2 もありうる) */
-static void kput_sdec(uint64_t v)
+/* 符号つき 10 進をログ専用で残す (終了ステータスは
+ * -2 もありうる)。ジョブの終了は普段の画面には出さず、
+ * dmesg で追える形にする。前面やパイプラインの結果表示は
+ * Nish が持ち、-v のときだけ各段の終了も出す */
+static void lkput_sdec(uint64_t v)
 {
     int64_t sv = (int64_t)v;
     if (sv < 0) {
-        kputc('-');
-        kput_dec((uint64_t)(-sv));
+        lkputc('-');
+        lkput_dec((uint64_t)(-sv));
     } else {
-        kput_dec(v);
+        lkput_dec(v);
     }
 }
 
@@ -1887,11 +1890,11 @@ static void job_finish(uint64_t *frame, uint64_t status)
 
     clear_fds(fd_tables[level]);  /* SD 書き込みの締めも含む */
     vm_pages_release(level);
-    kputs("job: done ");
-    kputs(j->name);
-    kputs(" status=");
-    kput_sdec(status);
-    kputc('\n');
+    lkputs("job: done ");
+    lkputs(j->name);
+    lkputs(" status=");
+    lkput_sdec(status);
+    lkputc('\n');
 
     if (fg_save.blocked && fg_save.wait_job == jobno) {
         j->state = JOB_FREE;
@@ -2288,9 +2291,9 @@ static void do_job_kill(uint64_t *frame)
     }
     gfx_window_close((int)num);
     gfx_set_focus(0);
-    kputs("job: killed ");
-    kputs(j->name);
-    kputc('\n');
+    lkputs("job: killed ");
+    lkputs(j->name);
+    lkputc('\n');
     frame[FRAME_A0] = 0;
 }
 

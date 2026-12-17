@@ -2934,6 +2934,28 @@ wait nish>
 send /test/pipetest gen 5 | /test/pipetest fail\n
 wait exit status 7
 wait nish>
+send set\n
+wait verbose jobs off
+wait nish>
+send set -v\n
+wait verbose jobs on
+wait nish>
+send /test/pipetest gen 5 | /test/pipetest sink\n
+wait job: done /test/pipetest status=0
+wait nish>
+send set +v\n
+wait verbose jobs off
+wait nish>
+send /test/nap 1 &\n
+wait started
+wait nish>
+sleep 2
+send echo bs-bg-check\n
+wait bs-bg-check
+wait done status=0
+wait nish>
+send fg 3\n
+wait nish>
 send /test/pipetest gen 5 2> bs-err.txt | /test/pipetest sink\n
 wait sink 5 10
 wait nish>
@@ -2981,8 +3003,16 @@ EOF
 out=$(strip_ticks < test-bs1.log)
 rc=0
 case "$out" in *"pipetest FAIL"*) echo "  unexpected: pipetest FAIL"; rc=1 ;; esac
+# job: done は set -v 中のパイプライン2段分だけ。
+# 既定の前面・パイプラインでは出ず、背景ジョブの完了通知
+# (job N: ... done status=0) は既定でも出る
+job_done_count=$(printf '%s' "$out" | grep -o "job: done" | wc -l)
+[ "$job_done_count" -eq 2 ] || rc=1
 check_order "$out" "pipetest ok" "sink 100000 12492401" \
-    "head1 10" "exit status 7" "sink 5 10" \
+    "head1 10" "exit status 7" "verbose jobs off" \
+    "verbose jobs on" "job: done /test/pipetest status=0" \
+    "job: done /test/pipetest status=0" "verbose jobs off" \
+    "done status=0" "sink 5 10" \
     "pipeline: empty stage" "pipeline: || is not supported" \
     "echo: command not found" \
     "pipeline: only 2 stages for now" \

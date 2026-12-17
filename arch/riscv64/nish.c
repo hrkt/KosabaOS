@@ -48,6 +48,11 @@
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
  *   kill <番号>     ジョブを強制終了する
+ *   set [-v|+v]     ジョブ終了表示の切り替え (起動時 -v も可)。
+ *     既定では前面実行とパイプラインの正常終了は出さず、
+ *     非0・フォルトだけ出す。-v では各プログラムの
+ *     job: done <パス> status=<値> を出す。バックグラウンド
+ *     ジョブの完了通知は既定でも出す
  *   echo <本文>     本文をそのまま表示
  *   ps              カーネルタスクの一覧
  *   dmesg           カーネルログを表示
@@ -107,6 +112,7 @@ static long getc_(void) { return syscall3(SYS_GETC, 0, 0, 0); }
 static long getc_to_(long ms) { return syscall3(SYS_GETC, 0, ms, 0); }
 
 static int job_notified_mask;  /* Done 通知済みのジョブ番号のビット */
+static int verbose_jobs;       /* -v: 前面・パイプ各段の終了も出す */
 
 static void puts_(const char *s)
 {
@@ -133,6 +139,32 @@ static void put_dec_(long v)
     while (n > 0) {
         putc_(buf[--n]);
     }
+}
+
+/* 符号つき 10 進を出す (-v の status=-2 用) */
+static void put_sdec_(long v)
+{
+    if (v < 0) {
+        putc_('-');
+        put_dec_(-v);
+    } else {
+        put_dec_(v);
+    }
+}
+
+/* -v のときだけ、前面実行やパイプライン各段の終了を
+ * 1 行で出す。カーネル側の同じ記録は dmesg 専用で、
+ * 普段の画面を埋めない */
+static void report_job_done(const char *path, long status)
+{
+    if (!verbose_jobs) {
+        return;
+    }
+    puts_("job: done ");
+    puts_(path);
+    puts_(" status=");
+    put_sdec_(status);
+    putc_('\n');
 }
 
 static int streq(const char *a, const char *b)
@@ -672,10 +704,44 @@ static void cmd_jobs(void)
     }
 }
 
+/* job_list から番号 no のジョブ名を out へ写す。
+ * fg の -v 表示用で、見つからなければ空文字列にする */
+static void job_name_of(long no, char *out, int out_max)
+{
+    char buf[256];
+    long n = syscall3(SYS_JOB_LIST, (long)buf, sizeof(buf) - 1, 0);
+    long i = 0;
+
+    out[0] = '\0';
+    if (n <= 0) {
+        return;
+    }
+    buf[n] = '\0';
+    while (i < n) {
+        long s = i;
+        while (i < n && buf[i] != '\n') {
+            i++;
+        }
+        if (i - s >= 8 && buf[s] == 'j' &&
+            buf[s + 4] - '0' == no) {
+            long k = s + 7;  /* "job N: " の次が名前 */
+            int m = 0;
+            while (k < i && buf[k] != ' ' && m < out_max - 1) {
+                out[m++] = buf[k++];
+            }
+            out[m] = '\0';
+            return;
+        }
+        i++;
+    }
+}
+
 /* fg [番号]: ジョブを前面にして終わるまで待つ。
- * 結果の出し方は run に倣う */
+ * 結果の出し方は run に倣う。既定では非0・フォルトだけ、
+ * -v では正常終了も job: done の形で出す */
 static void cmd_fg(char *arg)
 {
+    char name[LINE_MAX];
     long no;
     long r;
 
@@ -688,10 +754,13 @@ static void cmd_fg(char *arg)
         puts_("fg: no job\n");
         return;
     }
+    job_name_of(no, name, sizeof(name));
     r = syscall3(SYS_JOB_WAIT, no, 0, 0);
     job_notified_mask &= ~(1 << (int)no);  /* 回収したので通知不要 */
     if (r == -1) {
         puts_("fg: no such job\n");
+    } else if (verbose_jobs && name[0] != '\0') {
+        report_job_done(name, r);
     } else if (r == -2) {
         puts_("fg: program faulted\n");
     } else if (r != 0) {
@@ -726,6 +795,26 @@ static void cmd_kill(char *arg)
         puts_("killed job ");
         put_dec_(no);
         putc_('\n');
+    }
+}
+
+/* set [-v|+v]: ジョブ終了表示の切り替え。引数なしは
+ * 現在の状態を表示する。起動時の nish -v でも同じ状態に
+ * なる。バックグラウンドジョブの完了通知は、この設定に
+ * かかわらず出す */
+static void cmd_set(char *arg)
+{
+    if (*arg == '\0') {
+        puts_(verbose_jobs ? "verbose jobs on\n"
+                           : "verbose jobs off\n");
+    } else if (streq(arg, "-v")) {
+        verbose_jobs = 1;
+        puts_("verbose jobs on\n");
+    } else if (streq(arg, "+v")) {
+        verbose_jobs = 0;
+        puts_("verbose jobs off\n");
+    } else {
+        puts_("usage: set [-v|+v]\n");
     }
 }
 
@@ -1328,6 +1417,8 @@ static void cmd_run(char *arg, int via_run)
     if (r == -1) {
         puts_(who);
         puts_(": cannot start\n");
+    } else if (verbose_jobs) {
+        report_job_done(path, r);
     } else if (r == -2) {
         puts_(who);
         puts_(": program faulted\n");
@@ -1566,14 +1657,19 @@ static void cmd_pipeline(char *line)
             status[i] = syscall3(SYS_JOB_WAIT, stages[i].job, 0, 0);
             job_notified_mask &= ~(1 << (int)stages[i].job);
         }
-        if (status[0] == -2) {
+        if (verbose_jobs) {
+            /* 確認したいときだけ、各段の終了を段の順に出す */
+            report_job_done(stages[0].path, status[0]);
+            report_job_done(stages[1].path, status[1]);
+        } else if (status[0] == -2) {
             puts_(stages[0].name);
             puts_(": program faulted\n");
         }
-        if (status[1] == -2) {
+        if (!verbose_jobs && status[1] == -2) {
             puts_(stages[1].name);
             puts_(": program faulted\n");
-        } else if (status[1] != 0 && status[1] != -1) {
+        } else if (!verbose_jobs && status[1] != 0 &&
+                   status[1] != -1) {
             puts_(stages[1].name);
             puts_(": exit status ");
             put_dec_(status[1]);
@@ -1702,9 +1798,18 @@ static void cmd_ps(void)
 }
 
 __attribute__((section(".text.start")))
-void _start(void)
+void _start(int argc, char **argv)
 {
     char line[LINE_MAX];
+    int i;
+
+    /* nish -v で起動したら、最初からジョブ終了表示を出す。
+     * 普段の getty 起動は引数なしで、既定は出さない */
+    for (i = 1; i < argc; i++) {
+        if (streq(argv[i], "-v")) {
+            verbose_jobs = 1;
+        }
+    }
 
     puts_("Nish, the KosabaOS shell. Type 'help'.\n");
     /* 同梱ツールの案内 (motd 的な1行)。IwaC 素材が
@@ -1784,6 +1889,7 @@ void _start(void)
             puts_("jobs            list background jobs\n");
             puts_("fg [n]          wait for a background job in front\n");
             puts_("kill <n>        stop a background job\n");
+            puts_("set [-v|+v]     show job completion (default: off)\n");
             puts_("echo <text>     print text\n");
             puts_("vt [lcd|serial|both]  output destination\n");
             puts_("ps              kernel tasks\n");
@@ -1816,6 +1922,8 @@ void _start(void)
             cmd_fg(arg);
         } else if (streq(line, "kill")) {
             cmd_kill(arg);
+        } else if (streq(line, "set")) {
+            cmd_set(arg);
         } else if (streq(line, "echo")) {
             puts_(arg);
             putc_('\n');
