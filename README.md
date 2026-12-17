@@ -1,5 +1,11 @@
 # KosabaOS
 
+<img src="assets/logo.svg" alt="KosabaOS ロゴ" width="160">
+
+ロゴは直線の K の開いた所に縞模様の抽象サバが入る形で、
+正本は [`assets/logo.svg`](assets/logo.svg)、単色版は
+[`assets/logo-mono.svg`](assets/logo-mono.svg)。
+
 特定のチップに縛られない自作 OS。最初のターゲットは riscv64、
 将来 arm64 (Raspberry Pi など) と x86_64 にも広げられるよう、
 アーキテクチャ依存のコードは `arch/<arch>/` に閉じ込め、

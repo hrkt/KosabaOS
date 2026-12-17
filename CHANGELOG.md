@@ -31,6 +31,10 @@
   `man tako`、ライセンス表記
   (`/usr/share/licenses/tako.txt`)。起動は
   `tako /usr/share/tako/basic.bin`、終了は ESC
+- KosabaOS のロゴ: 直線の K の開いた所に縞模様の抽象サバが
+  入る形。正本は `assets/logo.svg`、単色版
+  `assets/logo-mono.svg`、PNG は `assets/logo-*.png`。
+  トップ README 冒頭と Web デモの header / favicon に表示
 
 ## 0.2.0 - 2026-12-18
 
