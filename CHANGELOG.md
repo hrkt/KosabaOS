@@ -36,6 +36,12 @@
   `assets/logo-mono.svg`、PNG は `assets/logo-*.png`。
   トップ README 冒頭と Web デモの header / favicon に表示
 
+### 変更
+
+- 起動時の ASCII アートを K ロゴの形へ差し替え:
+  直線の K の開いた所に縞模様の抽象サバが入る
+  9 行の表示で、右に KosabaOS の文字を添えた
+
 ## 0.2.0 - 2026-12-18
 
 0.1.0 (2026-12-15) 以降の機能追加をまとめて真ん中を
