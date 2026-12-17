@@ -139,8 +139,8 @@ def main():
            and expect("nish>", 5000, cursor=boot_cursor))
 
     print("== scenario K2: ls / cat ==")
-    ok = command("ls /bin", "nish\\*")
-    ok = command("cat hello.txt",
+    ok = command("nils /bin", "nish\\*")
+    ok = command("nicat hello.txt",
                  "Hello from the KosabaOS RAM filesystem\\.") and ok
     report("K2 ls / cat", ok)
 
@@ -160,32 +160,32 @@ def main():
 
     print("== scenario K4: run failure (regression) ==")
     ok = command("run nosuch.elf", "run: cannot start")
-    ok = command("ls /bin", "nish\\*") and ok
+    ok = command("nils /bin", "nish\\*") and ok
     report("K4 run failure keeps the shell alive", ok)
 
     print("== scenario K5: write + cat + rm ==")
     ok = command("write memo.txt hw-test", "wrote memo\\.txt")
-    ok = command("cat memo.txt", "hw-test") and ok
+    ok = command("nicat memo.txt", "hw-test") and ok
     ok = command("rm memo.txt", "removed memo\\.txt") and ok
-    ok = command("cat memo.txt", "cat: no such file") and ok
+    ok = command("nicat memo.txt", "nicat: no such file") and ok
     report("K5 write + cat + rm", ok)
 
     print("== scenario K7: /mnt/sd failure is graceful ==")
     # 存在しない名前では、ハングもクラッシュもせず
     # 「無し」で返り、シェルが生き続けること
     # (SD が読めない状態でも同じ経路で -1 になる)
-    ok = command("cat /mnt/sd/NOSUCH.TXT", "cat: no such file")
-    ok = command("ls /bin", "nish\\*") and ok
+    ok = command("nicat /mnt/sd/NOSUCH.TXT", "nicat: no such file")
+    ok = command("nils /bin", "nish\\*") and ok
     report("K7 /mnt/sd failure keeps the shell alive", ok)
 
     print("== scenario K8: fs stage 4 (directories + cwd) ==")
     # 実カードのルート一覧 (DCIM / MISC / BOOT.PY) が
     # ls /mnt/sd で出ること、/mnt/sd へ cd して相対パスで
     # BOOT.PY が読めること、RAM 側の mkdir / cd / pwd
-    ok = command("ls /mnt/sd", "BOOT\\.PY")
-    ok = command("ls /mnt/sd", "DCIM") and ok
+    ok = command("nils /mnt/sd", "BOOT\\.PY")
+    ok = command("nils /mnt/sd", "DCIM") and ok
     ok = command("cd /mnt/sd", "nish>") and ok
-    ok = command("cat BOOT.PY", "fpioa_manager") and ok
+    ok = command("nicat BOOT.PY", "fpioa_manager") and ok
     ok = command("cd /", "nish>") and ok
     ok = command("mkdir hw4", "created hw4") and ok
     ok = command("cd hw4", "nish>") and ok
@@ -320,11 +320,11 @@ def main():
     # 入ったままの状態から始める
     ok = command("write /mnt/sd/K15TEST.TXT k210-sd-write",
                  "wrote /mnt/sd/K15TEST\\.TXT")
-    ok = command("cat /mnt/sd/K15TEST.TXT", "k210-sd-write") and ok
-    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("nicat /mnt/sd/K15TEST.TXT", "k210-sd-write") and ok
+    ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     ok = command("rm /mnt/sd/K15TEST.TXT",
                  "removed /mnt/sd/K15TEST\\.TXT") and ok
-    ok = command("cat /mnt/sd/K15TEST.TXT", "cat: no such file") and ok
+    ok = command("nicat /mnt/sd/K15TEST.TXT", "nicat: no such file") and ok
     report("K15 SD write (create/write/read-back/unlink, "
            "existing files intact)", ok)
 
@@ -346,7 +346,7 @@ def main():
     ok = expect("run: exit status 7", 10000, cursor=cur) and ok
     ok = command("rm /mnt/sd/UPROG.ELF",
                  "removed /mnt/sd/UPROG\\.ELF") and ok
-    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K20 SD exec (copy to /mnt/sd, run, exit status 7)", ok)
 
     print("== scenario K16: clock task (scheduler stage 2) ==")
@@ -439,8 +439,8 @@ def main():
     ok = command("rm /mnt/sd/K19DIR/F.TXT",
                  "removed /mnt/sd/K19DIR/F\\.TXT") and ok
     ok = command("rmdir /mnt/sd/K19DIR", "removed /mnt/sd/K19DIR") and ok
-    ok = command("cat /mnt/sd/K19DIR/F.TXT", "cat: no such file") and ok
-    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("nicat /mnt/sd/K19DIR/F.TXT", "nicat: no such file") and ok
+    ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K19 SD rmdir (mkdir / non-empty refused / unlink / "
            "rmdir, existing files intact)", ok)
 
@@ -506,7 +506,7 @@ def main():
                      "removed /mnt/sd/TEST\\.WAV") and ok
         ok = command("rm /mnt/sd/FAKE.MP3",
                      "removed /mnt/sd/FAKE\\.MP3") and ok
-    ok = command("cat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
+    ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K22 nami player (wavgen -> nami, fnv via dmesg, "
            "error statuses)", ok)
 

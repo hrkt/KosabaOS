@@ -125,7 +125,7 @@ strip_ticks() {
 #           wait nish>
 #           send \n
 #           wait nish>
-#           send ls\n
+#           send nils\n
 #           ...
 #         EOF
 drive() {
@@ -242,9 +242,9 @@ drive test-f.log 20 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls /bin\n
+send nils /bin\n
 wait nish>
-send cat hello.txt\n
+send nicat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
 wait nish>
 send run /sbin/uprog\n
@@ -258,7 +258,7 @@ out=$(strip_ticks < test-f.log)
 check_order "$out" "Nish, the KosabaOS shell" "nish> " "nish*" \
     "Hello from the KosabaOS RAM filesystem." "hello from user mode!" \
     "nish> " "[kernel] back from user program"
-report "F shell (ls / cat / run / exit)" $?
+report "F shell (nils / nicat / run / exit)" $?
 
 echo "== scenario G: shell write =="
 drive test-g.log 18 <<'EOF'
@@ -268,10 +268,10 @@ wait nish>
 send write memo.txt hello-write-test\n
 wait wrote memo.txt
 wait nish>
-send ls\n
+send nils\n
 wait memo.txt
 wait nish>
-send cat memo.txt\n
+send nicat memo.txt\n
 wait hello-write-test
 wait nish>
 send exit\n
@@ -280,7 +280,7 @@ EOF
 out=$(strip_ticks < test-g.log)
 check_order "$out" "Nish, the KosabaOS shell" "wrote memo.txt" "memo.txt" \
     "hello-write-test" "[kernel] back from user program"
-report "G shell write (create / write / cat)" $?
+report "G shell write (create / write / nicat)" $?
 
 echo "== scenario H: Nish line editing + history =="
 # DEL は \177 と書く (POSIX printf の 8 進形)。\x7f は dash の
@@ -292,7 +292,7 @@ wait nish>
 send lx\177s\n
 wait bin/
 wait nish>
-send cat hello.txt\n
+send nicat hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
 wait nish>
 send \033[A\n
@@ -319,7 +319,7 @@ wait nish>
 send run hello.txt\n
 wait run: permission denied
 wait nish>
-send ls /bin\n
+send nils /bin\n
 wait nish*
 wait nish>
 send exit\n
@@ -370,21 +370,21 @@ drive test-l.log 25 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send cat /mnt/sd/HELLO.TXT\n
+send nicat /mnt/sd/HELLO.TXT\n
 wait SD-END-MARKER
 wait nish>
-send cat /mnt/sd/SUB/INNER.TXT\n
+send nicat /mnt/sd/SUB/INNER.TXT\n
 wait SD-INNER-MARKER
 wait nish>
-send cat /mnt/sd/NOPE.TXT\n
-wait cat: no such file
+send nicat /mnt/sd/NOPE.TXT\n
+wait nicat: no such file
 wait nish>
 send exit\n
 wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-l.log)
 check_order "$out" "Nish, the KosabaOS shell" "SD line 0000" \
-    "SD-END-MARKER" "SD-INNER-MARKER" "cat: no such file" \
+    "SD-END-MARKER" "SD-INNER-MARKER" "nicat: no such file" \
     "[kernel] back from user program"
 report "L SD card (FAT32: root file, subdir file, missing file)" $?
 
@@ -394,14 +394,14 @@ echo "== scenario M: fs stage 2 (64 files + rm) =="
     printf 'send write f%s.txt x\\n\n' "$i"; printf '%s\n' 'wait nish>'; \
   done; \
   cat <<'EOF'
-send ls\n
+send nils\n
 wait f17.txt
 wait nish>
 send rm f01.txt\n
 wait removed f01.txt
 wait nish>
-send cat f01.txt\n
-wait cat: no such file
+send nicat f01.txt\n
+wait nicat: no such file
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -409,8 +409,8 @@ EOF
 } | drive test-m.log 40
 out=$(strip_ticks < test-m.log)
 check_order "$out" "Nish, the KosabaOS shell" "f17.txt" \
-    "removed f01.txt" "cat: no such file" "[kernel] back from user program"
-report "M fs stage 2 (create 17 files, rm, cat fails)" $?
+    "removed f01.txt" "nicat: no such file" "[kernel] back from user program"
+report "M fs stage 2 (create 17 files, rm, nicat fails)" $?
 
 echo "== scenario N: page allocator demo =="
 drive test-n.log 15 <<'EOF'
@@ -439,7 +439,7 @@ wait nish>
 send write work/memo.txt dir-test\n
 wait wrote work/memo.txt
 wait nish>
-send ls work\n
+send nils work\n
 wait memo.txt
 wait nish>
 send cd work\n
@@ -447,21 +447,21 @@ wait nish>
 send pwd\n
 wait /work
 wait nish>
-send cat memo.txt\n
+send nicat memo.txt\n
 wait dir-test
 wait nish>
-send cat ../hello.txt\n
+send nicat ../hello.txt\n
 wait Hello from the KosabaOS RAM filesystem.
 wait nish>
 send cd ..\n
 wait nish>
-send ls\n
+send nils\n
 wait work/
 wait nish>
-send ls /mnt/sd\n
+send nils /mnt/sd\n
 wait SUB/
 wait nish>
-send ls /mnt/sd/SUB\n
+send nils /mnt/sd/SUB\n
 wait INNER.TXT
 wait nish>
 send rmdir work\n
@@ -486,7 +486,7 @@ check_order "$out" "Nish, the KosabaOS shell" "created work" \
     "HELLO.TXT" "SUB/" "INNER.TXT" "rmdir: cannot remove" \
     "removed work/memo.txt" "removed work" \
     "cd: no such directory" "[kernel] back from user program"
-report "O fs stage 4 (mkdir/cd/pwd, relative paths, ls /mnt/sd)" $?
+report "O fs stage 4 (mkdir/cd/pwd, relative paths, nils /mnt/sd)" $?
 
 echo "== scenario P: exec multilevel (chain) =="
 # chain が自分を 3 段まで exec し、終了ステータスが 1 段
@@ -726,23 +726,23 @@ wait nish>
 send write /mnt/sd/WTEST.TXT sd-write-check\n
 wait wrote /mnt/sd/WTEST.TXT
 wait nish>
-send cat /mnt/sd/WTEST.TXT\n
+send nicat /mnt/sd/WTEST.TXT\n
 wait sd-write-check
 wait nish>
 send write /mnt/sd/SUB/W2.TXT inner-write\n
 wait wrote /mnt/sd/SUB/W2.TXT
 wait nish>
-send cat /mnt/sd/SUB/W2.TXT\n
+send nicat /mnt/sd/SUB/W2.TXT\n
 wait inner-write
 wait nish>
-send ls /mnt/sd\n
+send nils /mnt/sd\n
 wait WTEST.TXT
 wait nish>
 send rm /mnt/sd/WTEST.TXT\n
 wait removed /mnt/sd/WTEST.TXT
 wait nish>
-send cat /mnt/sd/WTEST.TXT\n
-wait cat: no such file
+send nicat /mnt/sd/WTEST.TXT\n
+wait nicat: no such file
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -751,7 +751,7 @@ out=$(strip_ticks < test-v.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "wrote /mnt/sd/WTEST.TXT" "sd-write-check" \
     "wrote /mnt/sd/SUB/W2.TXT" "inner-write" \
-    "WTEST.TXT" "removed /mnt/sd/WTEST.TXT" "cat: no such file" \
+    "WTEST.TXT" "removed /mnt/sd/WTEST.TXT" "nicat: no such file" \
     "[kernel] back from user program"
 report "V SD write (create/write/read-back/subdir/unlink)" $?
 
@@ -782,8 +782,8 @@ wait nish>
 send rmdir /mnt/sd/RDTEST\n
 wait removed /mnt/sd/RDTEST
 wait nish>
-send cat /mnt/sd/RDTEST/F.TXT\n
-wait cat: no such file
+send nicat /mnt/sd/RDTEST/F.TXT\n
+wait nicat: no such file
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -792,7 +792,7 @@ out=$(strip_ticks < test-aa.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "created /mnt/sd/RDTEST" "wrote /mnt/sd/RDTEST/F.TXT" \
     "rmdir: cannot remove" "removed /mnt/sd/RDTEST/F.TXT" \
-    "removed /mnt/sd/RDTEST" "cat: no such file" \
+    "removed /mnt/sd/RDTEST" "nicat: no such file" \
     "[kernel] back from user program"
 report "AA SD rmdir (mkdir / non-empty refused / unlink / rmdir)" $?
 
@@ -1426,7 +1426,7 @@ wait RECV1 READY
 sendfile test-al-stream.bin
 wait RECV1 DONE
 wait nish>
-send ls /mnt/sd\n
+send nils /mnt/sd\n
 wait TEST.BIN
 wait nish>
 EOF
@@ -1723,7 +1723,7 @@ send w\n
 quiet 0.2
 send q\n
 wait nish>
-send cat /mnt/sd/EDTEST.TXT\n
+send nicat /mnt/sd/EDTEST.TXT\n
 wait second line
 wait nish>
 send run ed /mnt/sd/EDTEST.TXT\n
@@ -1734,7 +1734,7 @@ send w\n
 quiet 0.2
 send q\n
 wait nish>
-send cat /mnt/sd/EDTEST.TXT\n
+send nicat /mnt/sd/EDTEST.TXT\n
 wait second line
 wait nish>
 send exit\n
@@ -1825,7 +1825,7 @@ drive test-ay2.log 15 -drive file=test-vblk.img,format=raw,if=none,id=vblk0 -dev
 wait nish>
 send \n
 wait nish>
-send cat /mnt/sd/PERSIST.TXT\n
+send nicat /mnt/sd/PERSIST.TXT\n
 wait vblk-persist-check
 wait nish>
 send exit\n
@@ -1961,19 +1961,19 @@ wait nish>
 send run /test/redirtest > bc-out.txt\n
 wait redir-err
 wait nish>
-send cat bc-out.txt\n
+send nicat bc-out.txt\n
 wait redir-out
 wait nish>
 send run /test/redirtest 2> bc-err.txt\n
 wait redir-out
 wait nish>
-send cat bc-err.txt\n
+send nicat bc-err.txt\n
 wait redir-err
 wait nish>
 send run /test/redirtest >> bc-out.txt\n
 wait redir-err
 wait nish>
-send cat bc-out.txt\n
+send nicat bc-out.txt\n
 wait redir-out
 wait redir-out
 wait nish>
@@ -1985,22 +1985,22 @@ wait redir-in: hello-stdin
 wait nish>
 send run /test/redirtest > bc-both.txt 2> bc-both-err.txt\n
 wait nish>
-send cat bc-both.txt\n
+send nicat bc-both.txt\n
 wait redir-out
 wait nish>
-send cat bc-both-err.txt\n
+send nicat bc-both-err.txt\n
 wait redir-err
 wait nish>
 send run /test/redirtest >bc-att.txt\n
 wait redir-err
 wait nish>
-send cat bc-att.txt\n
+send nicat bc-att.txt\n
 wait redir-out
 wait nish>
 send run /test/redirtest > bc-bg.txt &\n
 wait redir-err
 quiet 0.3
-send cat bc-bg.txt\n
+send nicat bc-bg.txt\n
 wait redir-out
 wait nish>
 send run /test/redirtest < bc-none.txt\n
@@ -2081,7 +2081,7 @@ send echo 富士山\n
 wait nish>
 send write memo.txt 桜の花\n
 wait nish>
-send cat memo.txt\n
+send nicat memo.txt\n
 wait nish>
 send echo 富士山岳\177\n
 wait nish>
@@ -2250,7 +2250,7 @@ send cd /\n
 wait nish>
 send uname > bi-out.txt\n
 wait nish>
-send cat bi-out.txt\n
+send nicat bi-out.txt\n
 wait KosabaOS
 wait nish>
 send /test/slow &\n
@@ -2305,7 +2305,7 @@ drive test-bj.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls /bin\n
+send nils /bin\n
 wait uname*
 wait nish>
 send hello.txt\n
@@ -2347,7 +2347,7 @@ wait nish>
 send chmod +x /mnt/sd/BJPROG\n
 wait chmod: cannot change mode
 wait nish>
-send ls /mnt/sd\n
+send nils /mnt/sd\n
 wait BJPROG.ELF*
 wait nish>
 send echo bj-done\n
@@ -2471,16 +2471,16 @@ echo "== scenario BM: /dev device files stage 1 =="
 # /dev/null の実行は permission denied になること
 drive test-bm.log 60 <<'EOF'
 wait nish>
-send ls /dev\n
+send nils /dev\n
 wait console
 wait null
 wait zero
 wait nish>
-send ls /\n
+send nils /\n
 wait dev/
 wait etc/
 wait nish>
-send cat /dev/null\n
+send nicat /dev/null\n
 wait nish>
 send /test/devtest\n
 wait devtest console
@@ -2550,7 +2550,7 @@ drive test-bn.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls /\n
+send nils /\n
 wait hello.txt
 wait bin/
 wait sbin/
@@ -2561,7 +2561,7 @@ wait dev/
 wait etc/
 wait usr/
 wait nish>
-send ls /bin\n
+send nils /bin\n
 wait nish*
 wait uptime*
 wait uname*
@@ -2624,14 +2624,14 @@ else
 cp rootfs.img test-rootfs.img
 drive test-bo1.log 30 <<'EOF'
 wait nish>
-send ls /\n
+send nils /\n
 wait hello.txt
 wait dev/
 wait etc/
 wait usr/
 wait nish>
-send ls /usr\n
-wait ls: no such directory
+send nils /usr\n
+wait nils: no such directory
 wait nish>
 send man wm\n
 wait man: command not found
@@ -2644,10 +2644,10 @@ wait [kernel] back from user program
 EOF
 drive test-bo2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
 wait nish>
-send ls /\n
+send nils /\n
 wait usr/
 wait nish>
-send ls /usr\n
+send nils /usr\n
 wait MANIFEST.TXT
 wait VERSION.TXT
 wait bin/
@@ -2655,11 +2655,11 @@ wait sbin/
 wait share/
 wait test/
 wait nish>
-send ls /usr/bin\n
+send nils /usr/bin\n
 wait man*
 wait wm*
 wait nish>
-send ls /usr/share/man\n
+send nils /usr/share/man\n
 wait fnv.md
 wait wm.md
 wait nish>
@@ -2676,10 +2676,10 @@ wait nish>
 send man oldpage\n
 wait old-txt-page
 wait nish>
-send cat /usr/share/man/WM.MD\n
+send nicat /usr/share/man/WM.MD\n
 wait wm - window manager
 wait nish>
-send cat /mnt/sd/KOSABA/share/man/wm.md\n
+send nicat /mnt/sd/KOSABA/share/man/wm.md\n
 wait wm - window manager
 wait nish>
 send /usr/bin/WM.ELF once\n
@@ -2716,10 +2716,10 @@ wait nish>
 send rm /usr/share/man/fnv.md\n
 wait removed /usr/share/man/fnv.md
 wait nish>
-send cat /usr/share/man/FNV.MD\n
-wait cat: no such file
+send nicat /usr/share/man/FNV.MD\n
+wait nicat: no such file
 wait nish>
-send ls /usr/share/man\n
+send nils /usr/share/man\n
 wait man.md
 wait wm.md
 wait nish>
@@ -2733,7 +2733,7 @@ out1=$(strip_ticks < test-bo1.log)
 out2=$(strip_ticks < test-bo2.log)
 rc=0
 check_order "$out1" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" "usr/" \
-    "ls: no such directory" "man: command not found" \
+    "nils: no such directory" "man: command not found" \
     "bo-nodisk" "[kernel] back from user program" || rc=1
 # wm ページの見出しは man / 別名 cat / /mnt/sd 経由 cat の 3 回
 [ "$(echo "$out2" | grep -c "wm - window manager")" -eq 3 ] || rc=1
@@ -2746,7 +2746,7 @@ check_order "$out2" "usr/" "MANIFEST.TXT" "bin/" "man*" \
     "wm: desktop drawn" "redir-out" "/usr/bin" \
     "mkdir: cannot create" "rm: cannot remove" \
     "wrote /usr/bin/uname" "KosabaOS" "cannot start" \
-    "removed /usr/share/man/fnv.md" "cat: no such file" \
+    "removed /usr/share/man/fnv.md" "nicat: no such file" \
     "bo-done" "[kernel] back from user program" || rc=1
 report "BO rootfs stage 1 (mount + LFN + man)" $rc
 fi
@@ -2847,7 +2847,7 @@ drive test-br.log 60 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send ls /\n
+send nils /\n
 wait hello.txt
 wait mnt/
 wait tmp/
@@ -2855,23 +2855,23 @@ wait dev/
 wait etc/
 wait usr/
 wait nish>
-send ls /mnt\n
+send nils /mnt\n
 wait sd/
 wait nish>
-send ls /mnt/sd\n
+send nils /mnt/sd\n
 wait HELLO.TXT
 wait SUB/
 wait ETC/
 wait nish>
-send ls /etc\n
+send nils /etc\n
 wait nish>
-send ls /sd\n
-wait ls: no such directory
+send nils /sd\n
+wait nils: no such directory
 wait nish>
 send write /tmp/br.txt br-tmp\n
 wait wrote /tmp/br.txt
 wait nish>
-send cat /tmp/br.txt\n
+send nicat /tmp/br.txt\n
 wait br-tmp
 wait nish>
 send mkdir /mnt/x\n
@@ -2905,7 +2905,7 @@ out=$(strip_ticks < test-br.log)
 rc=0
 check_order "$out" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" \
     "usr/" "sd/" "HELLO.TXT" "SUB/" "ETC/" \
-    "ls: no such directory" "br-tmp" \
+    "nils: no such directory" "br-tmp" \
     "mkdir: cannot create" "rm: cannot remove" \
     "chmod: cannot change mode" "/mnt/sd" "br-done" \
     "[kernel] back from user program" || rc=1
@@ -2939,7 +2939,7 @@ wait sink 5 10
 wait nish>
 send /test/pipetest gen 5 | /test/pipetest sink > bs-out.txt\n
 wait nish>
-send cat bs-out.txt\n
+send nicat bs-out.txt\n
 wait sink 5 10
 wait nish>
 send | /test/pipetest sink\n

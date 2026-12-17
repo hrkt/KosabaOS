@@ -9,8 +9,11 @@
  *
  * コマンド:
  *   help            この一覧
- *   ls [ディレクトリ]  ファイル一覧 (省略時は cwd)
- *   cat <名前>      ファイルの中身を表示
+ *   nils [ディレクトリ]  ファイル一覧 (省略時は cwd)
+ *   nicat <名前>    ファイルの中身を表示
+ *     (nils / nicat は Nish 組み込み。外部版 ls / cat と
+ *     被らないよう ni 接頭辞を付け、ディスク無しのときの
+ *     最低限の手段として残す)
  *   write <名前> <本文>  ファイルを作って本文を書く
  *   rm <名前>       ファイルを消す
  *   chmod <+x|-x|8進> <名前>  ファイルのモードを変える
@@ -38,9 +41,7 @@
  *   <名前> [引数..] | <名前> [引数..]
  *     2 段のパイプライン (doc/pipe-design.md 段0)。
  *     各段はジョブとして起動し、終了ステータスは最後の
- *     段のもの。組み込みコマンドは段にしないが、cat は
- *     パイプライン内では外部コマンドとして解決する
- *     (単独の cat は組み込み)。末尾の & で全体を
+ *     段のもの。組み込みコマンドは段にしない。末尾の & で全体を
  *     バックグラウンドにする
  *   run <名前> [引数..]  上と同じ実行の旧い書き方 (互換用)。
  *     解決の仕方は裸の形式と同じ
@@ -370,11 +371,11 @@ static void readline(char *buf)
 
 /* --- コマンド ------------------------------------------------------- */
 
-/* ls [dir]: dir の中身を 1 行 1 件で出す。ディレクトリには
+/* nils [dir]: dir の中身を 1 行 1 件で出す。ディレクトリには
  * 末尾に '/'、実行ビットのあるファイルには末尾に '*' を
  * 付ける (readdir の戻り値 2 / 3)。dir を省略したら
  * cwd を見る */
-static void cmd_ls(const char *arg)
+static void cmd_nils(const char *arg)
 {
     char name[32];
     long i;
@@ -387,7 +388,7 @@ static void cmd_ls(const char *arg)
         }
         if (r < 0) {
             if (!shown) {
-                puts_("ls: no such directory\n");
+                puts_("nils: no such directory\n");
             }
             break;
         }
@@ -446,14 +447,14 @@ static void cmd_pwd(void)
     putc_('\n');
 }
 
-static void cmd_cat(const char *name)
+static void cmd_nicat(const char *name)
 {
     char buf[64];
     long fd, n;
 
     fd = syscall3(SYS_OPEN, (long)name, 0, 0);
     if (fd < 0) {
-        puts_("cat: no such file\n");
+        puts_("nicat: no such file\n");
         return;
     }
     while ((n = syscall3(SYS_READ, fd, (long)buf, sizeof(buf) - 1)) > 0) {
@@ -734,7 +735,7 @@ static void cmd_kill(char *arg)
  * < in / 複数指定可。演算子の前の数字 (0/1/2) が対象 fd で、
  * 省略時は > が 1、< が 0。同じ fd へ複数指定したら
  * 最後が勝つ (先に指定したファイルは作られない)。
- * 2>&1 の形はまだ無い。組み込みコマンド (ls や echo 等)
+ * 2>&1 の形はまだ無い。組み込みコマンド (nils や echo 等)
  * へのリダイレクトは対象外で、プログラム実行だけに付く。
  * パイプは下記の cmd_pipeline が段ごとにこの解釈を使う。
  *
@@ -1348,9 +1349,7 @@ static void cmd_run(char *arg, int via_run)
  * (閉じ忘れると読み手が EOF を受け取れない)。
  * リダイレクトは段ごとに解釈し、明示リダイレクトが
  * パイプより勝つ (a >out | b では b が EOF を読む)。
- * 組み込みコマンドは段にしない。ただし cat は組み込みと
- * /usr/bin/cat が同名なので、パイプライン内では外部
- * コマンドとして解決する (単独の cat は組み込みのまま)。
+ * 組み込みコマンドは段にしない。
  * 終了ステータスは最後の段のもの。途中の段がフォルト
  * した場合は、その旨を表示する */
 
@@ -1512,8 +1511,7 @@ static void cmd_pipeline(char *line)
         }
         st->name[j] = '\0';
         /* 組み込みは段にしない。外部コマンドとして解決
-         * できない名前 (echo 等) はここで弾く。
-         * cat と ls は /usr/bin 側があればそちらに当たる */
+         * できない名前 (echo 等) はここで弾く */
         resolved = resolve_command(st->name, st->path,
                                    sizeof(st->path));
         if (resolved <= 0) {
@@ -1765,8 +1763,8 @@ void _start(void)
             continue;
         } else if (streq(line, "help")) {
             puts_("help            this list\n");
-            puts_("ls [dir]        list files (default: cwd)\n");
-            puts_("cat <name>      show a file\n");
+            puts_("nils [dir]      list files (builtin; no disk needed)\n");
+            puts_("nicat <name>    show a file (builtin; no disk needed)\n");
             puts_("write <n> <t>   create a file with text\n");
             puts_("rm <name>       remove a file\n");
             puts_("chmod <+x|-x|mode> <name>  change file mode\n");
@@ -1780,8 +1778,7 @@ void _start(void)
             puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
             puts_("<name> [..] 2> <file>  stderr to a file\n");
             puts_("<name> [..] < <file>   stdin from a file\n");
-            puts_("<a> | <b>       pipeline (2 stages, programs only;\n");
-            puts_("                cat/ls in a pipeline are external)\n");
+            puts_("<a> | <b>       pipeline (2 stages, programs only)\n");
             puts_("run <name> [..] same as above (old form)\n");
             puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");
@@ -1793,8 +1790,8 @@ void _start(void)
             puts_("dmesg           show the kernel log\n");
             puts_("clear           clear the screen\n");
             puts_("exit            leave Nish (to the kernel console)\n");
-        } else if (streq(line, "ls")) {
-            cmd_ls(arg);
+        } else if (streq(line, "nils")) {
+            cmd_nils(arg);
         } else if (streq(line, "mkdir")) {
             cmd_mkdir(arg);
         } else if (streq(line, "rmdir")) {
@@ -1803,8 +1800,8 @@ void _start(void)
             cmd_cd(arg);
         } else if (streq(line, "pwd")) {
             cmd_pwd();
-        } else if (streq(line, "cat")) {
-            cmd_cat(arg);
+        } else if (streq(line, "nicat")) {
+            cmd_nicat(arg);
         } else if (streq(line, "write")) {
             cmd_write(arg);
         } else if (streq(line, "rm")) {

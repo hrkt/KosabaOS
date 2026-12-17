@@ -6,7 +6,7 @@
 
 ## Description
 
-KosabaOS のシェル。組み込みコマンド (help / ls / cat /
+KosabaOS のシェル。組み込みコマンド (help / nils / nicat /
 write / rm / chmod / mkdir / rmdir / cd / pwd / echo /
 vt / ps / dmesg / clear / jobs / fg / kill / exit) と、
 プログラムの実行を受け付ける。
@@ -30,9 +30,10 @@ vt / ps / dmesg / clear / jobs / fg / kill / exit) と、
 バックグラウンドにする。リダイレクトは段ごとに解釈し、
 明示リダイレクトがパイプより勝つ (`a >out | b` では
 b は EOF を読む)。組み込みコマンドはパイプの段に
-しない。ただし `cat` と `ls` はパイプライン内では
-外部コマンドとして解決する (単独では組み込み。
-外部の `ls` は `/usr/bin/ls` と明示しても使える)。
+しない。`ls` と `cat` は外部コマンド (/usr/bin の
+OpenBSD 移植) として解決する。組み込みの `nils` と
+`nicat` は、ディスクが無いときの最低限の一覧と表示の
+ためのものである。
 `echo` を段に書くと、外部コマンドが見つからなければ
 エラーになる。`||` は未対応で、空の段は構文エラー。
 クォートが無いため、`|` を含む引数は書けない。
