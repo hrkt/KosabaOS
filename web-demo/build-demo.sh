@@ -176,7 +176,9 @@ mkdir -p "$WEB_DIR/demo/pkg" "$WEB_DIR/demo/xtermjs" \
 cp "$WEB_DIR/index.html" "$WEB_DIR/demo/index.html"
 # ロゴ正本は assets/。header 表示と favicon 用に写す
 cp "$REPO/assets/logo.svg" "$WEB_DIR/demo/logo.svg"
+cp "$REPO/assets/logo-48.png" "$WEB_DIR/demo/logo-48.png"
 cp "$REPO/assets/logo-32.png" "$WEB_DIR/demo/logo-32.png"
+cp "$REPO/assets/logo-180.png" "$WEB_DIR/demo/logo-180.png"
 cp "$FW_DIR/fw_payload.elf" "$WEB_DIR/demo/kosabaos.elf"
 cp "$BUILD/rootfs/rootfs.img" "$WEB_DIR/demo/rootfs.img"
 cp "$WEB_DIR/riscv-rust-fork.patch" "$WEB_DIR/demo/riscv-rust-fork.patch"
