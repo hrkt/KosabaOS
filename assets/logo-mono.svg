@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img" aria-labelledby="title desc">
+  <title id="title">KosabaOS logo (monochrome)</title>
+  <desc id="desc">直線の K の開いた所に、縞模様の抽象サバが入るロゴの単色版</desc>
+  <!-- 単色版。背景は透明、図形は1色。サバの縞は背景色で
+       描かずマスクで抜くので、どの背景色の上でも成立する。
+       色を変える場合は fill の #ffffff を差し替える。 -->
+  <defs>
+    <mask id="fish-stripes">
+      <rect width="800" height="800" fill="#ffffff"/>
+      <g fill="none" stroke="#000000" stroke-width="16">
+        <path d="M464 492 A82 100 0 0 1 464 308"/>
+        <path d="M529 492 A82 100 0 0 1 529 308"/>
+      </g>
+    </mask>
+  </defs>
+  <g fill="#ffffff">
+    <rect x="140" y="120" width="95" height="560"/>
+    <polygon points="235,400 550,120 660,120 370,400 660,680 550,680"/>
+    <g mask="url(#fish-stripes)">
+      <polygon points="685,342 605,400 685,458"/>
+      <path d="M400 400 C430 342 522 328 640 400 C522 472 430 458 400 400 Z"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img" aria-labelledby="title desc">
+  <title id="title">KosabaOS logo</title>
+  <desc id="desc">直線の K の開いた所に、縞模様の抽象サバが入るロゴ</desc>
+  <!-- KosabaOS ロゴ正本。K は直線のみ、サバは顔のない抽象形。
+       色: 背景 #181c40 / K #12b2aa / サバ #48cdc5。
+       小さい表示でも読めるよう、縞は太い2本に絞ってある。
+       PNG は make-logo-png.py でこの図形から生成する。 -->
+  <defs>
+    <clipPath id="fish-body">
+      <path d="M400 400 C430 342 522 328 640 400 C522 472 430 458 400 400 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="800" height="800" fill="#181c40"/>
+  <rect x="140" y="120" width="95" height="560" fill="#12b2aa"/>
+  <polygon points="235,400 550,120 660,120 370,400 660,680 550,680" fill="#12b2aa"/>
+  <polygon points="685,342 605,400 685,458" fill="#48cdc5"/>
+  <path d="M400 400 C430 342 522 328 640 400 C522 472 430 458 400 400 Z" fill="#48cdc5"/>
+  <g clip-path="url(#fish-body)" fill="none" stroke="#181c40" stroke-width="16">
+    <path d="M464 492 A82 100 0 0 1 464 308"/>
+    <path d="M529 492 A82 100 0 0 1 529 308"/>
+  </g>
+</svg>

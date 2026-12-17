@@ -3,12 +3,16 @@
 <head>
 <meta charset="utf-8">
 <title>KosabaOS on Wasm (riscv-rust)</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="logo-32.png">
 <link rel="stylesheet" href="xtermjs/xterm.css">
 <script src="xtermjs/xterm.js"></script>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; }
   header { padding: 8px 12px; font-size: 14px; }
+  header img.logo { float: left; width: 56px; height: 56px;
+                    margin: 0 12px 4px 0; }
   /* Terminal and LCD always side by side (stacked only on
      narrow screens). Wrapping the canvas below the tall
      terminal pushed it off-screen on windows narrower than
@@ -38,7 +42,7 @@
 </style>
 </head>
 <body>
-<header>KosabaOS (RISC-V) on WebAssembly — riscv-rust emulator + OpenSBI.
+<header><img class="logo" src="logo.svg" alt="KosabaOS ロゴ">KosabaOS (RISC-V) on WebAssembly — riscv-rust emulator + OpenSBI.
   起動まで少し時間がかかります。プロンプト <code>nish&gt;</code> が出たら <code>help</code> や <code>ls</code> をどうぞ。
   <code>uux wiki KosabaOS</code> で Wikipedia の要約をホストブリッジ経由で引けます。
   <code>man wm</code> でコマンドの説明も読めます。
