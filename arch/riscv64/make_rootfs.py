@@ -171,6 +171,9 @@ def main():
                     choices=("virt", "k210"))
     ap.add_argument("--kernel-version", default="unknown",
                     help="VERSION.TXT に書くカーネルの版")
+    ap.add_argument("--build-number", default=None,
+                    help="VERSION.TXT に書くビルド番号 "
+                         "(省略時は git rev-list --count HEAD)")
     ap.add_argument("--size-mib", type=int, default=8)
     ap.add_argument("--out-dir", default=HERE,
                     help="rootfs/ と rootfs.img の置き場所")
@@ -192,11 +195,26 @@ def main():
         number = "unknown"
     if not number or any(c in number for c in " \t\r\n"):
         number = "unknown"
+    # ビルド番号はカーネル側 (build.sh) と同じ数え方。
+    # .git が無い環境 (Docker) では引数で受け、無ければ unknown
+    build_number = args.build_number
+    if build_number is None:
+        try:
+            import subprocess
+            build_number = subprocess.check_output(
+                ["git", "rev-list", "--count", "HEAD"],
+                cwd=HERE, text=True,
+                stderr=subprocess.DEVNULL).strip()
+        except Exception:
+            build_number = "unknown"
+    if not build_number.isdigit():
+        build_number = "unknown"
     version = ("rootfs-format: %d\n"
                "version: %s\n"
+               "build: %s\n"
                "kernel: %s\n"
                "board: %s\n"
-               % (FORMAT_VERSION, number,
+               % (FORMAT_VERSION, number, build_number,
                   args.kernel_version, args.board)
                ).encode()
     listed = files + [("VERSION.TXT", version, False)]

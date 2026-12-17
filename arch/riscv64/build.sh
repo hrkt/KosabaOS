@@ -264,7 +264,10 @@ fi
 # カーネルのバージョン文字列 (version.h)。人の呼び名に
 # なる番号はリポジトリ直下の VERSION ファイルが正本で、
 # 正確な出所は git の短いハッシュで示す。表示は
-# 「0.1.0 (<ハッシュ>)」の形に組み立てる (version.h)。
+# 「0.2.0+build.<N> (<ハッシュ>)」の形に組み立てる
+# (version.h)。ビルド番号 N は git rev-list --count HEAD
+# (コミット総数) で、コミットごとに自動で単調増加する。
+# ファイルへ書き戻さないのでリポジトリは汚れない。
 # ハッシュは作業ツリーが汚れていれば -dirty を
 # 付ける。git describe --dirty は追跡ファイルの変更だけ
 # 見るので、未追跡の新規ソースも汚れとして数えるよう
@@ -288,6 +291,17 @@ if [ -z "${KERNEL_VERSION:-}" ]; then
 fi
 echo "build: KERNEL_VERSION=$KERNEL_VERSION"
 
+# ビルド番号。環境変数 KOSABA_BUILD_NUMBER で明示もできる
+# (Docker のように .git を持ち込めないビルドと再現ビルド用)。
+# git が無い環境では unknown になり、ビルドは壊れない
+if [ -z "${KOSABA_BUILD_NUMBER:-}" ]; then
+    KOSABA_BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo unknown)
+fi
+case "$KOSABA_BUILD_NUMBER" in
+    *[!0-9]*|"") KOSABA_BUILD_NUMBER=unknown ;;
+esac
+echo "build: KOSABA_BUILD_NUMBER=$KOSABA_BUILD_NUMBER"
+
 # 番号は VERSION ファイルから読む。環境変数
 # KOSABAOS_VERSION で明示もできる (再現ビルド用)。
 # -D の文字列にそのまま入るので、数字とドットと
@@ -301,7 +315,7 @@ case "$KOSABAOS_VERSION" in
 esac
 echo "build: KOSABAOS_VERSION=$KOSABAOS_VERSION"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes

@@ -15,11 +15,14 @@ ABI 向けバイナリをツールとして OS 側に置く話は別途検討中
 ## バージョン
 
 番号の正本はリポジトリ直下の `VERSION` ファイル (現在
-`0.1.0`)。起動表示と `uname` は `KosabaOS 0.1.0 (<git の
-短いハッシュ>)` の形で、番号が人の呼び名、ハッシュが
-正確な出所になる。rootfs の `VERSION.TXT` にも同じ番号が
-入る。上げ方は緩く、機能の節目で真ん中 (0.2.0 のように)、
-修正で末尾 (0.1.1 のように) を上げる。
+`0.2.0`)。起動表示と `uname` は
+`KosabaOS 0.2.0+build.<N> (<git の短いハッシュ>)` の形で、
+番号が人の呼び名、ビルド番号 N (`git rev-list --count
+HEAD`、コミット総数) が自動で上がる通し番号、ハッシュが
+正確な出所になる。rootfs の `VERSION.TXT` にも同じ番号と
+ビルド番号が入る。上げ方は緩く、機能の節目で真ん中
+(0.3.0 のように)、修正で末尾 (0.2.1 のように) を上げる。
+変更の記録は [`CHANGELOG.md`](CHANGELOG.md) に残す。
 
 ## ブラウザで試す
 
@@ -43,6 +46,7 @@ Nish のプロンプトに直行する Docker 版もある。Web デモと
 ```sh
 docker build -f docker/Dockerfile \
   --build-arg KERNEL_VERSION=$(git rev-parse --short=7 HEAD) \
+  --build-arg KOSABA_BUILD_NUMBER=$(git rev-list --count HEAD) \
   -t kosabaos .
 docker run --rm -it kosabaos
 ```

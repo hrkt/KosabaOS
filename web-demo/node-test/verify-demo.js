@@ -80,11 +80,11 @@ check('quiet boot (no resident start lines on console)',
   !out.includes('vtcon: start') && !out.includes('clock: start') &&
   !out.includes('getty: start'));
 
-const vm = out.match(/version: KosabaOS (\S+) \(([0-9a-f]{7}(?:-dirty)?|unknown)\)/);
+const vm = out.match(/version: KosabaOS (\S+)\+build\.(\d+|unknown) \(([0-9a-f]{7}(?:-dirty)?|unknown)\)/);
 check('boot version line', !!vm, vm && vm[0]);
 if (expected) {
   check('version matches main ' + expected,
-    !!vm && vm[2] === expected, vm && vm[0]);
+    !!vm && vm[3] === expected, vm && vm[0]);
 }
 check('host bridge present',
   out.includes('bridge: host bridge present'));

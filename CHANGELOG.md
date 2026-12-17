@@ -1,0 +1,74 @@
+# KosabaOS リリースノート
+
+変更の記録。番号の正本はリポジトリ直下の `VERSION`
+ファイルで、起動表示と `uname` は
+`KosabaOS <番号>+build.<ビルド番号> (<git の短いハッシュ>)`
+の形になる。
+
+運用:
+
+- 機能の節目で真ん中を上げる (0.2.0 → 0.3.0 のように)。
+  修正だけで節目にしない場合は末尾を上げる
+  (0.2.0 → 0.2.1 のように)。
+- ビルド番号は `git rev-list --count HEAD` (コミット総数)
+  で、ビルド時に自動で入る。手で上げたりファイルへ
+  書き戻したりしない。
+- 日々の変更は下の Unreleased 節に書き足し、番号を
+  上げる時に日付を付けて節を確定する。利用者から見える
+  変更 (機能、コマンド、表示、互換性の変化) を書き、
+  内部の整理だけのものは省いてよい。
+
+## Unreleased
+
+## 0.2.0 - 2026-12-18
+
+0.1.0 (2026-12-15) 以降の機能追加をまとめて真ん中を
+上げた。ビルド番号の自動表示もこの版から。
+
+### 追加
+
+- パイプ段0: syscall 67 `pipe` と、Nish の2段
+  パイプライン (`cat hello.txt | wc` の形)。リダイレクト
+  との併用、背景実行、終了ステータスは最後の段。
+  `man pipe` と `/test/pipetest` も追加 (main 6f78132)
+- Docker 版を main へ: clone して `docker build` /
+  `docker run --rm -it kosabaos` で Nish プロンプトへ
+  直行する。`/mnt/sd` はボリュームで永続化できる
+  (main cb0894c、builder の libc6-dev 修正 e3a0f82)
+- Web デモと Docker 版に IwaC と OpenBSD 移植
+  ユーティリティを同梱: `/usr/bin/iwac`、wc / cat /
+  head / tail / ls、libc のヘッダとソース、サンプルと
+  元ソース、`/usr/share/licenses/` のライセンス文、
+  `man iwac` / `man ls`。同梱の一覧とライセンスの場所は
+  デモページ、README、起動時の1行で案内する
+  (main f69f030、ls は 0833215)
+- ビルド番号の自動表示: `0.2.0+build.<N> (<ハッシュ>)`。
+  rootfs の `VERSION.TXT` にも `build:` 行が入る
+
+### 変更
+
+- Nish の組み込み `ls` / `cat` を `nils` / `nicat` へ
+  改名。素の `ls` / `cat` は外部版 (OpenBSD 移植) が
+  普段の顔になり、組み込みはディスク無しのときの
+  最低限の手段として残る。パイプ内だけ外部、という
+  場合分けは無くなった (main 2776c4c)
+- 同梱 IwaC の追随: cat の malloc 失敗とゲスト iwac
+  生成物の fault、終了ステータスが printf の戻り文字数
+  になる不具合が直った版へ (main 3f7838b、7073fa2)
+- fts の遅延構築が入った IwaC へ追随し、`ls /` が
+  約1秒から約0.02秒になった (main 5bef05e)
+
+## 0.1.0 - 2026-12-15
+
+最初の番号。起動表示と `uname` が
+`KosabaOS 0.1.0 (<ハッシュ>)` の形になり、rootfs の
+`VERSION.TXT` にも番号が入るようになった。
+
+この時点の到達点の主なもの: 実機 K210 と QEMU virt の
+両対応、Nish (リダイレクト、ジョブ、実行ビット、
+sh 風の裸実行)、rootfs 段1 (固定マウント表、LFN 読み、
+`/usr` と man)、名前空間の Unix 化 (`/mnt/sd`、`/etc`、
+`/tmp`)、起動ロゴ、`/dev` 段1、WM 段2 と Wasm 仮想
+ディスプレイ、paint、stat / chmod、匿名 mmap、
+オーディオと nami の実時間再生、ホストブリッジ、
+ブラウザで動く Web デモ (GitHub Pages)。
