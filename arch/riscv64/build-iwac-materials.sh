@@ -11,6 +11,7 @@
 #   iwac-materials/cat.elf    OpenBSD cat の移植
 #   iwac-materials/head.elf   OpenBSD head の移植
 #   iwac-materials/tail.elf   OpenBSD tail の移植
+#   iwac-materials/ls.elf     OpenBSD ls の移植
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -34,7 +35,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-81556440fe77e2af651ca2e07779a6ef0d8b64ae}
+IWAC_REV=${IWAC_REV:-bb41c7dd1f43213068dbe6a3c5d01545367b6a21}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -70,7 +71,8 @@ else
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/licenses"
+mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
+    "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
 # --- BSD ツール (OpenBSD 移植) ---
@@ -90,7 +92,13 @@ LIBC_COMMON="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c 
     examples/tail/forward.c examples/tail/reverse.c \
     examples/tail/read.c examples/tail/misc.c \
     $LIBC_COMMON > "$OUT/tail.elf")
-echo "iwac-materials: wc/cat/head/tail built"
+# ls は examples/ls/README.md のレシピどおり
+(cd "$SRC" && "$IWAC" -I libc -I examples/ls \
+    examples/ls/ls.c examples/ls/print.c \
+    examples/ls/cmp.c examples/ls/util.c \
+    $LIBC_COMMON libc/dirent.c libc/fts.c \
+    libc/util.c libc/time.c > "$OUT/ls.elf")
+echo "iwac-materials: wc/cat/head/tail/ls built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -105,6 +113,9 @@ cp "$SRC/examples/hello-libc.c" "$SRC/examples/hello-kosaba.c" \
    "$SRC/examples/head.c" "$OUT/examples/"
 cp "$SRC"/examples/tail/*.c "$SRC"/examples/tail/*.h \
    "$SRC/examples/tail/README.md" "$OUT/examples/tail/"
+cp "$SRC"/examples/ls/*.c "$SRC"/examples/ls/*.h \
+   "$SRC/examples/ls/README.md" "$OUT/examples/ls/"
+cp "$SRC/man/ls.md" "$OUT/man/"
 
 # --- BSD ツールのライセンス文 ---
 # バイナリ配布時の条件 (著作権表示とライセンス条件の
@@ -121,6 +132,10 @@ tools = {
               ['examples/tail/tail.c', 'examples/tail/forward.c',
                'examples/tail/reverse.c', 'examples/tail/read.c',
                'examples/tail/misc.c', 'examples/tail/extern.h'])],
+    'ls':   [('OpenBSD bin/ls',
+              ['examples/ls/ls.c', 'examples/ls/print.c',
+               'examples/ls/cmp.c', 'examples/ls/util.c',
+               'examples/ls/ls.h', 'examples/ls/extern.h'])],
 }
 for name, groups in tools.items():
     parts = []
@@ -168,17 +183,18 @@ cat > "$OUT/NOTICE.md" <<EOF
 
 ## BSD ツール
 
-/usr/bin/wc、cat、head、tail は OpenBSD のユーティリティを
+/usr/bin/wc、cat、head、tail、ls は OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
-tail.txt) にも置いてあります。
+tail.txt、ls.txt) にも置いてあります。
 
 - wc: OpenBSD usr.bin/wc (wc.c v1.12)
 - cat: OpenBSD bin/cat (cat.c v1.19)
 - head: OpenBSD usr.bin/head (head.c v1.11)
 - tail: OpenBSD usr.bin/tail (tail.c v1.16 ほか)
+- ls: OpenBSD bin/ls (ls.c rev 1.57 ほか)
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

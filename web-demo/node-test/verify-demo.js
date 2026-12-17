@@ -121,7 +121,7 @@ if (materials.includes('fnv')) {
 send('ls /usr/bin');
 const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
-  usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*');
+  usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*');
 }
 for (const name of usrBinNames) {
   check('ls /usr/bin has ' + name, out.includes(name));
@@ -131,7 +131,7 @@ if (materials.includes('iwac')) {
   send('wc hello.txt');
   check('wc hello.txt', /2\s+14\s+82\s+hello\.txt/.test(out));
   send('ls /usr/share/licenses');
-  for (const name of ['wc.txt', 'cat.txt', 'head.txt', 'tail.txt']) {
+  for (const name of ['wc.txt', 'cat.txt', 'head.txt', 'tail.txt', 'ls.txt']) {
     check('ls /usr/share/licenses has ' + name, out.includes(name));
   }
   send('head -n 6 /usr/share/licenses/wc.txt');
@@ -140,6 +140,11 @@ if (materials.includes('iwac')) {
   send('cat hello.txt | wc');
   check('cat hello.txt | wc (pipe)',
     /2\s+14\s+82/.test(out));
+  send('/usr/bin/ls /');
+  check('/usr/bin/ls /', out.includes('hello.txt'));
+  send('ls / | wc -l');
+  check('ls / | wc -l (external ls in pipeline)',
+    /\b9\b/.test(out));
 }
 
 send('man wm');

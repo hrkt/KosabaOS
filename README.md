@@ -154,7 +154,7 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   KosabaOS 上でコンパイルできる。取得と版の固定は
   `arch/riscv64/build-iwac-materials.sh`、出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` に記録される
-- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail`
+- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls`
   — IwaC + libc へ移植したもの。元ソースはゲスト内の
   `/usr/share/examples/`、ライセンス文 (BSD 3 条項) の
   写しは `/usr/share/licenses/` 配下に置いてある
