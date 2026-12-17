@@ -2183,8 +2183,8 @@ echo "== scenario BH: kernel version (boot log + uname) =="
 # ブートログに version: 行が出て、uname が
 # kernel_version syscall (35) で同じ文字列を出すこと。
 # 番号とハッシュ自体は環境依存 (dirty の有無も含む) なので、
-# 形式 (番号 + 括弧内の 7 桁 16 進、-dirty 付き可、
-# または unknown) と両者の一致だけを見る
+# 形式 (番号+build.<ビルド番号> + 括弧内の 7 桁 16 進、
+# -dirty 付き可、または unknown) と両者の一致だけを見る
 drive test-bh.log 30 <<'EOF'
 wait nish>
 send \n
@@ -2201,9 +2201,9 @@ boot_ver=$(echo "$out" | sed -n 's/^version: KosabaOS //p' | head -1 | tr -d '\r
 uname_ver=$(echo "$out" | sed -n 's/^KosabaOS //p' | head -1 | tr -d '\r')
 echo "  boot version: $boot_ver / uname: $uname_ver"
 case "$boot_ver" in
-    unknown\ \(unknown\)) ;;
-    [0-9]*.[0-9]*.[0-9]*\ \([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\)) ;;
-    [0-9]*.[0-9]*.[0-9]*\ \([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-dirty\)) ;;
+    unknown+build.unknown\ \(unknown\)) ;;
+    [0-9]*.[0-9]*.[0-9]*+build.[0-9]*\ \([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\)) ;;
+    [0-9]*.[0-9]*.[0-9]*+build.[0-9]*\ \([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-dirty\)) ;;
     *) echo "  unexpected version format: $boot_ver"; rc=1 ;;
 esac
 [ -n "$boot_ver" ] && [ "$boot_ver" = "$uname_ver" ] || rc=1

@@ -18,6 +18,7 @@ web-demo との違い:
 ```sh
 docker build -f docker/Dockerfile \
   --build-arg KERNEL_VERSION=$(git rev-parse --short=7 HEAD) \
+  --build-arg KOSABA_BUILD_NUMBER=$(git rev-list --count HEAD) \
   -t kosabaos .
 docker run --rm -it kosabaos
 ```
@@ -97,8 +98,9 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
 ありがとうございます。
 
 バージョン番号はリポジトリ直下の VERSION が正本。
-git ハッシュは `.git` をビルドコンテキストに入れない
-ため `--build-arg KERNEL_VERSION=...` で渡す
+git ハッシュとビルド番号は `.git` をビルドコンテキストに
+入れないため `--build-arg KERNEL_VERSION=...` と
+`--build-arg KOSABA_BUILD_NUMBER=...` で渡す
 (省略すると `unknown` 表示になる)。
 
 ## 未実施・今後の判断

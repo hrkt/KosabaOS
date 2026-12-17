@@ -3,6 +3,7 @@
 # ビルドはリポジトリ直下をコンテキストにする:
 #   docker build -f docker/Dockerfile \
 #     --build-arg KERNEL_VERSION=$(git rev-parse --short=7 HEAD) \
+#     --build-arg KOSABA_BUILD_NUMBER=$(git rev-list --count HEAD) \
 #     -t kosabaos .
 # 実行:
 #   docker run --rm -it kosabaos
@@ -31,15 +32,18 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
-# バージョン番号は VERSION ファイルが正本。git ハッシュは
-# .git をコンテキストに入れないので build-arg で受ける
-# (省略すると unknown 表示になる)。
+# バージョン番号は VERSION ファイルが正本。git ハッシュと
+# ビルド番号は .git をコンテキストに入れないので build-arg
+# で受ける (省略すると unknown 表示になる)。
 ARG KERNEL_VERSION=unknown
+ARG KOSABA_BUILD_NUMBER=unknown
 RUN cd arch/riscv64 \
  && sh build-iwac-materials.sh \
- && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" ./build.sh \
+ && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" \
+      KOSABA_BUILD_NUMBER="$KOSABA_BUILD_NUMBER" ./build.sh \
  && python3 make_rootfs.py --board virt \
-      --kernel-version "$KERNEL_VERSION"
+      --kernel-version "$KERNEL_VERSION" \
+      --build-number "$KOSABA_BUILD_NUMBER"
 
 FROM debian:bookworm-slim
 
