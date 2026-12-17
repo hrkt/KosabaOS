@@ -2,14 +2,14 @@
 //
 // demo/kosabaos.elf を Wasm エミュレータで起動し、
 //   - ブートログの version: 行が期待ハッシュと一致
-//   - ls / に hello.txt と bin/ sbin/ test/ mnt/ tmp/ dev/ etc/ usr/ がある
-//   - ls /bin に uname* / uux* / paint* がある (実行ビットの * 印)
+//   - nils / に hello.txt と bin/ sbin/ test/ mnt/ tmp/ dev/ etc/ usr/ がある
+//   - nils /bin に uname* / uux* / paint* がある (実行ビットの * 印)
 //   - 素材がある場合 (VERIFY_MATERIALS に fnv / ikesu) は
 //     fnv* / ikesu* と fnv hello.txt の既知値も見る
 //     (素材不足で埋め込みプログラムが減っていないか)
 //   - 裸の uname が同じバージョンを出す
 //   - 裸の fnv hello.txt が既知の値を出す
-//   - rootfs.img を SD 役で付け、ls /usr/bin に man* / wm* が
+//   - rootfs.img を SD 役で付け、nils /usr/bin に man* / wm* が
 //     小文字で並び、man wm でページが出て、無い名前は
 //     man: no manual entry になる
 // を確認する。使い方: node verify-demo.js [期待ハッシュ]
@@ -89,18 +89,18 @@ if (expected) {
 check('host bridge present',
   out.includes('bridge: host bridge present'));
 
-send('ls /');
+send('nils /');
 for (const name of ['hello.txt', 'bin/', 'sbin/',
                     'test/', 'mnt/', 'tmp/', 'dev/', 'etc/', 'usr/']) {
-  check('ls / has ' + name, out.includes(name));
+  check('nils / has ' + name, out.includes(name));
 }
 
-send('ls /bin');
+send('nils /bin');
 const binNames = ['uname*', 'uux*', 'paint*'];
 if (materials.includes('fnv')) binNames.push('fnv*');
 if (materials.includes('ikesu')) binNames.push('ikesu*');
 for (const name of binNames) {
-  check('ls /bin has ' + name, out.includes(name));
+  check('nils /bin has ' + name, out.includes(name));
 }
 
 send('uname');
@@ -118,13 +118,13 @@ if (materials.includes('fnv')) {
     out.includes('fnv=fd855bfc24090793 size=82 hello.txt'));
 }
 
-send('ls /usr/bin');
+send('nils /usr/bin');
 const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*');
 }
 for (const name of usrBinNames) {
-  check('ls /usr/bin has ' + name, out.includes(name));
+  check('nils /usr/bin has ' + name, out.includes(name));
 }
 
 if (materials.includes('iwac')) {
@@ -143,7 +143,7 @@ if (materials.includes('iwac')) {
   send('/usr/bin/ls /');
   check('/usr/bin/ls /', out.includes('hello.txt'));
   send('ls / | wc -l');
-  check('ls / | wc -l (external ls in pipeline)',
+  check('ls / | wc -l',
     /\b9\b/.test(out));
 }
 
