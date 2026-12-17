@@ -55,7 +55,9 @@ def draw(size):
 
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    for size in (512, 192, 32, 16):
+    # 512/192: manifest・PWA 用、180: apple-touch-icon、
+    # 48/32/16: favicon 用
+    for size in (512, 192, 180, 48, 32, 16):
         path = os.path.join(here, "logo-%d.png" % size)
         draw(size).save(path)
         print("wrote", path)
