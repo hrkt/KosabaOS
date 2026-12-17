@@ -62,6 +62,12 @@ function send(cmd) {
   // コマンド実行後の新しいプロンプトを待つ
   return runUntil(() => prompts() > before, 60000);
 }
+function sendRaw(text) {
+  for (const ch of text) riscv.put_input(ch.charCodeAt(0));
+}
+function waitFor(text, from) {
+  return runUntil(() => out.slice(from || 0).includes(text), 60000);
+}
 
 const checks = [];
 function check(name, ok, detail) {
@@ -123,6 +129,9 @@ const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*');
 }
+if (materials.includes('tako')) {
+  usrBinNames.push('tako*');
+}
 for (const name of usrBinNames) {
   check('nils /usr/bin has ' + name, out.includes(name));
 }
@@ -145,6 +154,33 @@ if (materials.includes('iwac')) {
   send('ls / | wc -l');
   check('ls / | wc -l',
     /\b9\b/.test(out));
+}
+
+if (materials.includes('tako')) {
+  send('ls /usr/share/licenses');
+  check('ls /usr/share/licenses has tako.txt',
+    out.includes('tako.txt'));
+  send('man tako');
+  check('man tako page',
+    out.includes('tako - 6502 emulator'));
+  const takoMark = out.length;
+  sendRaw('tako /usr/share/tako/basic.bin\r');
+  check('tako BASIC memory prompt', waitFor('MEMORY SIZE?', takoMark));
+  sendRaw('\r');
+  check('tako BASIC width prompt', waitFor('TERMINAL WIDTH?', takoMark));
+  sendRaw('\r');
+  check('tako BASIC banner',
+    waitFor('OSI 6502 BASIC VERSION 1.0 REV 3.2', takoMark));
+  sendRaw('PRINT 1+2\r');
+  check('tako BASIC PRINT 1+2', waitFor(' 3 ', takoMark));
+  sendRaw('10 INPUT "A=";A\r20 PRINT A*2\rRUN\r');
+  check('tako BASIC INPUT prompt', waitFor('A=', takoMark));
+  sendRaw('21\r');
+  check('tako BASIC INPUT result', waitFor(' 42 ', takoMark));
+  const before = prompts();
+  sendRaw('\x1b');
+  check('tako ESC returns to nish',
+    runUntil(() => prompts() > before, 60000));
 }
 
 send('man wm');

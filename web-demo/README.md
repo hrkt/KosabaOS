@@ -47,12 +47,15 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
   入っていれば進める。wasm-bindgen-cli 0.2.130 は無ければ
   スクリプトが `cargo install` する（初回だけ少し重い）
 - IwaC 一式（iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls、
-  libc）は常に入る。手元に IwaC が無ければ公開リポジトリ
-  https://github.com/hrkt/IwaC から固定コミットを取得して
-  ビルドする（取得と固定は
-  `arch/riscv64/build-iwac-materials.sh`）。BSD ツールの
-  ライセンス文は rootfs 内の `/usr/share/licenses/` と
-  `/usr/share/doc/iwac/NOTICE.md` にある
+  libc）と tako + Microsoft BASIC は常に入る。手元に無ければ
+  公開リポジトリから固定コミットを取得してビルドする
+  （取得と固定は `arch/riscv64/build-iwac-materials.sh` と
+  `arch/riscv64/build-tako-materials.sh`）。tako の起動は
+  `tako /usr/share/tako/basic.bin`。ライセンス文は rootfs 内の
+  `/usr/share/licenses/` と `/usr/share/doc/iwac/NOTICE.md`、
+  `/usr/share/doc/tako/NOTICE.md` にある。basic.bin の
+  組み立てに cc65（ca65 / ld65）が要る
+  （例: `sudo apt install cc65`）
 - 任意: ikesu の素材。隣にあれば ikesu がデモに入り、
   無ければその分だけ無いデモになる
 

@@ -94,6 +94,18 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   — 元ソースはゲスト内の `/usr/share/examples/`、
   ライセンス文 (BSD 3 条項) の写しは
   `/usr/share/licenses/` 配下に置いてある
+- [tako](https://github.com/hrkt/tako) と Microsoft BASIC
+  — tako は自作 6502 エミュレータ (IwaC でビルド)、
+  BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して
+  cc65 で組み立てたもの。起動は
+  `tako /usr/share/tako/basic.bin`。MEMORY SIZE? と
+  TERMINAL WIDTH? はそのまま Enter、キーワードと変数名は
+  大文字、INPUT の区切りはセミコロン、終了は ESC で
+  Nish へ戻る。ビルド時に公開リポジトリから固定コミットを
+  取得する (`arch/riscv64/build-tako-materials.sh`)。
+  出所と版はゲスト内の `/usr/share/doc/tako/NOTICE.md`、
+  ライセンス表記の全文は `/usr/share/licenses/tako.txt`
+  に置いてある
 
 ありがとうございます。
 

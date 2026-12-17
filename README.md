@@ -163,5 +163,18 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   — IwaC + libc へ移植したもの。元ソースはゲスト内の
   `/usr/share/examples/`、ライセンス文 (BSD 3 条項) の
   写しは `/usr/share/licenses/` 配下に置いてある
+- [tako](https://github.com/hrkt/tako) と Microsoft BASIC
+  — tako は自作 6502 エミュレータ (IwaC でビルド)、
+  BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して
+  cc65 で組み立てたもの。起動は
+  `tako /usr/share/tako/basic.bin`。MEMORY SIZE? と
+  TERMINAL WIDTH? はそのまま Enter、キーワードと変数名は
+  大文字、INPUT の区切りはセミコロン、終了は ESC で
+  Nish へ戻る。取得と版の固定は
+  `arch/riscv64/build-tako-materials.sh`、出所と版は
+  ゲスト内の `/usr/share/doc/tako/NOTICE.md`、ライセンス
+  表記の全文 (mist64/msbasic の 2-clause BSD と
+  Microsoft BASIC-M6502 の MIT) は
+  `/usr/share/licenses/tako.txt` に置いてある
 
 ありがとうございます。

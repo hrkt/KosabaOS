@@ -1818,10 +1818,23 @@ void _start(int argc, char **argv)
      * シェルの挨拶の一部として出す */
     {
         long fd = syscall3(SYS_OPEN, (long)"/usr/bin/iwac", 0, 0);
+        long td = syscall3(SYS_OPEN, (long)"/usr/bin/tako", 0, 0);
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
+        }
+        if (td >= 0) {
+            syscall3(SYS_CLOSE, td, 0, 0);
+        }
+        if (fd >= 0 && td >= 0) {
+            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls "
+                  "(OpenBSD ports), tako + Microsoft BASIC (msbasic). "
+                  "Licenses: /usr/share/licenses/\n");
+        } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls "
                   "(OpenBSD ports). Licenses: /usr/share/licenses/\n");
+        } else if (td >= 0) {
+            puts_("Bundled: tako + Microsoft BASIC (msbasic). "
+                  "Licenses: /usr/share/licenses/\n");
         }
     }
     /* スタートアップ (常駐プログラムの起動) は段4 から
