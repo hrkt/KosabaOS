@@ -89,7 +89,7 @@ fi
 echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
 
 # --- 1. 素材を用意する ---
-# IwaC 一式 (iwac 本体、OpenBSD 移植の wc/cat/head/tail、
+# IwaC 一式 (iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls、
 # libc) はデモの目玉として常に入れる。取得と版の固定は
 # arch/riscv64/build-iwac-materials.sh が担い、手元に IwaC が
 # 無ければ公開リポジトリから固定コミットを取得する。

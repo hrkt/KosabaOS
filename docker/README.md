@@ -89,7 +89,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   リポジトリから固定コミットを取得する
   (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
-- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail`
+- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls`
   — 元ソースはゲスト内の `/usr/share/examples/`、
   ライセンス文 (BSD 3 条項) の写しは
   `/usr/share/licenses/` 配下に置いてある

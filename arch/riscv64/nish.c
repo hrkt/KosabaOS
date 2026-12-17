@@ -1512,8 +1512,8 @@ static void cmd_pipeline(char *line)
         }
         st->name[j] = '\0';
         /* 組み込みは段にしない。外部コマンドとして解決
-         * できない名前 (echo や ls 等) はここで弾く。
-         * cat は /usr/bin/cat があればそちらに当たる */
+         * できない名前 (echo 等) はここで弾く。
+         * cat と ls は /usr/bin 側があればそちらに当たる */
         resolved = resolve_command(st->name, st->path,
                                    sizeof(st->path));
         if (resolved <= 0) {
@@ -1717,7 +1717,7 @@ void _start(void)
         long fd = syscall3(SYS_OPEN, (long)"/usr/bin/iwac", 0, 0);
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
-            puts_("Bundled: iwac (C compiler), wc/cat/head/tail "
+            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls "
                   "(OpenBSD ports). Licenses: /usr/share/licenses/\n");
         }
     }
@@ -1781,7 +1781,7 @@ void _start(void)
             puts_("<name> [..] 2> <file>  stderr to a file\n");
             puts_("<name> [..] < <file>   stdin from a file\n");
             puts_("<a> | <b>       pipeline (2 stages, programs only;\n");
-            puts_("                cat in a pipeline is the external cat)\n");
+            puts_("                cat/ls in a pipeline are external)\n");
             puts_("run <name> [..] same as above (old form)\n");
             puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");

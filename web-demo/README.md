@@ -46,7 +46,7 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
   distro の cargo でも wasm32-unknown-unknown ターゲットが
   入っていれば進める。wasm-bindgen-cli 0.2.130 は無ければ
   スクリプトが `cargo install` する（初回だけ少し重い）
-- IwaC 一式（iwac 本体、OpenBSD 移植の wc/cat/head/tail、
+- IwaC 一式（iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls、
   libc）は常に入る。手元に IwaC が無ければ公開リポジトリ
   https://github.com/hrkt/IwaC から固定コミットを取得して
   ビルドする（取得と固定は
