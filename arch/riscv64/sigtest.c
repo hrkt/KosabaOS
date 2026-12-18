@@ -14,6 +14,10 @@
  *                   (所有者の強制後始末)
  *   sigtest audio2  audio_open してすぐ閉じる。開けたら
  *                   "sigtest audio ok" と出す
+ *   sigtest pid     自分の PID と親 PID を出して終わる
+ *                   (getpid 83 の確認)
+ *   sigtest selfterm 自分へ kill (84) で SIGTERM を送る。
+ *                   ステータス -115 で終わるはず
  */
 
 #define SYS_PUTC 1
@@ -25,6 +29,8 @@
 #define SYS_AUDIO_CLOSE 42
 #define SYS_SIG_DISPOSITION 28
 #define SYS_CONSOLE_MODE 29
+#define SYS_GETPID 83
+#define SYS_KILL 84
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
@@ -145,8 +151,21 @@ void _start(int argc, char **argv)
             put_dec_(r);
             putc_('\n');
         }
+    } else if (streq_(mode, "pid")) {
+        puts_("sigtest pid=");
+        put_dec_(syscall3(SYS_GETPID, 0, 0, 0));
+        puts_(" ppid=");
+        put_dec_(syscall3(SYS_GETPID, 1, 0, 0));
+        putc_('\n');
+    } else if (streq_(mode, "selfterm")) {
+        long me = syscall3(SYS_GETPID, 0, 0, 0);
+        puts_("sigtest selfterm pid=");
+        put_dec_(me);
+        putc_('\n');
+        syscall3(SYS_KILL, me, 15, 0);  /* SIGTERM、自分宛て */
+        puts_("sigtest selfterm survived\n");
     } else {
-        puts_("usage: sigtest spin|sleep|catch|ignore|raw|audio|audio2\n");
+        puts_("usage: sigtest spin|sleep|catch|ignore|raw|audio|audio2|pid|selfterm\n");
     }
     syscall3(SYS_EXIT, 0, 0, 0);
 }

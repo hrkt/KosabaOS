@@ -47,8 +47,9 @@
  *     解決の仕方は裸の形式と同じ
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
- *   nikill [-INT|-TERM|-KILL] <番号>
- *                   ジョブへシグナルを送る (省略時は KILL。
+ *   nikill [-INT|-TERM|-KILL] <pid|%ジョブ番号>
+ *                   PID (または % 付きジョブ番号) へ
+ *                   シグナルを送る (省略時は KILL。
  *                   組み込み。素の kill は外部版の名前なので
  *                   ni 接頭辞を付け、nils / nicat / niecho と
  *                   同じ流儀にした)
@@ -61,7 +62,7 @@
  *     ジョブの完了通知は既定でも出す
  *   niecho <本文>   本文をそのまま表示 (組み込み。外部版
  *                   echo と被るため ni 接頭辞)
- *   ps              カーネルタスクの一覧
+ *   ps              カーネルタスクと PID の一覧
  *   dmesg           カーネルログを表示
  *   clear           画面を消す
  *   exit            シェルを終わってカーネルに帰る
@@ -101,6 +102,8 @@
 #define SYS_CHMOD 60
 #define SYS_FILE_MODE 61
 #define SYS_PIPE 67
+#define SYS_GETPID 83
+#define SYS_KILL 84
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
@@ -585,7 +588,7 @@ static int atoi_(const char *s)
 
 /* --- ジョブ制御 (スケジューラ段3、doc/jobs-design.md) --------------
  * カーネル側の job_list (21) が作るテキストは 1 行 1 ジョブで
- *   job N: <名前> running / stopped / done status=S
+ *   job N: pid=P <名前> running / stopped / done status=S
  * の形。Nish はそれを表示 (jobs)・解釈 (fg の対象選びと
  * Done 通知) に使う。job_notified_mask の宣言はファイル
  * 先頭寄りにある (readline のセーバー起動係も使うため) */
@@ -616,8 +619,13 @@ static int job_line_done(const char *buf, long s, long e)
 static int job_line_named(const char *buf, long s, long e,
     const char *name)
 {
-    long k = s + 7;  /* "job N: " の次が名前 */
+    long k = s + 7;  /* "job N: " の次は pid=P、その次が名前 */
     long m = 0;
+
+    while (k < e && buf[k] != ' ') {
+        k++;
+    }
+    k++;  /* 空白の次が名前 */
 
     while (name[m] != '\0') {
         if (k + m >= e || buf[k + m] != name[m]) {
@@ -760,8 +768,12 @@ static void job_name_of(long no, char *out, int out_max)
         }
         if (i - s >= 8 && buf[s] == 'j' &&
             buf[s + 4] - '0' == no) {
-            long k = s + 7;  /* "job N: " の次が名前 */
+            long k = s + 7;  /* "job N: pid=P " の次が名前 */
             int m = 0;
+            while (k < i && buf[k] != ' ') {
+                k++;
+            }
+            k++;
             while (k < i && buf[k] != ' ' && m < out_max - 1) {
                 out[m++] = buf[k++];
             }
@@ -808,18 +820,22 @@ static void cmd_fg(char *arg)
     }
 }
 
-/* nikill [-INT|-TERM|-KILL] <番号>: ジョブへシグナルを
- * 送る (job_kill 23 の a1、doc/signal-design.md)。
- * 省略時は従来どおり SIGKILL で、即座に強制終了して
- * 回収する。常駐プログラムの停止・再起動 (nikill して
- * run し直す) のための口でもある。素の kill は外部版
- * (OpenBSD 移植) の名前として空けてあるので、組み込みは
- * nils / nicat / niecho と同じ ni 接頭辞にした */
+/* nikill [-INT|-TERM|-KILL] <pid|%ジョブ番号>:
+ * シグナルを送る。素の数字は PID 指定で kill (84) を
+ * 使う。% 付きはジョブ番号指定で job_kill (23) を
+ * 使う互換形 (sh の kill %1 と同じ書き方)。
+ * 省略時は SIGKILL で、ジョブ対象なら即座に強制終了
+ * して回収する。常駐プログラムの停止・再起動
+ * (nikill して run し直す) のための口でもある。
+ * 素の kill は外部版 (OpenBSD 移植) の名前として
+ * 空けてあるので、組み込みは nils / nicat / niecho と
+ * 同じ ni 接頭辞にした */
 static void cmd_nikill(char *arg)
 {
     long no;
     long r;
     long sig = 9;  /* SIGKILL */
+    int by_job = 0;
 
     if (arg[0] == '-') {
         char *sp = arg;
@@ -840,26 +856,34 @@ static void cmd_nikill(char *arg)
         } else if (streq(arg, "-KILL") || streq(arg, "-9")) {
             sig = 9;
         } else {
-            puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
+            puts_("usage: nikill [-INT|-TERM|-KILL] <pid|%job>\n");
             return;
         }
         arg = sp;
     }
+    if (arg[0] == '%') {
+        by_job = 1;
+        arg++;
+    }
     if (*arg == '\0') {
-        puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
+        puts_("usage: nikill [-INT|-TERM|-KILL] <pid|%job>\n");
         return;
     }
     no = atoi_(arg);
     if (no <= 0) {
-        puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
+        puts_("usage: nikill [-INT|-TERM|-KILL] <pid|%job>\n");
         return;
     }
-    r = syscall3(SYS_JOB_KILL, no, sig, 0);
+    r = by_job ? syscall3(SYS_JOB_KILL, no, sig, 0)
+               : syscall3(SYS_KILL, no, sig, 0);
     if (r == -1) {
-        puts_("nikill: no such job\n");
+        puts_(by_job ? "nikill: no such job\n"
+                     : "nikill: no such pid\n");
     } else if (sig == 9) {
-        job_notified_mask &= ~(1 << (int)no);  /* 回収済み */
-        puts_("killed job ");
+        if (by_job) {
+            job_notified_mask &= ~(1 << (int)no);  /* 回収済み */
+        }
+        puts_(by_job ? "killed job " : "killed pid ");
         put_dec_(no);
         putc_('\n');
     } else {
@@ -867,7 +891,7 @@ static void cmd_nikill(char *arg)
          * 無視・捕捉設定なら走り続ける */
         puts_("sent ");
         puts_(sig == 2 ? "SIGINT" : "SIGTERM");
-        puts_(" to job ");
+        puts_(by_job ? " to job " : " to pid ");
         put_dec_(no);
         putc_('\n');
     }
@@ -1991,11 +2015,11 @@ void _start(int argc, char **argv)
             puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");
             puts_("fg [n]          wait for a background job in front\n");
-            puts_("nikill [-INT|-TERM|-KILL] <n>  signal a job (default KILL)\n");
+            puts_("nikill [-INT|-TERM|-KILL] <pid|%job>  signal by pid (default KILL)\n");
             puts_("set [-v|+v]     show job completion (default: off)\n");
             puts_("niecho <text>   print text (builtin; no disk needed)\n");
             puts_("vt [lcd|serial|both]  output destination\n");
-            puts_("ps              kernel tasks\n");
+            puts_("ps              kernel tasks and pids\n");
             puts_("dmesg           show the kernel log\n");
             puts_("clear           clear the screen\n");
             puts_("exit            leave Nish (to the kernel console)\n");
