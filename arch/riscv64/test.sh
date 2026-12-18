@@ -3176,8 +3176,8 @@ fi
 report "BT Ctrl-C + signal + nikill (signal stage 0-2)" $rc
 
 echo "== scenario BU: pid (getpid / kill by pid / ps / jobs) =="
-# PID (doc/fork-design.md 段0の先行分)。付け方は単調増加で
-# 再利用せず、getty が 1、常駐 clock / vtcon が 2 / 3、
+# PID (doc/fork-design.md 段0の先行分)。getty が 1、
+# 常駐 clock / vtcon が 2 / 3、
 # Nish が 4。ps に pid と ppid、jobs に pid が出ること、
 # getpid (83) の自他、nikill の PID 指定で背景ジョブが
 # 理由付きステータスで終わること、自分宛て kill (84)、
@@ -3251,6 +3251,65 @@ check_order "$out" "pid" "kill" \
     "bu-man-done" "[kernel] back from user program" || rc=1
 fi
 report "BU pid (getpid / kill by pid / ps / jobs)" $rc
+
+echo "== scenario BV: pid max wrap (KOSABA_PID_MAX=32) =="
+# PID 上限のパラメータ化と一周・再利用。上限を 32 に
+# したビルドで sigtest pid を繰り返し、32 の次が
+# 使用中の 1〜4 (getty / clock / vtcon / Nish) を
+# 飛ばして 5 に戻ること、背景ジョブが握っている
+# 29 を一周後に飛ばして 30 になること (使用中と
+# 衝突しないこと) を見る。通常ビルドは最後に戻す
+if ! (cd ../.. && KOSABA_PID_MAX=32 BUILD_NO_RUN=1 ./build.sh) \
+        > build-test-bv.log 2>&1; then
+    echo "FAIL: build for BV (see build-test-bv.log)"
+    report "BV pid max wrap (KOSABA_PID_MAX=32)" 1
+else
+    python3 - <<'PYEOF' | drive test-bv1.log 120
+print("wait nish>")
+# 前面で 24 回: pid 5..28
+for pid in range(5, 29):
+    print("send /test/sigtest pid\\n")
+    print("wait sigtest pid=%d ppid=4" % pid)
+    print("wait nish>")
+# 背景ジョブが pid 29 を握る
+print("send /test/sigtest ignore &\\n")
+print("wait sigtest ignore ready")
+print("send jobs\\n")
+print("wait job 3: pid=29 /test/sigtest")
+print("wait nish>")
+# 前面で 30, 31, 32 の後、一周して 1〜4 を飛ばし 5..28
+for pid in list(range(30, 33)) + list(range(5, 29)):
+    print("send /test/sigtest pid\\n")
+    print("wait sigtest pid=%d ppid=4" % pid)
+    print("wait nish>")
+# 次の候補 29 は背景ジョブが使用中なので飛ばして 30
+print("send /test/sigtest pid\\n")
+print("wait sigtest pid=30 ppid=4")
+print("wait nish>")
+print("send ps\\n")
+print("wait pid 29: /test/sigtest")
+print("wait nish>")
+print("send nikill -TERM 29\\n")
+print("wait sent SIGTERM to pid 29")
+print("wait done status=-115")
+print("wait nish>")
+print("send niecho bv-done\\n")
+print("wait bv-done")
+print("wait nish>")
+print("send exit\\n")
+print("wait [kernel] back from user program")
+PYEOF
+    out=$(strip_ticks < test-bv1.log)
+    rc=0
+    check_order "$out" "sigtest pid=32 ppid=4" \
+        "sigtest pid=5 ppid=4" "sigtest pid=28 ppid=4" \
+        "sigtest pid=30 ppid=4" "pid 29: /test/sigtest" \
+        "sent SIGTERM to pid 29" "done status=-115" \
+        "bv-done" "[kernel] back from user program" || rc=1
+    report "BV pid max wrap (KOSABA_PID_MAX=32)" $rc
+    # 通常ビルドに戻す (上限 32 のビルドを残さない)
+    (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
+fi
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

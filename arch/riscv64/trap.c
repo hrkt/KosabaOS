@@ -1437,7 +1437,7 @@ struct job_slot {
     uint64_t sepc;
     uint64_t sp;          /* ユーザーの sp (sscratch の中身) */
     uint64_t status;      /* JOB_DONE のときの終了ステータス */
-    int pid;              /* プロセス ID (単調増加、再利用しない) */
+    int pid;              /* プロセス ID (上限で一周し、空きを再利用) */
     int ppid;             /* 起動した前面プログラムの PID */
     int state;
     char name[32];        /* jobs 表示用 (起動時に渡された名前) */
@@ -1623,21 +1623,61 @@ static uint64_t fg_cpu[EXEC_MAX_DEPTH + 1];
 
 /* --- PID (doc/fork-design.md 段0の先行分) --------------------------
  * 実行単位 (前面の exec の各段とジョブ) ごとに PID を
- * 割り当てる。付け方は単調増加で、終わった PID は
- * 再利用しない (ジョブ枠や段の再利用と切り離す)。
- * 最初に起動する根のプログラム (通常は getty) が
- * PID 1 になる。セッションを畳んで根を起こし直した
- * 場合も番号は戻さず、増え続ける。親 PID (ppid) は
+ * 割り当てる。最初に起動する根のプログラム (通常は
+ * getty) が PID 1 になる。番号は順に増え、上限
+ * KOSABA_PID_MAX に達したら 1 へ戻って空いている
+ * 番号を探す (使用中の PID は飛ばすので、常駐や
+ * 前面の祖先と衝突しない。終わった番号は一周後に
+ * 再利用される)。上限の既定値は BSD 系 (OpenBSD /
+ * FreeBSD の sys/sys/proc.h の PID_MAX) と同じ 99999
+ * で、ビルド時の環境変数 KOSABA_PID_MAX で変えられる
+ * (build.sh が -DKOSABA_PID_MAX=... で渡す)。起動時
+ * パラメータの仕組みは現行カーネルに無いので、当面は
+ * ビルド時パラメータだけである。親 PID (ppid) は
  * exec の親・job_run の起動元の PID で、根は 0。
  * fork 自体は次段で、ここでは番号と対象指定だけを
  * 先に入れる */
+#ifndef KOSABA_PID_MAX
+#define KOSABA_PID_MAX 99999
+#endif
+/* 同時に存在しうる実行単位は前面の全段
+ * (EXEC_MAX_DEPTH + 1) とジョブ (JOB_MAX) の合計まで
+ * なので、上限がそれ以下だと空きが無くなりうる。
+ * 余裕を見て 32 未満はビルド時に弾く */
+#if KOSABA_PID_MAX < 32
+#error "KOSABA_PID_MAX must be at least 32"
+#endif
 static int fg_pid[EXEC_MAX_DEPTH + 1];
 static int fg_ppid[EXEC_MAX_DEPTH + 1];
 static int next_pid = 1;
 
+/* その PID が今使われているか (前面の全段と、回収待ちを
+ * 含むジョブ。終わって消えた段・枠の pid は 0 に
+ * 戻してあるので当たらない) */
+static int pid_in_use(int pid)
+{
+    int i;
+    for (i = 0; i <= EXEC_MAX_DEPTH; i++) {
+        if (fg_pid[i] == pid) {
+            return 1;
+        }
+    }
+    for (i = 0; i < JOB_MAX; i++) {
+        if (jobs[i].state != JOB_FREE && jobs[i].pid == pid) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int pid_alloc(void)
 {
-    return next_pid++;
+    int pid = next_pid;
+    while (pid_in_use(pid)) {
+        pid = pid >= KOSABA_PID_MAX ? 1 : pid + 1;
+    }
+    next_pid = pid >= KOSABA_PID_MAX ? 1 : pid + 1;
+    return pid;
 }
 
 /* 今走っている実行単位の PID / 親 PID */
