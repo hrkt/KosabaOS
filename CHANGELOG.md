@@ -61,6 +61,13 @@
   (Nish 内蔵は `nikill`)。libc の signal/kill/raise と
   getpid/getppid が入り、`lib/signal.c` を `/usr/lib/` に
   配置
+- IwaC を dd145fa (libc 0.6.0) へ追随。Web デモと
+  Docker 版の同梱に `ktime` (コマンドの実時間を測る
+  自前実装) を追加し、`time` は同じ実体を生成時に
+  複製した別名として置いた (`/usr/bin/`、元ソース、
+  man、ライセンス表記)。表示は BSD 風1行と `-p`
+  形式で、user/sys は常に 0.00。libc に
+  clock_gettime が入った
 
 ### 変更
 
