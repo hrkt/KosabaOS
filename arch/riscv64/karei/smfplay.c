@@ -37,6 +37,8 @@
  * 3 = 形式が対象外・壊れている
  */
 
+#define SMFPLAY_VERSION "0.1.0"
+
 #define SYS_OPEN 4
 #define SYS_READ 5
 #define SYS_CLOSE 6
@@ -524,6 +526,11 @@ int32 main(int32 argc, char **argv)
     int32 pos;
     int32 i;
     int32 rc;
+    if (argc >= 2 && streq(argv[1], "--version")) {
+        out_str("smfplay " SMFPLAY_VERSION);
+        putc(10);
+        return 0;
+    }
     if (argc < 2) {
         out_str("usage: smfplay <file.mid> [file <path>]\n");
         return 2;
