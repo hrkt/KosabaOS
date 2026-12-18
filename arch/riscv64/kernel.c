@@ -227,15 +227,15 @@ static void splash_blocks_draw(void)
 static void print_boot_logo(void)
 {
     kputs("\n"
-          "####              ########\n"
-          "####           ########\n"
-          "####        ########\n"
-          "####     ########   oo oo oooo  oo\n"
-          "################# <o oooo ooooooooo   KosabaOS\n"
-          "####     ########   oo oo oooo  oo\n"
-          "####        ########\n"
-          "####           ########\n"
-          "####              ########\n"
+          "####             ########\n"
+          "####          ########\n"
+          "####       ########\n"
+          "####    ########   oo oo oooo  oo\n"
+          "################ <o oooo ooooooooo   KosabaOS\n"
+          "####    ########   oo oo oooo  oo\n"
+          "####       ########\n"
+          "####          ########\n"
+          "####             ########\n"
           "\n");
 }
 
