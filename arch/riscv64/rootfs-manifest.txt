@@ -4,11 +4,11 @@
 #   論理配置  成果物  種別  必須/素材  対象ボード
 #
 # 論理配置は /usr マウントの下の姿 (bin/wm なら /usr/bin/wm)。
-# 物理配置は SD 上の KOSABA/ 配下で、8.3 別名は
-# make_rootfs.py が決定的に作る (exec は別名の拡張子が
-# .ELF になり、実行判定はその代用で効く。設計メモ 4 節)。
-# 論理名そのものは LFN として書くので、redirtest や
-# player.wasm のような 8.3 に収まらない名前もそのまま置ける。
+# 物理配置は SD 上の KOSABA.IMG (kfs 1.0、読み専用) の中で、
+# make_rootfs.py が決定的に作る。exec はモード 0755、
+# file は 0644 で、実行判定は inode のモードで効く。
+# 名前は大文字小文字を区別し、8.3 別名は無い
+# (doc/kosaba-fs-design.md 段0)。
 #
 # 種別: exec = プログラム、file = データ。
 # 必須/素材: required = 成果物が無ければ生成を止める。
@@ -98,6 +98,7 @@ share/man/nish.md   man/nish.md  file required all
 share/man/pipe.md   man/pipe.md  file required all
 share/man/signal.md man/signal.md file required all
 share/man/ps.md     man/ps.md     file required all
+share/man/kfs.md    man/kfs.md    file required all
 share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---

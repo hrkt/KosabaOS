@@ -36,6 +36,7 @@
 #include "blkdev.h"
 #include "klog.h"
 #include "time.h"
+#include "page.h"
 
 #define SECTOR 512
 
@@ -1748,4 +1749,163 @@ int fat_mkdir(const char *path)
         return -1;
     }
     return fsinfo_sync();
+}
+
+/* --- FAT 上のファイルを仮想 blkdev にする (kfs 段0) --------------
+ * KOSABA.IMG のような固定長のイメージファイルを、内側 FS
+ * からは通常の blkdev に見せる。クラスタ鎖はマウント時に
+ * 変換表へ写すので、通常の読み書きは表引きとセクタ入出力
+ * だけになる (断片化していても吸収できる)。変換表は
+ * ページプールから借りる (1 ページに u32 が 1024 個)。
+ * 上限は表 64 ページ分で、クラスタ 1 KiB なら 64 MiB、
+ * 4 KiB なら 256 MiB のイメージまで扱える。
+ * 書き込みはファイルの大きさの範囲内だけを許し、外側 FAT の
+ * 目録項と鎖は書き換えない (段0の kfs は読み専用なので
+ * 当面は使わないが、段1の書き込み用に口だけ用意する) */
+
+#define FAT_IMAGE_TABLE_PAGES 64
+#define FAT_IMAGE_PER_PAGE 1024  /* 4096 / sizeof(u32) */
+
+static struct {
+    struct blkdev dev;
+    uint64_t size;                 /* ファイルの大きさ */
+    uint64_t cluster_bytes;
+    uint32_t cluster_count;        /* 変換表の項数 */
+    uint64_t table[FAT_IMAGE_TABLE_PAGES];  /* 表のページ (物理) */
+    int table_pages;
+    int open;
+} fat_image;
+
+static uint32_t fat_image_cluster(uint32_t idx)
+{
+    uint32_t *page =
+        (uint32_t *)(uintptr_t)fat_image.table[idx / FAT_IMAGE_PER_PAGE];
+    return page[idx % FAT_IMAGE_PER_PAGE];
+}
+
+/* lba から count セクタを読み書きする共通処理。
+ * クラスタ境界をまたぐ分は割って回す */
+static int fat_image_io(uint64_t lba, unsigned char *buf,
+                        uint32_t count, int is_write)
+{
+    uint64_t pos = lba * SECTOR;
+    uint64_t n = (uint64_t)count * SECTOR;
+    uint64_t done = 0;
+
+    if (!fat_image.open || pos > fat_image.size ||
+        n > fat_image.size - pos) {
+        return -1;
+    }
+    while (done < n) {
+        uint64_t at = pos + done;
+        uint32_t idx = (uint32_t)(at / fat_image.cluster_bytes);
+        uint64_t in = at % fat_image.cluster_bytes;
+        uint64_t chunk = fat_image.cluster_bytes - in;
+        uint64_t sector_lba;
+        uint32_t sectors;
+
+        if (chunk > n - done) {
+            chunk = n - done;
+        }
+        sector_lba = cluster_lba(fat_image_cluster(idx)) + in / SECTOR;
+        sectors = (uint32_t)(chunk / SECTOR);
+        if (is_write) {
+            if (dev->write == 0 ||
+                dev->write(dev, sector_lba, buf + done, sectors) != 0) {
+                return -1;
+            }
+        } else {
+            if (dev->read(dev, sector_lba, buf + done, sectors) != 0) {
+                return -1;
+            }
+        }
+        done += chunk;
+    }
+    return 0;
+}
+
+static int fat_image_read(struct blkdev *d, uint64_t lba,
+                          unsigned char *buf, uint32_t count)
+{
+    (void)d;
+    return fat_image_io(lba, buf, count, 0);
+}
+
+static int fat_image_write(struct blkdev *d, uint64_t lba,
+                           const unsigned char *buf, uint32_t count)
+{
+    (void)d;
+    return fat_image_io(lba, (unsigned char *)buf, count, 1);
+}
+
+int fat_image_blkdev(const char *path, struct blkdev **out,
+                     uint64_t *size_out)
+{
+    struct fat_file f;
+    uint64_t cluster_bytes, need, guard;
+    uint32_t cluster, i;
+    int pages;
+
+    if (fat_image.open) {
+        return -1;  /* 同時に開けるのは 1 本だけ */
+    }
+    if (fat_ensure_mounted() != 0) {
+        return 1;  /* メディアが無い = イメージも無い */
+    }
+    if (fat_find(path, &f) != 0) {
+        return 1;  /* ファイルが無い */
+    }
+    cluster_bytes = (uint64_t)sec_per_cluster * SECTOR;
+    if (f.size == 0 || f.first_cluster < 2) {
+        return -1;
+    }
+    need = (f.size + cluster_bytes - 1) / cluster_bytes;
+    pages = (int)((need + FAT_IMAGE_PER_PAGE - 1) /
+                  FAT_IMAGE_PER_PAGE);
+    if (pages > FAT_IMAGE_TABLE_PAGES) {
+        return -1;  /* 変換表の上限を超える大きさ */
+    }
+    for (i = 0; i < (uint32_t)pages; i++) {
+        fat_image.table[i] = page_alloc();
+        if (fat_image.table[i] == 0) {
+            while (i > 0) {
+                page_free(fat_image.table[--i]);
+            }
+            return -1;
+        }
+    }
+    fat_image.table_pages = pages;
+    /* 鎖をたどって変換表へ写す。途中で切れている・循環して
+     * いる場合は使えないものとして弾く */
+    cluster = f.first_cluster;
+    guard = total_clusters + 2;
+    for (i = 0; i < need; i++) {
+        uint32_t *page;
+        if (cluster < 2 || cluster >= 0x0FFFFFF8 ||
+            (uint64_t)cluster > total_clusters + 1 || guard-- == 0) {
+            int p;
+            for (p = 0; p < pages; p++) {
+                page_free(fat_image.table[p]);
+            }
+            fat_image.table_pages = 0;
+            return -1;
+        }
+        page = (uint32_t *)(uintptr_t)
+            fat_image.table[i / FAT_IMAGE_PER_PAGE];
+        page[i % FAT_IMAGE_PER_PAGE] = cluster;
+        if (i + 1 < need) {
+            cluster = fat_next(cluster);
+        }
+    }
+    fat_image.size = f.size;
+    fat_image.cluster_bytes = cluster_bytes;
+    fat_image.cluster_count = (uint32_t)need;
+    fat_image.dev.name = "fat-image";
+    fat_image.dev.block_count = f.size / SECTOR;
+    fat_image.dev.read = fat_image_read;
+    fat_image.dev.write = fat_image_write;
+    fat_image.open = 1;
+    *out = &fat_image.dev;
+    *size_out = f.size;
+    return 0;
 }

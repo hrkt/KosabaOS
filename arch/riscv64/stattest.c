@@ -7,10 +7,10 @@
  *     flags の未知ビット、fstat が読み位置を動かさないこと、
  *     書き込み中の FAT ファイルで fstat とパス版 stat の
  *     大きさが仕様どおりずれることを確かめる。
- *     rootfs が付いていれば (/usr/bin/wm が見えれば) FAT の
- *     大きさ・更新時刻と、/usr 経由と /mnt/sd 経由の同一性
- *     (デバイス番号と inode 相当) も確かめて
- *     "stattest fat ok" を出す。全部通れば "stattest ok"。
+ *     rootfs が付いていれば (/usr/bin/wm が見えれば) kfs の
+ *     デバイス番号・実モード・uid/gid・inode と、別名が
+ *     無いこと、/etc の FAT 同一性も確かめて
+ *     "stattest rootfs ok" を出す。全部通れば "stattest ok"。
  *
  * test.sh シナリオ BQ がこのマーカーで判定する
  */
@@ -206,31 +206,37 @@ void _start(int argc, char **argv)
         syscall3(SYS_UNLINK, (long)"/mnt/sd/STAT.TXT", 0, 0);
     }
 
-    /* rootfs が付いていれば FAT の詳細も確かめる */
+    /* rootfs が付いていれば kfs の詳細も確かめる。
+     * 旧カード互換の FAT KOSABA/ へ落ちた場合は
+     * デバイス番号 3 で、そちらの同一性を見る */
     if (stat_path("/usr/bin/wm", &st) == 0) {
         check((st.mode & S_IFMT) == S_IFREG &&
                   (st.mode & 0111) != 0 && st.file_size > 0,
               "stat /usr/bin/wm");
-        check(st.dev == 3 && st.ino != 0, "wm dev/ino");
-        check((st.flags & 1) != 0 && st.mtime > 0,
-              "wm mtime valid");
-        check(stat_path("/mnt/sd/KOSABA/bin/wm", &st2) == 0 &&
-                  st2.dev == st.dev && st2.ino == st.ino &&
-                  st2.file_size == st.file_size,
-              "wm identity /usr vs /mnt/sd");
-        check(stat_path("/usr/bin/WM.ELF", &st2) == 0 &&
-                  st2.ino == st.ino,
-              "wm identity alias");
-        check(stat_path("/usr", &st) == 0 &&
-                  stat_path("/mnt/sd/KOSABA", &st2) == 0 &&
-                  st.dev == st2.dev && st.ino == st2.ino,
-              "usr point identity");
+        if (st.dev == 5) {
+            /* kfs: 実モード・uid/gid・inode、別名は無い */
+            check((st.mode & 0777) == 0755 && st.ino > 1,
+                  "wm kfs mode/ino");
+            check(st.reserved[0] == 0 && st.reserved[1] == 0,
+                  "wm kfs uid/gid");
+            check(st.blksize == 4096, "wm kfs blksize");
+            check(stat_path("/usr/bin/WM.ELF", &st2) == -1,
+                  "wm no alias in kfs");
+            check(stat_path("/usr", &st) == 0 && st.dev == 5 &&
+                      st.ino == 1 && (st.mode & S_IFMT) == S_IFDIR,
+                  "usr kfs root inode");
+        } else {
+            check(st.dev == 3 && st.ino != 0, "wm dev/ino");
+            check(stat_path("/mnt/sd/KOSABA/bin/wm", &st2) == 0 &&
+                      st2.dev == st.dev && st2.ino == st.ino,
+                  "wm identity /usr vs /mnt/sd");
+        }
         check(stat_path("/etc", &st) == 0 &&
                   stat_path("/mnt/sd/ETC", &st2) == 0 &&
                   st.dev == st2.dev && st.ino == st2.ino,
               "etc point identity");
         if (fails == 0) {
-            write_str("stattest fat ok\n");
+            write_str("stattest rootfs ok\n");
         }
     }
 

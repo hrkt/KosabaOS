@@ -104,7 +104,8 @@ sh build-demo.sh --publish ~/workspace/hrkt.github.com/kosabaos
   `kosabaos.elf` を、riscv-rust が 0x80000000 から実行する。
   payload は既定オフセット 0x200000 → 0x80200000 に載る。
 - `rootfs.img`（FAT32）を virtio-blk の SD 役として渡す。
-  ゲストからは `/usr`（FAT 基点 KOSABA）と man が見える。
+  ゲストからは `/usr`（FAT 上の KOSABA.IMG、kfs 1.0
+  読み専用）と man が見える。
   書き込みはメモリ上のみで永続しない。取得に失敗したら
   埋め込み ramdisk のみで起動する。
 - ホストブリッジ: ゲストが専用デバイス（0x10009000）へ

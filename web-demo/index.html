@@ -109,7 +109,7 @@ const elf = new Uint8Array(await resp.arrayBuffer());
 const riscv = WasmRiscv.new();
 riscv.setup_program(elf);
 
-// rootfs.img is the SD card: /usr (KOSABA on FAT) and man
+// rootfs.img is the SD card: /usr (KOSABA.IMG, kfs readonly) and man
 // live on it. The emulator has one virtio-blk disk, so this
 // image plays the SD role; without it the kernel falls back
 // to its embedded ramdisk and /usr stays empty.
