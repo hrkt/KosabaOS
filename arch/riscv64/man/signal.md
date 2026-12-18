@@ -7,8 +7,11 @@
         3 保留の確認と消去
     console_mode syscall (29): a0 = 0 cooked / 1 raw /
         負 問い合わせ
+    kill syscall (84): a0 = PID、
+        a1 = シグナル番号 (0 = 存在確認)
+    getpid syscall (83): a0 = 0 自分 / 1 親
     job_kill syscall (23): a0 = ジョブ番号、
-        a1 = シグナル番号 (0 = SIGKILL)
+        a1 = シグナル番号 (0 = SIGKILL、互換用)
 
 ## Description
 
@@ -33,10 +36,18 @@ paint のようなプログラムは console_mode で raw に
 終わるか続行するかを決める。SIGKILL は無視も捕捉も
 できない。
 
-送信は job_kill (23) で、対象の指定はジョブ番号
-(1〜4) である。PID ではない。Nish の組み込み
-nikill がこれを使う。素の kill は外部版コマンドの
-名前として空けてある。
+送信は kill (84) で、対象の指定は PID である。
+PID は実行単位ごとに単調増加で割り当てられ、
+再利用されない。getty が PID 1 で、常駐と Nish と
+前面コマンドと背景ジョブは起動した順に増える。
+自分の PID と親 PID は getpid (83) で得られる。
+対象にできるのはジョブと前面の最深の段で、前面の
+祖先 (exec で凍結中の親) は子が走っている間は
+対象にできない。自分自身への送信もできる。
+ジョブ番号で送る job_kill (23) は互換として残る。
+Nish の組み込み nikill は素の数字を PID 指定、
+%N をジョブ番号指定として受ける。素の kill は
+外部版コマンドの名前として空けてある。
 
 シグナルで終わった場合の終了ステータスは
 `-(100 + シグナル番号)` (SIGINT = -102、
@@ -64,4 +75,4 @@ doc/signal-design.md。
 
 ## See Also
 
-Nish の nikill (`man nish`)、パイプ (`man pipe`)。
+Nish の nikill (`man nish`)、ps (`man ps`)、パイプ (`man pipe`)。

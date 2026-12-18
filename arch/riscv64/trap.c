@@ -315,6 +315,11 @@ void trap_init(void)
 /* 70〜 は表示バッファ (WM 段2、doc/wm-design.md 案B) */
 #define SYS_FB_CLAIM 70
 #define SYS_FB_FLUSH 71
+/* 80〜 はプロセスの続き (doc/fork-design.md)。80 fork /
+ * 81 wait / 82 exec_replace は候補に予約し、PID の段で
+ * 83 getpid / 84 kill を先に開く */
+#define SYS_GETPID 83
+#define SYS_KILL 84
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -1432,6 +1437,8 @@ struct job_slot {
     uint64_t sepc;
     uint64_t sp;          /* ユーザーの sp (sscratch の中身) */
     uint64_t status;      /* JOB_DONE のときの終了ステータス */
+    int pid;              /* プロセス ID (単調増加、再利用しない) */
+    int ppid;             /* 起動した前面プログラムの PID */
     int state;
     char name[32];        /* jobs 表示用 (起動時に渡された名前) */
     char cwd[PATH_MAX];
@@ -1613,6 +1620,38 @@ static int fg_getc_wait;
  * 決め打ちで、段4 で getty が根になってから実態とずれた) */
 static char fg_name[EXEC_MAX_DEPTH + 1][32];
 static uint64_t fg_cpu[EXEC_MAX_DEPTH + 1];
+
+/* --- PID (doc/fork-design.md 段0の先行分) --------------------------
+ * 実行単位 (前面の exec の各段とジョブ) ごとに PID を
+ * 割り当てる。付け方は単調増加で、終わった PID は
+ * 再利用しない (ジョブ枠や段の再利用と切り離す)。
+ * 最初に起動する根のプログラム (通常は getty) が
+ * PID 1 になる。セッションを畳んで根を起こし直した
+ * 場合も番号は戻さず、増え続ける。親 PID (ppid) は
+ * exec の親・job_run の起動元の PID で、根は 0。
+ * fork 自体は次段で、ここでは番号と対象指定だけを
+ * 先に入れる */
+static int fg_pid[EXEC_MAX_DEPTH + 1];
+static int fg_ppid[EXEC_MAX_DEPTH + 1];
+static int next_pid = 1;
+
+static int pid_alloc(void)
+{
+    return next_pid++;
+}
+
+/* 今走っている実行単位の PID / 親 PID */
+static int cur_pid(void)
+{
+    return cur_runner == 0 ? fg_pid[exec_depth]
+                           : jobs[cur_runner - 1].pid;
+}
+
+static int cur_ppid(void)
+{
+    return cur_runner == 0 ? fg_ppid[exec_depth]
+                           : jobs[cur_runner - 1].ppid;
+}
 static uint64_t runner_charge_last;
 static int runner_charge_started;
 
@@ -1659,6 +1698,9 @@ static const char *base_name(const char *path)
 void trap_fg_root_name(const char *name)
 {
     copy_str(fg_name[0], base_name(name), sizeof(fg_name[0]));
+    fg_pid[0] = pid_alloc();  /* 最初の根 (getty) が PID 1 */
+    fg_ppid[0] = 0;
+    fg_cpu[0] = 0;
 }
 
 /* バッファへの追記ヘルパ (SYS_TASKS の走者行用) */
@@ -1696,29 +1738,38 @@ static int buf_put_dec(char *buf, int n, int max, uint64_t v)
 }
 
 /* 走者の行をタスク一覧の後ろへ足す (SYS_TASKS から)。
- * 形は "run N: 名前 状態 cpu=ミリ秒" */
+ * 形は "pid N: 名前 状態 cpu=ミリ秒 ppid=M" で、前面は
+ * exec の全段 (根から最深まで。最深以外は親として
+ * 凍結中なので waiting)、ジョブは末尾に job=K を付ける */
 static int tasks_append_runners(char *buf, int n, int max)
 {
-    int r;
-    n = buf_puts(buf, n, max, "run 0: ");
-    n = buf_puts(buf, n, max, fg_name[exec_depth]);
-    n = buf_put_ch(buf, n, max, ' ');
-    n = buf_puts(buf, n, max,
-                 fg_save.blocked ? "waiting" :
-                 fg_save.sleeping ? "sleeping" :
-                 fg_save.pipe_wait >= 0 ? "pipe" :
-                 fg_getc_wait ? "input" : "running");
-    n = buf_puts(buf, n, max, " cpu=");
-    n = buf_put_dec(buf, n, max,
-                    fg_cpu[exec_depth] / (TIMER_HZ / 1000));
-    n = buf_put_ch(buf, n, max, '\n');
+    int r, d;
+    for (d = 0; d <= exec_depth; d++) {
+        n = buf_puts(buf, n, max, "pid ");
+        n = buf_put_dec(buf, n, max, (uint64_t)fg_pid[d]);
+        n = buf_puts(buf, n, max, ": ");
+        n = buf_puts(buf, n, max, fg_name[d]);
+        n = buf_put_ch(buf, n, max, ' ');
+        n = buf_puts(buf, n, max,
+                     d < exec_depth ? "waiting" :
+                     fg_save.blocked ? "waiting" :
+                     fg_save.sleeping ? "sleeping" :
+                     fg_save.pipe_wait >= 0 ? "pipe" :
+                     fg_getc_wait ? "input" : "running");
+        n = buf_puts(buf, n, max, " cpu=");
+        n = buf_put_dec(buf, n, max,
+                        fg_cpu[d] / (TIMER_HZ / 1000));
+        n = buf_puts(buf, n, max, " ppid=");
+        n = buf_put_dec(buf, n, max, (uint64_t)fg_ppid[d]);
+        n = buf_put_ch(buf, n, max, '\n');
+    }
     for (r = 1; r <= JOB_MAX; r++) {
         struct job_slot *j = &jobs[r - 1];
         if (j->state == JOB_FREE) {
             continue;
         }
-        n = buf_puts(buf, n, max, "run ");
-        n = buf_put_dec(buf, n, max, (uint64_t)r);
+        n = buf_puts(buf, n, max, "pid ");
+        n = buf_put_dec(buf, n, max, (uint64_t)j->pid);
         n = buf_puts(buf, n, max, ": ");
         n = buf_puts(buf, n, max, j->name);
         n = buf_put_ch(buf, n, max, ' ');
@@ -1729,6 +1780,10 @@ static int tasks_append_runners(char *buf, int n, int max)
                      j->state == JOB_PIPE_WAIT ? "pipe" : "done");
         n = buf_puts(buf, n, max, " cpu=");
         n = buf_put_dec(buf, n, max, j->cpu / (TIMER_HZ / 1000));
+        n = buf_puts(buf, n, max, " ppid=");
+        n = buf_put_dec(buf, n, max, (uint64_t)j->ppid);
+        n = buf_puts(buf, n, max, " job=");
+        n = buf_put_dec(buf, n, max, (uint64_t)r);
         n = buf_put_ch(buf, n, max, '\n');
     }
     return n;
@@ -1744,11 +1799,15 @@ static void exec_charge_push(const char *path)
     copy_str(fg_name[exec_depth + 1], base_name(path),
              sizeof(fg_name[0]));
     fg_cpu[exec_depth + 1] = 0;
+    fg_pid[exec_depth + 1] = pid_alloc();
+    fg_ppid[exec_depth + 1] = fg_pid[exec_depth];
 }
 
 static void exec_charge_pop(void)
 {
     charge_runner();
+    fg_pid[exec_depth] = 0;  /* 終わった子の PID は消す */
+    fg_ppid[exec_depth] = 0;
 }
 
 /* 文字列を固定長バッファへ写す (末尾は必ず NUL) */
@@ -2064,6 +2123,12 @@ static void jobs_kill_all(void)
     for (i = 0; i <= EXEC_MAX_DEPTH; i++) {
         fg_cpu[i] = 0;
         fg_name[i][0] = '\0';
+        fg_pid[i] = 0;
+        fg_ppid[i] = 0;
+    }
+    for (i = 0; i < JOB_MAX; i++) {
+        jobs[i].pid = 0;
+        jobs[i].ppid = 0;
     }
     runner_charge_started = 0;
 }
@@ -2232,6 +2297,8 @@ static void do_job_run(uint64_t *frame)
         j->sepc = entry;
         j->sp = sp;
         j->status = 0;
+        j->pid = pid_alloc();
+        j->ppid = fg_pid[exec_depth];  /* 起動元は前面の最深の段 */
         copy_str(j->name, name, sizeof(j->name));
         copy_str(j->cwd, proc_cwd(), PATH_MAX);  /* cwd は引き継ぐ */
         j->cpu = 0;
@@ -2245,63 +2312,35 @@ static void do_job_run(uint64_t *frame)
     }
 }
 
-/* job_list (21) の 1 行を作る部品 (proc_list と同じ流儀) */
+/* job_list (21) の 1 行を作る部品 (proc_list と同じ流儀)。
+ * 形は "job N: pid=P <名前> running / done status=S" */
 static int job_line(char *buf, int max, int n, int idx)
 {
     const struct job_slot *j = &jobs[idx];
-    const char *s;
-    int i;
 
-    s = "job ";
-    while (*s != '\0' && n < max) {
-        buf[n++] = *s++;
-    }
-    if (n < max) {
-        buf[n++] = (char)('1' + idx);
-    }
-    s = ": ";
-    while (*s != '\0' && n < max) {
-        buf[n++] = *s++;
-    }
-    for (i = 0; j->name[i] != '\0' && n < max; i++) {
-        buf[n++] = j->name[i];
-    }
-    if (n < max) {
-        buf[n++] = ' ';
-    }
-    s = j->state == JOB_RUNNING ? "running"
-        : j->state == JOB_STOPPED ? "stopped"
-        : j->state == JOB_SLEEPING ? "sleeping"
-        : j->state == JOB_PIPE_WAIT ? "pipe"
-                                  : "done status=";
-    while (*s != '\0' && n < max) {
-        buf[n++] = *s++;
-    }
+    n = buf_puts(buf, n, max, "job ");
+    n = buf_put_dec(buf, n, max, (uint64_t)(idx + 1));
+    n = buf_puts(buf, n, max, ": pid=");
+    n = buf_put_dec(buf, n, max, (uint64_t)j->pid);
+    n = buf_put_ch(buf, n, max, ' ');
+    n = buf_puts(buf, n, max, j->name);
+    n = buf_put_ch(buf, n, max, ' ');
+    n = buf_puts(buf, n, max,
+                 j->state == JOB_RUNNING ? "running"
+                 : j->state == JOB_STOPPED ? "stopped"
+                 : j->state == JOB_SLEEPING ? "sleeping"
+                 : j->state == JOB_PIPE_WAIT ? "pipe"
+                                             : "done status=");
     if (j->state == JOB_DONE) {
         int64_t sv = (int64_t)j->status;
-        uint64_t uv;
-        char rev[20];
-        int m = 0;
-        if (sv < 0 && n < max) {
-            buf[n++] = '-';
-            uv = (uint64_t)(-sv);
+        if (sv < 0) {
+            n = buf_put_ch(buf, n, max, '-');
+            n = buf_put_dec(buf, n, max, (uint64_t)(-sv));
         } else {
-            uv = (uint64_t)sv;
-        }
-        if (uv == 0) {
-            rev[m++] = '0';
-        }
-        while (uv > 0) {
-            rev[m++] = (char)('0' + (uv % 10));
-            uv /= 10;
-        }
-        while (m > 0 && n < max) {
-            buf[n++] = rev[--m];
+            n = buf_put_dec(buf, n, max, (uint64_t)sv);
         }
     }
-    if (n < max) {
-        buf[n++] = '\n';
-    }
+    n = buf_put_ch(buf, n, max, '\n');
     return n;
 }
 
@@ -2457,20 +2496,83 @@ static int signal_poll_input(uint64_t *frame)
     return send_signal(frame, target, SIG_INT);
 }
 
-/* job_kill (23): ジョブへシグナルを送る。a1 = シグナル
- * 番号で、0 は従来どおり SIGKILL (即座に強制終了して
- * 回収する。常駐プログラムの停止・再起動のための口)。
+/* ジョブへシグナルを送る共通処理 (job_kill 23 と
+ * kill 84 の両方から)。sig は解決済み (2 / 9 / 15)。
+ * SIGKILL は、前面から送られた場合は従来どおり即座に
+ * 強制終了して回収する。ジョブから送られた場合と
+ * 自分自身が対象の場合は、job_wait で待つ前面への
+ * 受け渡しと Done 通知を壊さないよう terminate_job
+ * 経由で done として残す (ステータス -109)。
  * SIGINT / SIGTERM は対象の動作設定に従い、既定なら
- * 終了させて done として残す (job_wait と Done 通知で
- * 理由付きステータスが渡る)。終わっているジョブへの
+ * 終了させて done として残す。終わっているジョブへの
  * SIGKILL は回収だけし、SIGINT / SIGTERM は -1。
- * 対象の指定はジョブ番号で、PID ではない */
+ * 戻り値: 1 = frame に次の走者の文脈が入っている、
+ * 0 = frame は呼び出し側のまま (a0 は設定済み) */
+static int kill_job(uint64_t *frame, int num, int sig)
+{
+    struct job_slot *j = &jobs[num - 1];
+    int level;
+
+    if (j->state == JOB_FREE) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    if (j->state == JOB_DONE) {
+        if (sig != SIG_KILL) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        j->state = JOB_FREE;  /* 回収だけ */
+        j->pid = 0;
+        j->ppid = 0;
+        sig_level_cleanup(JOB_LEVEL_BASE + (num - 1), num);
+        gfx_fb_release_level(JOB_LEVEL_BASE + (num - 1));
+        gfx_window_close(num);
+        frame[FRAME_A0] = 0;
+        return 0;
+    }
+    if (sig != SIG_KILL) {
+        if (!send_signal(frame, num, sig)) {
+            frame[FRAME_A0] = 0;
+            return 0;
+        }
+        return 1;
+    }
+    if (cur_runner != 0) {
+        /* ジョブからの SIGKILL (自分自身を含む) */
+        return terminate_job(frame, num, (uint64_t)-109);
+    }
+    level = JOB_LEVEL_BASE + (num - 1);
+    sig_level_cleanup(level, num);
+    gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
+    clear_fds(fd_tables[level]);
+    vm_pages_release(level);
+    j->state = JOB_FREE;
+    j->pid = 0;
+    j->ppid = 0;
+    j->pipe_wait = -1;
+    j->sleep_until = 0;
+    if (console_owner == num) {
+        console_owner = 0;
+    }
+    gfx_window_close(num);
+    gfx_set_focus(0);
+    lkputs("job: killed ");
+    lkputs(j->name);
+    lkputc('\n');
+    frame[FRAME_A0] = 0;
+    return 0;
+}
+
+/* job_kill (23): ジョブ番号でシグナルを送る旧来の口。
+ * a1 = シグナル番号で、0 は従来どおり SIGKILL。
+ * PID で送る kill (84) が本命で、こちらは互換として
+ * 残す (Nish の nikill %N と既存プログラム用)。
+ * 呼べるのは前面プログラムだけ (dispatch 側で制限) */
 static void do_job_kill(uint64_t *frame)
 {
     uint64_t num = frame[FRAME_A0];
     uint64_t sig = frame[FRAME_A1];
-    struct job_slot *j;
-    int level;
 
     if (sig == 0) {
         sig = SIG_KILL;
@@ -2480,47 +2582,60 @@ static void do_job_kill(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)-1;
         return;
     }
-    j = &jobs[num - 1];
-    if (j->state == JOB_FREE) {
+    kill_job(frame, (int)num, (int)sig);
+}
+
+/* kill (84): PID でシグナルを送る (doc/fork-design.md
+ * 段0の先行分)。a0 = PID、a1 = シグナル番号
+ * (0 = 存在確認、2 / 9 / 15)。対象はジョブと前面の
+ * 最深の段。前面の祖先 (exec で凍結中の親、getty や
+ * Nish) は、子が走っている間は対象にできない
+ * (fork 段で親子が並行に走るようになってから)。
+ * 存在確認 (a1 = 0) は祖先も含めて 0 を返す。
+ * 自分自身への送信もできる (raise 相当)。
+ * 戻り値: 1 = frame に次の走者の文脈が入っている、
+ * 0 = frame は呼び出し側のまま (a0 は設定済み) */
+static int do_kill_pid(uint64_t *frame)
+{
+    int pid = (int)frame[FRAME_A0];
+    int sig = (int)frame[FRAME_A1];
+    int i, d;
+
+    if (pid <= 0 ||
+        (sig != 0 && sig != SIG_INT && sig != SIG_KILL &&
+         sig != SIG_TERM)) {
         frame[FRAME_A0] = (uint64_t)-1;
-        return;
+        return 0;
     }
-    if (j->state == JOB_DONE) {
-        if (sig != SIG_KILL) {
-            frame[FRAME_A0] = (uint64_t)-1;
-            return;
+    for (i = 0; i < JOB_MAX; i++) {
+        if (jobs[i].state != JOB_FREE && jobs[i].pid == pid) {
+            if (sig == 0) {
+                frame[FRAME_A0] = 0;
+                return 0;
+            }
+            return kill_job(frame, i + 1, sig);
         }
-        j->state = JOB_FREE;  /* 回収だけ */
-        sig_level_cleanup(JOB_LEVEL_BASE + (int)(num - 1),
-                          (int)num);
-        gfx_fb_release_level(JOB_LEVEL_BASE + (int)(num - 1));
-        gfx_window_close((int)num);
-        frame[FRAME_A0] = 0;
-        return;
     }
-    if (sig != SIG_KILL) {
-        if (!send_signal(frame, (int)num, (int)sig)) {
-            frame[FRAME_A0] = 0;
+    for (d = 0; d <= exec_depth; d++) {
+        if (fg_pid[d] == pid) {
+            if (sig == 0) {
+                frame[FRAME_A0] = 0;
+                return 0;
+            }
+            if (d < exec_depth) {
+                /* 凍結中の祖先は対象にできない */
+                frame[FRAME_A0] = (uint64_t)-1;
+                return 0;
+            }
+            if (!send_signal(frame, 0, sig)) {
+                frame[FRAME_A0] = 0;
+                return 0;
+            }
+            return 1;
         }
-        return;
     }
-    level = JOB_LEVEL_BASE + (int)(num - 1);
-    sig_level_cleanup(level, (int)num);
-    gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
-    clear_fds(fd_tables[level]);
-    vm_pages_release(level);
-    j->state = JOB_FREE;
-    j->pipe_wait = -1;
-    j->sleep_until = 0;
-    if (console_owner == (int)num) {
-        console_owner = 0;
-    }
-    gfx_window_close((int)num);
-    gfx_set_focus(0);
-    lkputs("job: killed ");
-    lkputs(j->name);
-    lkputc('\n');
-    frame[FRAME_A0] = 0;
+    frame[FRAME_A0] = (uint64_t)-1;
+    return 0;
 }
 
 /* --- オーディオ (デバイス、40〜42) ----------------------------------
@@ -5033,6 +5148,26 @@ static int do_syscall(uint64_t *frame)
         }
         break;
     }
+    case SYS_GETPID:
+        /* getpid (83): a0 = 0 で自分の PID、1 で親 PID。
+         * 根のプログラム (通常は getty) が PID 1 で、
+         * 親 PID は 0。それ以外の引数は -1 */
+        if (frame[FRAME_A0] == 0) {
+            frame[FRAME_A0] = (uint64_t)cur_pid();
+        } else if (frame[FRAME_A0] == 1) {
+            frame[FRAME_A0] = (uint64_t)cur_ppid();
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;
+        }
+        break;
+    case SYS_KILL:
+        /* kill (84): PID でシグナルを送る。前面・ジョブ
+         * どちらからでも呼べる (job_kill 23 と違い前面
+         * 限定にしない。libc の kill() の写し先) */
+        if (do_kill_pid(frame)) {
+            return 1;  /* frame は次の走者の文脈 */
+        }
+        break;
     case SYS_MMAP: {
         /* mmap (24): 匿名メモリ領域を割り当てる。
          * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は

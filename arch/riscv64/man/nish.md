@@ -50,12 +50,14 @@ ima / oled の改行の合図は `\n` と書く。
 
 Ctrl-C は前面プログラムへ SIGINT を送る。プロンプト
 入力中は行キャンセルになる。組み込みの
-`nikill [-INT|-TERM|-KILL] <番号>` はジョブへ
-シグナルを送る (省略時は KILL で、即座に強制終了して
-回収する)。素の `kill` は外部版コマンドの名前として
+`nikill [-INT|-TERM|-KILL] <pid|%ジョブ番号>` は
+PID (または % 付きジョブ番号) へシグナルを送る
+(省略時は KILL で、ジョブ対象なら即座に強制終了して
+回収する)。`jobs` の一覧には PID が出て、`ps` には
+全実行単位の PID と親 PID が出る。素の `kill` は外部版コマンドの名前として
 空けてあり、組み込みは nils / nicat / niecho と同じ
 ni 接頭辞にした。シグナルの仕様は `man signal`。
 
 ## See Also
 
-`man pipe`、`man signal`、Nish の `help`。
+`man pipe`、`man signal`、`man ps`、Nish の `help`。

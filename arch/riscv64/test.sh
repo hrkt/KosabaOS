@@ -860,7 +860,7 @@ send niecho during\n
 wait during
 wait slow 2/12
 send jobs\n
-wait job 3: /test/slow running
+wait /test/slow running
 wait nish>
 send fg\n
 wait slow done
@@ -870,10 +870,10 @@ wait job 3: /test/slow started
 wait nish>
 sleep 1.5
 send niecho poke\n
-wait job 3: /test/slow done status=5
+wait /test/slow done status=5
 wait nish>
 send jobs\n
-wait job 1: /sbin/clock sleeping
+wait /sbin/clock sleeping
 wait nish>
 send run /test/crash &\n
 wait job 3: /test/crash started
@@ -888,7 +888,7 @@ send run /sbin/uprog &\n
 wait hello from user mode!
 sleep 0.5
 send jobs\n
-wait job 3: /sbin/uprog stopped
+wait /sbin/uprog stopped
 wait nish>
 send fg\n
 quiet 0.3
@@ -899,13 +899,13 @@ wait nish>
 send run /test/slow 30 &\n
 wait job 3: /test/slow started
 wait slow 1/30
-send nikill 3\n
+send nikill %3\n
 wait killed job 3
 wait nish>
 send jobs\n
-wait job 1: /sbin/clock sleeping
+wait /sbin/clock sleeping
 wait nish>
-send nikill 3\n
+send nikill %3\n
 wait nikill: no such job
 wait nish>
 send exit\n
@@ -914,13 +914,13 @@ EOF
 out=$(strip_ticks < test-x.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "job 3: /test/slow started" "during" \
-    "job 3: /test/slow running" "slow done" \
-    "job 3: /test/slow done status=5" "job 1: /sbin/clock sleeping" \
+    "/test/slow running" "slow done" \
+    "/test/slow done status=5" "/sbin/clock sleeping" \
     "job 3: /test/crash started" "alive" \
-    "job 3: /test/crash done status=-2" "fg: program faulted" \
+    "/test/crash done status=-2" "fg: program faulted" \
     "job 3: /sbin/uprog started" "hello from user mode!" \
-    "job 3: /sbin/uprog stopped" \
-    "job 3: /test/slow started" "killed job 3" "job 1: /sbin/clock sleeping" \
+    "/sbin/uprog stopped" \
+    "job 3: /test/slow started" "killed job 3" "/sbin/clock sleeping" \
     "nikill: no such job" \
     "[kernel] back from user program"
 report "X job control (bg / jobs / fg / nikill / notice / fault isolation)" $?
@@ -979,7 +979,7 @@ wait nish>
 send dmesg\n
 wait gfx: line r=0
 wait nish>
-send nikill 1\n
+send nikill %1\n
 wait killed job 1
 wait nish>
 send run /test/gdemo\n
@@ -1026,7 +1026,7 @@ send niecho during\n
 wait during
 wait nish>
 send jobs\n
-wait job 4: /test/gjob running
+wait /test/gjob running
 # fg の focus 記録が rect の記録より後になるよう少し走らせる
 wait gjob 4/12
 send fg\n
@@ -1040,7 +1040,7 @@ EOF
 out=$(strip_ticks < test-z.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "job 3: /test/gjob started" "job 4: /test/gjob started" "during" \
-    "job 3: /test/gjob running" "job 4: /test/gjob running" \
+    "/test/gjob running" \
     "gfx: open r=3 \"/test/gjob\"" "gfx: open r=4 \"/test/gjob\"" \
     "gfx: rect r=3" "gfx: rect r=4" \
     "gfx: focus r=4" "gfx: done r=4" "gfx: close r=4" \
@@ -1466,7 +1466,7 @@ b2=$(echo "$out" | grep -oE "hart1: alive=1 beat=[0-9]+" | tail -1 | grep -oE "[
 report "AM hart1 heartbeat (SMP stage 1)" $rc
 
 echo "== scenario AN: task/runner cpu accounting (ps) =="
-# ps (SYS_TASKS) の行に cpu= が付き、走者の行 (run N) が
+# ps (SYS_TASKS) の行に cpu= が付き、走者の行 (pid N) が
 # 名前・状態つきで出ること。値はタイミング依存なので
 # 形だけを見る (doc/top-design.md 段1)
 drive test-an.log 20 <<'EOF'
@@ -1478,18 +1478,18 @@ wait job 3: /test/slow started
 wait slow 1/20
 sleep 2
 send ps\n
-wait run 3: /test/slow running
+wait /test/slow running
 wait nish>
 sleep 0.7
 send ps\n
-wait run 3: /test/slow running
+wait /test/slow running
 wait nish>
 EOF
 out=$(strip_ticks < test-an.log)
 rc=0
 echo "$out" | grep -Eq "task 3: (sleeping|ready) wakes=[0-9]+ cpu=[0-9]+" || rc=1
-echo "$out" | grep -Eq "run 0: nish (running|input) cpu=[0-9]+" || rc=1
-echo "$out" | grep -Eq "run 3: /test/slow running cpu=[0-9]+" || rc=1
+echo "$out" | grep -Eq "pid [0-9]+: nish (running|input) cpu=[0-9]+ ppid=[0-9]+" || rc=1
+echo "$out" | grep -Eq "pid [0-9]+: /test/slow running cpu=[0-9]+ ppid=[0-9]+ job=3" || rc=1
 report "AN task/runner cpu accounting (ps)" $rc
 
 echo "== scenario AO: sleep_ms + getc timeout (top stage 2) =="
@@ -2383,8 +2383,8 @@ wait nish>
 send \n
 wait nish>
 send jobs\n
-wait job 1: /sbin/clock
-wait job 2: /sbin/vtcon
+wait /sbin/clock
+wait /sbin/vtcon
 wait nish>
 send dmesg\n
 wait getty: start
@@ -2427,7 +2427,7 @@ wait nish>
 send /test/gdemo\n
 wait gdemo: done
 wait nish>
-send nikill 3\n
+send nikill %3\n
 wait killed job 3
 wait nish>
 send wm once\n
@@ -2985,7 +2985,7 @@ wait nish>
 send /test/pipetest gen 5 | /test/pipetest sink\n
 wait pipeline: no free job slot
 wait nish>
-send nikill 3\n
+send nikill %3\n
 wait killed job 3
 wait nish>
 send /test/pipetest gen 5 | /test/pipetest sink &\n
@@ -3111,7 +3111,7 @@ wait nish>
 send niecho ignore-survived\n
 wait ignore-survived
 wait nish>
-send nikill -TERM 3\n
+send nikill -TERM %3\n
 wait sent SIGTERM to job 3
 wait done status=-115
 wait nish>
@@ -3174,6 +3174,83 @@ check_order "$out" "SIGINT" "nikill" \
     "bt-man-done" "[kernel] back from user program" || rc=1
 fi
 report "BT Ctrl-C + signal + nikill (signal stage 0-2)" $rc
+
+echo "== scenario BU: pid (getpid / kill by pid / ps / jobs) =="
+# PID (doc/fork-design.md 段0の先行分)。付け方は単調増加で
+# 再利用せず、getty が 1、常駐 clock / vtcon が 2 / 3、
+# Nish が 4。ps に pid と ppid、jobs に pid が出ること、
+# getpid (83) の自他、nikill の PID 指定で背景ジョブが
+# 理由付きステータスで終わること、自分宛て kill (84)、
+# Ctrl-C が従来どおり効くことを見る。rootfs 付きでは
+# man ps / man signal も見る
+drive test-bu1.log 60 <<'EOF'
+wait nish>
+send ps\n
+wait pid 1: getty
+wait pid 4: nish
+wait nish>
+send /test/sigtest pid\n
+wait sigtest pid=5 ppid=4
+wait nish>
+send /test/sigtest ignore &\n
+wait sigtest ignore ready
+send jobs\n
+wait job 3: pid=6 /test/sigtest
+wait nish>
+send nikill -TERM 6\n
+wait sent SIGTERM to pid 6
+wait done status=-115
+wait nish>
+send nikill 9999\n
+wait nikill: no such pid
+wait nish>
+send /test/sigtest selfterm\n
+wait terminated by signal 15
+wait nish>
+send /test/sigtest spin\n
+wait sigtest spin ready
+sleep 1
+send \003
+wait ^C
+wait nish>
+send niecho bu-done\n
+wait bu-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bu1.log)
+rc=0
+check_order "$out" "pid 1: getty" "pid 4: nish" \
+    "sigtest pid=5 ppid=4" "job 3: pid=6 /test/sigtest" \
+    "sent SIGTERM to pid 6" "done status=-115" \
+    "nikill: no such pid" "terminated by signal 15" \
+    "^C" "bu-done" \
+    "[kernel] back from user program" || rc=1
+if ! python3 make_rootfs.py > test-bu-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bu-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bu2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send man ps\n
+wait pid
+wait nish>
+send man signal\n
+wait kill
+wait nish>
+send niecho bu-man-done\n
+wait bu-man-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bu2.log)
+check_order "$out" "pid" "kill" \
+    "bu-man-done" "[kernel] back from user program" || rc=1
+fi
+report "BU pid (getpid / kill by pid / ps / jobs)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

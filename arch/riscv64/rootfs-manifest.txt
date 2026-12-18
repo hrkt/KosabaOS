@@ -97,6 +97,7 @@ share/man/iwac.md   man/iwac.md  file required all
 share/man/nish.md   man/nish.md  file required all
 share/man/pipe.md   man/pipe.md  file required all
 share/man/signal.md man/signal.md file required all
+share/man/ps.md     man/ps.md     file required all
 share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
