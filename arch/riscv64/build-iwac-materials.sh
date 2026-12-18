@@ -40,7 +40,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-afc50fd5f69d1c930b7b8c0fed719b3479209d55}
+IWAC_REV=${IWAC_REV:-cdebe6ba5a9f041e6ccadb78e67cfa5e3b2bd8d3}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -87,14 +87,15 @@ cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 # --- BSD ツール (OpenBSD 移植) ---
 # レシピは各ソース冒頭のビルド例と IwaC test.sh の
 # KosabaOS 向け ELF 生成に合わせる
-LIBC_COMMON="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
+LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
 (cd "$SRC" && "$IWAC" -I libc examples/wc.c $LIBC_COMMON \
     > "$OUT/wc.elf")
 (cd "$SRC" && "$IWAC" -I libc examples/cat.c $LIBC_COMMON \
     > "$OUT/cat.elf")
 (cd "$SRC" && "$IWAC" -I libc examples/head.c \
-    libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c \
-    libc/errno.c libc/err.c libc/getopt.c libc/malloc.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
+    libc/ctype.c libc/errno.c libc/err.c libc/getopt.c \
+    libc/malloc.c \
     libc/kosaba_io.c \
     > "$OUT/head.elf")
 (cd "$SRC" && "$IWAC" -I libc examples/tail/tail.c \
@@ -109,7 +110,7 @@ LIBC_COMMON="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c 
     libc/util.c libc/time.c > "$OUT/ls.elf")
 # 小物 (echo/tee/tr/cut/uniq/true/false) は各 README の
 # レシピどおり。libc の顔ぶれは共通で getline を含む
-LIBC_KOMONO="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
+LIBC_KOMONO="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
 for tool in echo tee cut uniq true false; do
     (cd "$SRC" && "$IWAC" -I libc -I "examples/$tool" \
         "examples/$tool/$tool.c" $LIBC_KOMONO > "$OUT/$tool.elf")
@@ -122,8 +123,7 @@ done
     $LIBC_KOMONO > "$OUT/fgrep.elf")
 # od は OpenBSD hexdump 一式の移植。argv[0] が od で終わる
 # 名前で起動すると od の書式になるので、配置名は od。
-# レシピは IwaC test.sh の od の形 (README の fmt_float.c は
-# この版の libc に無い)
+# レシピは examples/od/README.md の形
 (cd "$SRC" && "$IWAC" -I libc -I examples/od \
     examples/od/hexdump.c examples/od/conv.c \
     examples/od/display.c examples/od/hexsyntax.c \
@@ -137,7 +137,7 @@ echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
 # 例: iwac --out hello.elf -I /usr/include hello.c \
-#       /usr/lib/stdio.c \
+#       /usr/lib/stdio.c /usr/lib/fmt_float.c \
 #       /usr/lib/string.c /usr/lib/malloc.c \
 #       /usr/lib/kosaba_io.c
 cp "$SRC"/libc/*.c "$SRC"/libc/*.h "$OUT/libc/"

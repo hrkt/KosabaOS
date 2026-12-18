@@ -192,6 +192,7 @@ include/err.h iwac-materials/libc/err.h file optional:iwac virt
 lib/errno.c iwac-materials/libc/errno.c file optional:iwac virt
 include/errno.h iwac-materials/libc/errno.h file optional:iwac virt
 include/fcntl.h iwac-materials/libc/fcntl.h file optional:iwac virt
+lib/fmt_float.c iwac-materials/libc/fmt_float.c file optional:iwac virt
 lib/fmt_scaled.c iwac-materials/libc/fmt_scaled.c file optional:iwac virt
 lib/fts.c iwac-materials/libc/fts.c file optional:iwac virt
 include/fts.h iwac-materials/libc/fts.h file optional:iwac virt
