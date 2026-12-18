@@ -71,6 +71,8 @@
  * 戻り値: 0 = 正常、1 = オーディオを開けない等、2 = 引数不正
  */
 
+#define KAREI_VERSION "0.1.0"
+
 #define SYS_GETC 2
 #define SYS_OPEN 4
 #define SYS_READ 5
@@ -3559,6 +3561,11 @@ int32 main(int32 argc, char **argv)
     int32 dbg;
     int32 opovr;
     int32 ai;
+    if (argc >= 2 && streq(argv[1], "--version")) {
+        out_str("karei " KAREI_VERSION);
+        putc(10);
+        return 0;
+    }
     mode = 0;
     engine = 0;
     preset = 0;

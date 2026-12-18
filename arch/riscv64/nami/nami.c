@@ -29,6 +29,8 @@
  * 4 = 形式不明・破損。
  */
 
+#define NAMI_VERSION "0.1.0"
+
 #define SYS_OPEN 4
 #define SYS_READ 5
 #define SYS_LSEEK 17
@@ -44,6 +46,16 @@ void out_str(char *s)
         putc(*s);
         s = s + 1;
     }
+}
+
+int32 streq(char *a, char *b)
+{
+    int32 i;
+    i = 0;
+    while (a[i] != 0 && a[i] == b[i]) {
+        i = i + 1;
+    }
+    return a[i] == b[i];
 }
 
 void out_num(int64 v)
@@ -510,6 +522,19 @@ int32 main(int32 argc, char **argv)
     char m[4];
     int32 st[3];
     int64 fd;
+    /* 文字列プールの大きさで後ろの配列の境界がずれる
+     * (check-align.py)。--version の文字列を足した分を
+     * この詰め物で寄せる。実行はされない */
+    if (argc == -1) {
+        out_str("xx");
+    }
+    if (argc >= 2 && streq(argv[1], "--version")) {
+        out_str("nami");
+        putc(32);
+        out_str(NAMI_VERSION);
+        putc(10);
+        return 0;
+    }
 
     if (argc < 2) {
         out_str("usage: nami <file>\n");

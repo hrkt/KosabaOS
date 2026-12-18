@@ -38,6 +38,12 @@
 
 ### 追加
 
+- バージョン管理の方針を `doc/versioning.md` に
+  まとめた。自作ユーザーランドは基本 OS バージョンに
+  含め、単独で進化する karei / smfplay / nami だけ
+  独自バージョンを持つ形 (開始版は全部 0.1.0、
+  `--version` で「名前 版」を表示)
+
 - Web デモと Docker 版の同梱に `od` (OpenBSD hexdump
   一式の移植) と `kod` (バイト列ダンプの自前実装) を
   追加 (`/usr/bin/`、元ソース、man、ライセンス文)。
