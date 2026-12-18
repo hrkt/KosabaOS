@@ -65,10 +65,15 @@
 #define KFS_DIRECT_COUNT 8
 #define KFS_FAST_LINK_MAX 40  /* direct 欄の場所に収まる長さ */
 
-/* ブロックキャッシュ。inode 表・目録を繰り返し読むので
- * 小さいものを kfs 側に閉じて持つ (FAT と共通化しない判断は
- * 設計メモ 5 節)。読み専用なので書き戻しは無い */
-#define KFS_CACHE_BLOCKS 8
+/* ブロックキャッシュ。inode 表・目録・実行ファイルを繰り返し
+ * 読むので、kfs 側に閉じて持つ (FAT と共通化しない判断は
+ * 設計メモ 5 節)。読み専用なので書き戻しは無い。
+ * 32 ブロック (128KB) は、/usr/bin/ls (約 92KB = 23 ブロック)
+ * と inode・間接・目録が同時に入る大きさとして選んだ。
+ * QEMU virt の計測では ls / が約 17.8ms から約 12.6ms になり、
+ * 64 ブロック以上ではほぼ頭打ちだった。代償はカーネル BSS
+ * +96KB で、K210 でもページプールに数 MB の余裕が残る */
+#define KFS_CACHE_BLOCKS 32
 
 struct kfs_volume {
     struct blkdev *dev;

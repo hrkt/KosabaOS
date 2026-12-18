@@ -66,6 +66,15 @@ struct elf64_phdr {
 #define ET_EXEC 2
 #define EM_RISCV 0xF3
 
+/* セグメントを運ぶ刻み。ページ境界でも区切るので最大 4KB。
+ * 以前は 512 バイトで、約 92KB の ls では read_at が約 180 回
+ * 走っていた。4KB 刻みなら約 23 回になる。バッファを
+ * スタックに置くと 16KB のトラップスタックを圧迫するので
+ * 静的に持つ。ELF 読み込みは exec の連鎖でも同時には 1 つ
+ * しか走らず、割り込み側から呼ばれることもない */
+#define ELF_COPY_CHUNK 4096
+static unsigned char elf_copy_buf[ELF_COPY_CHUNK];
+
 /* ユーザープログラムの各領域の大きさはボード依存 (board.h の
  * BOARD_CODE_SIZE / BOARD_DATA_SIZE)。コードとデータで大きさが
  * 違うボード (virt はデータ 4MB) があるため、範囲チェックと
@@ -158,7 +167,6 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
          * (物理ページは連続とは限らないため) */
         done = 0;
         while (done < p.p_filesz) {
-            unsigned char buf[512];
             uint64_t va = p.p_vaddr + done;
             uint64_t pa = vm_pages_va_to_pa(up, va);
             uint64_t chunk = p.p_filesz - done;
@@ -171,15 +179,15 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
             if (chunk > room) {
                 chunk = room;
             }
-            if (chunk > sizeof(buf)) {
-                chunk = sizeof(buf);
+            if (chunk > sizeof(elf_copy_buf)) {
+                chunk = sizeof(elf_copy_buf);
             }
-            got = read_at(file, p.p_offset + done, buf, chunk);
+            got = read_at(file, p.p_offset + done, elf_copy_buf, chunk);
             if (got == 0) {
                 kputs("[elf] truncated segment\n");
                 return 0;
             }
-            memcpy((unsigned char *)pa, buf, got);
+            memcpy((unsigned char *)pa, elf_copy_buf, got);
             done += got;
         }
     }
