@@ -42,6 +42,9 @@
 
 ### 変更
 
+- Web デモ (Pages) のビルド番号が `build.1` になっていた
+  問題を修正。Actions の checkout が浅いクローンで
+  コミット総数が1になっていたため、全履歴を取る形にした
 - Nish 組み込み `echo` を `niecho` へ改名。素の `echo` は
   外部版 (OpenBSD 移植) が解決し、パイプの段にも書ける。
   `nils` / `nicat` と同じ ni 接頭辞の形

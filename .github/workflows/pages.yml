@@ -34,7 +34,12 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      # fetch-depth: 0 で全履歴を取る。ビルド番号は
+      # git rev-list --count HEAD (コミット総数) なので、
+      # 既定の浅いクローン (深さ1) だと build.1 になってしまう
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install RISC-V toolchain
         run: |

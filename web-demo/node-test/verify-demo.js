@@ -1,7 +1,8 @@
 // verify-demo.js -- デモ更新後の起動確認 (Node ヘッドレス)。
 //
 // demo/kosabaos.elf を Wasm エミュレータで起動し、
-//   - ブートログの version: 行が期待ハッシュと一致
+//   - ブートログの version: 行が期待ハッシュと一致し、
+//     ビルド番号 (コミット総数) が妥当な大きさ
 //   - nils / に hello.txt と bin/ sbin/ test/ mnt/ tmp/ dev/ etc/ usr/ がある
 //   - nils /bin に uname* / uux* / paint* がある (実行ビットの * 印)
 //   - 素材がある場合 (VERIFY_MATERIALS に fnv / ikesu) は
@@ -92,6 +93,15 @@ check('boot version line', !!vm, vm && vm[0]);
 if (expected) {
   check('version matches main ' + expected,
     !!vm && vm[3] === expected, vm && vm[0]);
+  // ビルド番号はコミット総数。浅いクローン (Actions の
+  // checkout 既定は深さ1) で組むと build.1 になるので、
+  // 妥当な大きさかも見る。下限は現行 (build.46x) より
+  // 十分小さい 100 に置く (総数は増える一方なので、
+  // ローカルの通常クローンでは誤判定しない)。
+  // 汚れた木では expected が空になり、この確認自体をしない
+  check('build number is sane (>= 100)',
+    !!vm && /^\d+$/.test(vm[2]) && Number(vm[2]) >= 100,
+    vm && vm[0]);
 }
 check('host bridge present',
   out.includes('bridge: host bridge present'));
