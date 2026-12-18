@@ -9,6 +9,15 @@
  * UART の FIFO に残り、溢れた分は落ちる (割り込み受けの
  * リング化は realtime-audio-design 段4 の本筋で扱う)。
  *
+ * 文字は入力キュー (512 バイトのリング) に溜める
+ * (doc/signal-design.md 段1)。前面プログラムが計算中で
+ * 入力を取りに来ない間も、タイマ割り込みと待ちの合間の
+ * 回収 (input_poll) で文字と Ctrl-C を拾えるようにする
+ * ためである。キューは保管場所であって、通常文字の
+ * 配送を遅らせる仕掛けではない。入力待ちの読みは
+ * その場で回収して即座に返す (入力遅延の要件)。
+ * 満杯のときは落として数える。
+ *
  * フレームの先行バイトは 0xFF (マウス)。かつては 0x80 で
  * 「ASCII の範囲外だから文字と衝突しない」つもりだったが、
  * UTF-8 の日本語は 0x80 以上のバイト列なので、入力した
@@ -94,29 +103,31 @@ static void frame_complete(void)
     }
 }
 
-/* 押し戻された文字 (1 つだけ)。-1 = 空 */
-static int ungetc_slot = -1;
+/* 入力キュー (文字のリング)。head が次に読む位置、
+ * count が溜まっている数 */
+#define IN_QUEUE_SIZE 512
+static unsigned char in_queue[IN_QUEUE_SIZE];
+static int in_head;
+static int in_count;
+static int in_dropped;  /* 満杯で落とした数 (帳簿) */
 
-int input_ungetc(int c)
+static void in_push(int c)
 {
-    if (ungetc_slot >= 0) {
-        return -1;
+    if (in_count >= IN_QUEUE_SIZE) {
+        in_dropped++;
+        return;
     }
-    ungetc_slot = c;
-    return 0;
+    in_queue[(in_head + in_count) % IN_QUEUE_SIZE] =
+        (unsigned char)c;
+    in_count++;
 }
 
-int input_try_getc(void)
+void input_poll(void)
 {
-    if (ungetc_slot >= 0) {
-        int c = ungetc_slot;
-        ungetc_slot = -1;
-        return c;
-    }
     for (;;) {
         int c = uart_try_getc();
         if (c < 0)
-            return -1;
+            return;
         if (frame_have > 0) {
             frame_buf[frame_have - 1] = (unsigned char)c;
             frame_have++;
@@ -138,9 +149,50 @@ int input_try_getc(void)
             continue;
         }
         /* ここへ来るのは ASCII と UTF-8 のバイト列
-         * (0x80〜0xF4)。文字としてそのまま返す */
-        return c;
+         * (0x80〜0xF4)。文字としてキューへ入れる */
+        in_push(c);
     }
+}
+
+int input_ungetc(int c)
+{
+    if (in_count >= IN_QUEUE_SIZE) {
+        return -1;
+    }
+    in_head = (in_head + IN_QUEUE_SIZE - 1) % IN_QUEUE_SIZE;
+    in_queue[in_head] = (unsigned char)c;
+    in_count++;
+    return 0;
+}
+
+int input_try_getc(void)
+{
+    int c;
+    input_poll();
+    if (in_count == 0)
+        return -1;
+    c = in_queue[in_head];
+    in_head = (in_head + 1) % IN_QUEUE_SIZE;
+    in_count--;
+    return c;
+}
+
+int input_queue_has(int c)
+{
+    int i;
+    for (i = 0; i < in_count; i++) {
+        if (in_queue[(in_head + i) % IN_QUEUE_SIZE] ==
+            (unsigned char)c) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void input_queue_flush(void)
+{
+    in_head = 0;
+    in_count = 0;
 }
 
 int input_read_event(int out[4])

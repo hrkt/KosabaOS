@@ -899,14 +899,14 @@ wait nish>
 send run /test/slow 30 &\n
 wait job 3: /test/slow started
 wait slow 1/30
-send kill 3\n
+send nikill 3\n
 wait killed job 3
 wait nish>
 send jobs\n
 wait job 1: /sbin/clock sleeping
 wait nish>
-send kill 3\n
-wait kill: no such job
+send nikill 3\n
+wait nikill: no such job
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -921,9 +921,9 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "job 3: /sbin/uprog started" "hello from user mode!" \
     "job 3: /sbin/uprog stopped" \
     "job 3: /test/slow started" "killed job 3" "job 1: /sbin/clock sleeping" \
-    "kill: no such job" \
+    "nikill: no such job" \
     "[kernel] back from user program"
-report "X job control (bg / jobs / fg / kill / notice / fault isolation)" $?
+report "X job control (bg / jobs / fg / nikill / notice / fault isolation)" $?
 
 echo "== scenario AB: SD exec =="
 # /mnt/sd 上の ELF の実行 (doc/sd-exec-design.md)。イメージには
@@ -979,7 +979,7 @@ wait nish>
 send dmesg\n
 wait gfx: line r=0
 wait nish>
-send kill 1\n
+send nikill 1\n
 wait killed job 1
 wait nish>
 send run /test/gdemo\n
@@ -2407,7 +2407,7 @@ echo "== scenario BL: WM stage 2 (fb_claim/fb_flush) =="
 # が自動解放されること。wm をジョブで握らせた間は
 # 二重 claim が断られ、カーネル gfx の実描画が抑止
 # されること (gdemo の clear 要約行に (fb owned) の印)。
-# kill で解放され、再び wm once と抑止なしの gdemo が
+# nikill で解放され、再び wm once と抑止なしの gdemo が
 # 通ること。描画内容は fb_flush の FNV (ホスト側で
 # 独立計算した期待値) で照合する
 drive test-bl.log 60 <<'EOF'
@@ -2427,7 +2427,7 @@ wait nish>
 send /test/gdemo\n
 wait gdemo: done
 wait nish>
-send kill 3\n
+send nikill 3\n
 wait killed job 3
 wait nish>
 send wm once\n
@@ -2985,7 +2985,7 @@ wait nish>
 send /test/pipetest gen 5 | /test/pipetest sink\n
 wait pipeline: no free job slot
 wait nish>
-send kill 3\n
+send nikill 3\n
 wait killed job 3
 wait nish>
 send /test/pipetest gen 5 | /test/pipetest sink &\n
@@ -3061,6 +3061,119 @@ echo "  (iwac materials absent: cat | wc skipped)"
 fi
 fi
 report "BS pipe + Nish pipeline (pipe stage 0)" $rc
+
+echo "== scenario BT: Ctrl-C + signal + nikill (signal stage 0-2) =="
+# シグナル (doc/signal-design.md 段0〜2 と段3の一部)。
+# 計算中・sleep 中の前面プログラムへの Ctrl-C、捕捉の
+# EINTR (-4)、raw モードで Ctrl-C が文字として届くこと、
+# プロンプトの行キャンセル、無視設定の背景ジョブが
+# Ctrl-C で死なないこと、nikill -TERM の理由付き
+# ステータス (-115)、オーディオ所有者の強制後始末
+# (止めた後にもう一度開ける)、素の kill が組み込みで
+# ないこと (外部版の名前として空けてある)、
+# パイプラインの Ctrl-C で両段が終わることを見る。
+# rootfs 付きでは man signal / man nish も見る
+drive test-bt1.log 60 <<'EOF'
+wait nish>
+send /test/sigtest spin\n
+wait sigtest spin ready
+sleep 1
+send \003
+wait ^C
+wait nish>
+send niecho after-spin\n
+wait after-spin
+wait nish>
+send /test/sigtest sleep\n
+wait sigtest sleep ready
+send \003
+wait nish>
+send /test/sigtest catch\n
+wait sigtest catch ready
+send \003
+wait sigtest eintr
+wait nish>
+send /test/sigtest raw\n
+wait sigtest raw ready
+send \003
+wait sigtest raw got 3
+wait nish>
+send abc\003
+wait ^C
+wait nish>
+send niecho line-cancel-ok\n
+wait line-cancel-ok
+wait nish>
+send /test/sigtest ignore &\n
+wait sigtest ignore ready
+send \003
+wait nish>
+send niecho ignore-survived\n
+wait ignore-survived
+wait nish>
+send nikill -TERM 3\n
+wait sent SIGTERM to job 3
+wait done status=-115
+wait nish>
+send /test/sigtest audio\n
+wait sigtest audio ready
+send \003
+wait audio: close interrupted
+wait nish>
+send /test/sigtest audio2\n
+wait sigtest audio ok
+wait nish>
+send kill 3\n
+wait kill: command not found
+wait nish>
+send help\n
+wait nikill
+wait nish>
+send /test/sigtest spin | /test/pipetest sink\n
+sleep 1
+send \003
+wait sink 19 1820
+wait nish>
+send niecho bt-done\n
+wait bt-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bt1.log)
+rc=0
+check_order "$out" "sigtest spin ready" "^C" "after-spin" \
+    "sigtest sleep ready" "sigtest catch ready" \
+    "sigtest eintr" "sigtest raw got 3" "line-cancel-ok" \
+    "ignore-survived" "sent SIGTERM to job 3" \
+    "done status=-115" "audio: close interrupted" \
+    "sigtest audio ok" "kill: command not found" \
+    "sink 19 1820" "bt-done" \
+    "[kernel] back from user program" || rc=1
+if ! python3 make_rootfs.py > test-bt-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bt-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bt2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send man signal\n
+wait SIGINT
+wait nish>
+send man nish\n
+wait nikill
+wait nish>
+send niecho bt-man-done\n
+wait bt-man-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bt2.log)
+check_order "$out" "SIGINT" "nikill" \
+    "bt-man-done" "[kernel] back from user program" || rc=1
+fi
+report "BT Ctrl-C + signal + nikill (signal stage 0-2)" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

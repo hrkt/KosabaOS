@@ -8,7 +8,7 @@
 
 KosabaOS のシェル。組み込みコマンド (help / nils / nicat /
 write / rm / chmod / mkdir / rmdir / cd / pwd / niecho /
-vt / ps / dmesg / clear / jobs / fg / kill / set / exit) と、
+vt / ps / dmesg / clear / jobs / fg / nikill / set / exit) と、
 プログラムの実行を受け付ける。
 
 プログラム名は、組み込みが優先し、次に実行ビットのある
@@ -48,6 +48,14 @@ ima / oled の改行の合図は `\n` と書く。
 この設定にかかわらずプロンプトの前に表示する。カーネルの
 ジョブ終了記録は画面ではなく `dmesg` 側に残る。
 
+Ctrl-C は前面プログラムへ SIGINT を送る。プロンプト
+入力中は行キャンセルになる。組み込みの
+`nikill [-INT|-TERM|-KILL] <番号>` はジョブへ
+シグナルを送る (省略時は KILL で、即座に強制終了して
+回収する)。素の `kill` は外部版コマンドの名前として
+空けてあり、組み込みは nils / nicat / niecho と同じ
+ni 接頭辞にした。シグナルの仕様は `man signal`。
+
 ## See Also
 
-pipe(1) 相当の `man pipe`、Nish の `help`。
+`man pipe`、`man signal`、Nish の `help`。

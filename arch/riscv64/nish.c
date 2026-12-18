@@ -47,7 +47,13 @@
  *     解決の仕方は裸の形式と同じ
  *   jobs            バックグラウンドジョブの一覧
  *   fg [番号]       ジョブを前面にして終わるまで待つ
- *   kill <番号>     ジョブを強制終了する
+ *   nikill [-INT|-TERM|-KILL] <番号>
+ *                   ジョブへシグナルを送る (省略時は KILL。
+ *                   組み込み。素の kill は外部版の名前なので
+ *                   ni 接頭辞を付け、nils / nicat / niecho と
+ *                   同じ流儀にした)
+ *   Ctrl-C          前面プログラムへ SIGINT。プロンプト
+ *                   入力中は行キャンセルになる
  *   set [-v|+v]     ジョブ終了表示の切り替え (起動時 -v も可)。
  *     既定では前面実行とパイプラインの正常終了は出さず、
  *     非0・フォルトだけ出す。-v では各プログラムの
@@ -87,6 +93,7 @@
 #define SYS_JOB_LIST 21
 #define SYS_JOB_WAIT 22
 #define SYS_JOB_KILL 23
+#define SYS_SIG_DISPOSITION 28
 #define SYS_SAVER_QUERY 52
 #define SYS_CONSOLE_SET_OUT 54
 #define SYS_CONSOLE_READ 55
@@ -165,6 +172,21 @@ static void report_job_done(const char *path, long status)
     puts_(path);
     puts_(" status=");
     put_sdec_(status);
+    putc_('\n');
+}
+
+/* シグナル終了の表示。ステータスは -(100 + 番号)。
+ * SIGINT は ^C のエコーで分かるので出さず、それ以外は
+ * 理由を出す (doc/signal-design.md) */
+static void report_signal(const char *who, long status)
+{
+    long sig = -status - 100;
+    if (sig == 2) {
+        return;
+    }
+    puts_(who);
+    puts_(": terminated by signal ");
+    put_dec_(sig);
     putc_('\n');
 }
 
@@ -267,6 +289,19 @@ static void readline(char *buf)
             }
         } else {
             c = getc_();
+        }
+
+        if (c == -4 || c == 0x03) {
+            /* Ctrl-C: 行キャンセル。カーネルが ^C と改行を
+             * 出しているので、空行として戻ってプロンプトを
+             * 出し直す。0x03 が文字で届いた場合 (raw の
+             * 残りなど) はここで同じ見た目にする。
+             * 履歴には入れない */
+            if (c == 0x03) {
+                puts_("^C\n");
+            }
+            buf[0] = '\0';
+            return;
         }
 
         if (c == 0x1B) {      /* 矢印キーなどの ESC シーケンス */
@@ -764,6 +799,8 @@ static void cmd_fg(char *arg)
         report_job_done(name, r);
     } else if (r == -2) {
         puts_("fg: program faulted\n");
+    } else if (r <= -100) {
+        report_signal("fg", r);
     } else if (r != 0) {
         puts_("fg: exit status ");
         put_dec_(r);
@@ -771,29 +808,66 @@ static void cmd_fg(char *arg)
     }
 }
 
-/* kill <番号>: ジョブを強制終了する (job_kill 23、
- * doc/userland-design.md 決定 5)。常駐プログラムの
- * 停止・再起動 (kill して run し直す) のための口 */
-static void cmd_kill(char *arg)
+/* nikill [-INT|-TERM|-KILL] <番号>: ジョブへシグナルを
+ * 送る (job_kill 23 の a1、doc/signal-design.md)。
+ * 省略時は従来どおり SIGKILL で、即座に強制終了して
+ * 回収する。常駐プログラムの停止・再起動 (nikill して
+ * run し直す) のための口でもある。素の kill は外部版
+ * (OpenBSD 移植) の名前として空けてあるので、組み込みは
+ * nils / nicat / niecho と同じ ni 接頭辞にした */
+static void cmd_nikill(char *arg)
 {
     long no;
     long r;
+    long sig = 9;  /* SIGKILL */
 
+    if (arg[0] == '-') {
+        char *sp = arg;
+        while (*sp != '\0' && *sp != ' ') {
+            sp++;
+        }
+        if (*sp == ' ') {
+            *sp = '\0';
+            sp++;
+            while (*sp == ' ') {
+                sp++;
+            }
+        }
+        if (streq(arg, "-INT") || streq(arg, "-2")) {
+            sig = 2;
+        } else if (streq(arg, "-TERM") || streq(arg, "-15")) {
+            sig = 15;
+        } else if (streq(arg, "-KILL") || streq(arg, "-9")) {
+            sig = 9;
+        } else {
+            puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
+            return;
+        }
+        arg = sp;
+    }
     if (*arg == '\0') {
-        puts_("usage: kill <job number>\n");
+        puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
         return;
     }
     no = atoi_(arg);
     if (no <= 0) {
-        puts_("usage: kill <job number>\n");
+        puts_("usage: nikill [-INT|-TERM|-KILL] <job number>\n");
         return;
     }
-    r = syscall3(SYS_JOB_KILL, no, 0, 0);
-    job_notified_mask &= ~(1 << (int)no);  /* 回収したので通知不要 */
+    r = syscall3(SYS_JOB_KILL, no, sig, 0);
     if (r == -1) {
-        puts_("kill: no such job\n");
-    } else {
+        puts_("nikill: no such job\n");
+    } else if (sig == 9) {
+        job_notified_mask &= ~(1 << (int)no);  /* 回収済み */
         puts_("killed job ");
+        put_dec_(no);
+        putc_('\n');
+    } else {
+        /* 終われば Done 通知で理由付きステータスが出る。
+         * 無視・捕捉設定なら走り続ける */
+        puts_("sent ");
+        puts_(sig == 2 ? "SIGINT" : "SIGTERM");
+        puts_(" to job ");
         put_dec_(no);
         putc_('\n');
     }
@@ -1423,6 +1497,8 @@ static void cmd_run(char *arg, int via_run)
     } else if (r == -2) {
         puts_(who);
         puts_(": program faulted\n");
+    } else if (r <= -100) {
+        report_signal(who, r);
     } else if (r != 0) {
         /* 子の終了ステータス (exit の引数) がそのまま戻る */
         puts_(who);
@@ -1665,10 +1741,14 @@ static void cmd_pipeline(char *line)
         } else if (status[0] == -2) {
             puts_(stages[0].name);
             puts_(": program faulted\n");
+        } else if (status[0] <= -100) {
+            report_signal(stages[0].name, status[0]);
         }
         if (!verbose_jobs && status[1] == -2) {
             puts_(stages[1].name);
             puts_(": program faulted\n");
+        } else if (!verbose_jobs && status[1] <= -100) {
+            report_signal(stages[1].name, status[1]);
         } else if (!verbose_jobs && status[1] != 0 &&
                    status[1] != -1) {
             puts_(stages[1].name);
@@ -1812,6 +1892,12 @@ void _start(int argc, char **argv)
         }
     }
 
+    /* プロンプト入力中の Ctrl-C は行キャンセルとして
+     * 捕捉する (SIGINT = 2、捕捉 = 2。doc/signal-design.md)。
+     * exec の子とジョブでは捕捉設定が既定へ戻るので、
+     * 前面プログラムへの Ctrl-C はそのまま終了になる */
+    syscall3(SYS_SIG_DISPOSITION, 2, 2, 0);
+
     puts_("Nish, the KosabaOS shell. Type 'help'.\n");
     /* 同梱ツールの案内 (motd 的な1行)。IwaC 素材が
      * 入っている構成 (Web デモ / Docker 版) でだけ出す。
@@ -1905,7 +1991,7 @@ void _start(int argc, char **argv)
             puts_("  (redirection is for programs, not builtins)\n");
             puts_("jobs            list background jobs\n");
             puts_("fg [n]          wait for a background job in front\n");
-            puts_("kill <n>        stop a background job\n");
+            puts_("nikill [-INT|-TERM|-KILL] <n>  signal a job (default KILL)\n");
             puts_("set [-v|+v]     show job completion (default: off)\n");
             puts_("niecho <text>   print text (builtin; no disk needed)\n");
             puts_("vt [lcd|serial|both]  output destination\n");
@@ -1937,8 +2023,8 @@ void _start(int argc, char **argv)
             cmd_jobs();
         } else if (streq(line, "fg")) {
             cmd_fg(arg);
-        } else if (streq(line, "kill")) {
-            cmd_kill(arg);
+        } else if (streq(line, "nikill")) {
+            cmd_nikill(arg);
         } else if (streq(line, "set")) {
             cmd_set(arg);
         } else if (streq(line, "niecho")) {

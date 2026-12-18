@@ -273,6 +273,10 @@ void trap_init(void)
 #define SYS_JOB_KILL 23
 #define SYS_MMAP 24
 #define SYS_MUNMAP 25
+/* 26 / 27 は Nish 言語設計メモの exec_argv / job_run_argv
+ * 候補に予約 (doc/syscalls.md) */
+#define SYS_SIG_DISPOSITION 28
+#define SYS_CONSOLE_MODE 29
 #define SYS_KLOG_READ 30
 #define SYS_UPTIME 31
 #define SYS_PERF_READ 33
@@ -1149,10 +1153,18 @@ static int exec_depth = 0;  /* 今動いているプログラムの段 */
 static void exec_charge_push(const char *path);
 static void exec_charge_pop(void);
 
+/* シグナル終了の後始末 (実体はジョブとオーディオの節)。
+ * 段・ジョブが終わる経路は全部ここを通す */
+static void sig_level_cleanup(int level, int runner);
+static void audio_force_close_level(int level);
+static void bridge_reset_owner(int runner);
+static void sig_inherit(int dst_level, int src_level);
+
 static void resume_parent(uint64_t *frame, uint64_t result)
 {
     int i;
     gfx_fb_release_level(exec_depth);  /* 表示の持ち主なら返す (WM 段2) */
+    sig_level_cleanup(exec_depth, 0);
     exec_charge_pop();  /* 子の CPU を精算してから段を戻す */
     /* 子が閉じ忘れた SD 書き込みはここで締め、パイプの
      * 参照も解放する (子の fd テーブルはこの後しばらく
@@ -1345,6 +1357,7 @@ static int do_exec(uint64_t *frame)
     }
     exec_charge_push(name);  /* 親の CPU を精算し、子の名前と
                               * CPU を新しい段に用意する */
+    sig_inherit(exec_depth + 1, exec_depth);
     exec_depth++;
     /* 子は fd 0/1/2 を親から引き継ぎ、3 以降は空で始める。
      * 親のテーブルは親の段に残るので、子の終了後に親の fd が
@@ -1460,6 +1473,83 @@ static int cur_level(void)
 {
     return cur_runner == 0 ? exec_depth
                            : JOB_LEVEL_BASE + cur_runner - 1;
+}
+
+/* --- シグナル (doc/signal-design.md 段0〜2、段3の一部) --------------
+ * SIGINT (2) / SIGKILL (9) / SIGTERM (15) の3つだけを持つ。
+ * 動作 (既定 / 無視 / 捕捉) と保留は実行単位ごと、つまり
+ * vm の段ごと (前面は exec の段、ジョブはジョブの段) に持つ。
+ * 捕捉は非同期ハンドラではなく、保留フラグと待ちの
+ * -4 (EINTR) で気づく形。既定動作と SIGKILL はカーネルが
+ * 対象を終了させる。終了ステータスは -(100 + 番号)。
+ * 検出は入力層: cooked では Ctrl-C (0x03) を文字として
+ * 配らず、コンソールの持ち主への SIGINT にする。
+ * raw では文字として配る。モードはセッションに1つで、
+ * 設定した段が終わったら cooked へ戻る */
+
+#define SIG_INT 2
+#define SIG_KILL 9
+#define SIG_TERM 15
+#define SIG_ACT_DFL 0
+#define SIG_ACT_IGN 1
+#define SIG_ACT_CATCH 2
+#define SIG_EINTR (-4)  /* 待ちの打ち切り戻り値 (EINTR 相当) */
+
+static int sig_disp[VM_LEVELS][2];     /* [段][0=INT, 1=TERM] */
+static int sig_pending[VM_LEVELS];     /* ビット 0=INT、1=TERM */
+static int console_raw;                /* 1 = raw モード */
+static int console_raw_level = -1;     /* raw にした段 (-1 = なし) */
+
+static int sig_index(int sig)
+{
+    return sig == SIG_INT ? 0 : sig == SIG_TERM ? 1 : -1;
+}
+
+static int level_of_runner(int runner)
+{
+    return runner == 0 ? exec_depth
+                       : JOB_LEVEL_BASE + runner - 1;
+}
+
+/* 段のシグナル状態を消す。raw モードの持ち主なら
+ * cooked へ戻し、オーディオとホストブリッジの
+ * 所有もここで片付ける (終了経路共通の後始末) */
+static void sig_level_cleanup(int level, int runner)
+{
+    sig_disp[level][0] = SIG_ACT_DFL;
+    sig_disp[level][1] = SIG_ACT_DFL;
+    sig_pending[level] = 0;
+    if (console_raw_level == level) {
+        console_raw = 0;
+        console_raw_level = -1;
+    }
+    audio_force_close_level(level);
+    bridge_reset_owner(runner);
+}
+
+/* exec の子・job_run のジョブへの継承: 無視は引き継ぎ、
+ * 捕捉は既定へ戻す (Unix の約束)。保留は引き継がない */
+static void sig_inherit(int dst_level, int src_level)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        sig_disp[dst_level][i] =
+            sig_disp[src_level][i] == SIG_ACT_IGN
+                ? SIG_ACT_IGN : SIG_ACT_DFL;
+    }
+    sig_pending[dst_level] = 0;
+}
+
+/* 今の走者に捕捉済みの保留があるか (待ちの打ち切り判定)。
+ * あれば消して 1 を返す */
+static int sig_take_pending_cur(void)
+{
+    int level = cur_level();
+    if (sig_pending[level] != 0) {
+        sig_pending[level] = 0;
+        return 1;
+    }
+    return 0;
 }
 
 /* セッションの putc の行き先 (VT 週末版 W1)。
@@ -1873,18 +1963,20 @@ static void lkput_sdec(uint64_t v)
     }
 }
 
-/* 今走っているジョブを終わらせる (exit / フォルト共通)。
+/* ジョブを終わらせる共通処理 (exit / フォルト / シグナル)。
  * ページを返し、fd を締めて、ログに 1 行残す。job_wait で
  * 待っている前面がいれば、ステータスを渡して前面を起こし、
  * スロットは回収済み (FREE) にする。いなければ done として
- * 残し、次の実行可能な走者へ移る。どちらの場合も、戻る
- * ときには frame に次の走者の文脈が入っている */
-static void job_finish(uint64_t *frame, uint64_t status)
+ * 残す。戻り値: 1 = frame に次の走者の文脈が入っている
+ * (呼び出し側はそのままトラップから戻る)、0 = frame は
+ * 呼び出し側のまま (他ジョブの後始末だけした) */
+static int terminate_job(uint64_t *frame, int jobno,
+                         uint64_t status)
 {
-    int jobno = cur_runner;
     struct job_slot *j = &jobs[jobno - 1];
     int level = JOB_LEVEL_BASE + (jobno - 1);
 
+    sig_level_cleanup(level, jobno);
     gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
     gfx_window_done(jobno);  /* ジョブの窓を終了の見た目に (段B) */
 
@@ -1895,6 +1987,8 @@ static void job_finish(uint64_t *frame, uint64_t status)
     lkputs(" status=");
     lkput_sdec(status);
     lkputc('\n');
+    j->pipe_wait = -1;
+    j->sleep_until = 0;
 
     if (fg_save.blocked && fg_save.wait_job == jobno) {
         j->state = JOB_FREE;
@@ -1905,12 +1999,21 @@ static void job_finish(uint64_t *frame, uint64_t status)
         console_owner = 0;
         gfx_window_close(jobno);  /* 回収まで済んだので窓も消す */
         gfx_set_focus(0);         /* フォーカスは前面へ戻る */
-        restore_runner(frame, 0);
-        return;
+        if (cur_runner != 0) {
+            if (cur_runner != jobno) {
+                save_runner(frame, r_sepc());
+            }
+            restore_runner(frame, 0);
+            return 1;
+        }
+        return 0;
     }
     j->state = JOB_DONE;
     j->status = status;
-    {
+    if (console_owner == jobno) {
+        console_owner = 0;
+    }
+    if (cur_runner == jobno) {
         int next = pick_next_runner();
         if (next == jobno) {
             /* 起こせる相手が本当にいない場合の保険
@@ -1918,7 +2021,15 @@ static void job_finish(uint64_t *frame, uint64_t status)
             next = 0;
         }
         restore_runner(frame, next);
+        return 1;
     }
+    return 0;
+}
+
+/* 今走っているジョブを終わらせる (exit / フォルト共通) */
+static void job_finish(uint64_t *frame, uint64_t status)
+{
+    terminate_job(frame, cur_runner, status);
 }
 
 /* 全ジョブを終わらせる (根のプログラムの終了 / フォルト時)。
@@ -1929,6 +2040,7 @@ static void jobs_kill_all(void)
     for (i = 0; i < JOB_MAX; i++) {
         if (jobs[i].state != JOB_FREE) {
             int level = JOB_LEVEL_BASE + i;
+            sig_level_cleanup(level, i + 1);
             gfx_fb_release_level(level);  /* 表示の持ち主なら返す */
             clear_fds(fd_tables[level]);
             vm_pages_release(level);
@@ -1945,6 +2057,8 @@ static void jobs_kill_all(void)
     fg_save.pipe_wait = -1;
     console_owner = 0;
     cur_runner = 0;
+    console_raw = 0;
+    console_raw_level = -1;
     gfx_set_focus(0);
     /* 走者の CPU と名前もセッションごとに戻す */
     for (i = 0; i <= EXEC_MAX_DEPTH; i++) {
@@ -2124,6 +2238,7 @@ static void do_job_run(uint64_t *frame)
         j->sleep_until = 0;
         j->pipe_wait = -1;
         j->pipe_wait_write = 0;
+        sig_inherit(level, cur_level());
         j->state = JOB_RUNNING;
         gfx_window_open(slot + 1, j->name);  /* ジョブの窓 (段B) */
         frame[FRAME_A0] = (uint64_t)(slot + 1);
@@ -2252,20 +2367,116 @@ static int do_job_wait(uint64_t *frame)
     return 1;
 }
 
-/* job_kill (23): ジョブを強制終了して回収する
- * (doc/userland-design.md 決定 5)。呼び手は根のプロ
- * グラムで、今走っているのは呼び手自身なので、対象
- * ジョブの文脈は要らない。後始末は jobs_kill_all の
- * 1 ジョブ分と同じ (ページと fd を返し、窓を閉じる)。
- * 終わっているジョブ (DONE) は回収だけする。再起動は
- * kill して job_run し直す形で、カーネルは監督しない */
+/* シグナルを送る (doc/signal-design.md)。対象は走者番号
+ * (0 = 前面の最深の段、1〜JOB_MAX = ジョブ)。
+ * 無視なら捨て、捕捉なら保留を立てて待ちを起こす。
+ * 既定と SIGKILL は対象を終了させる。
+ * 戻り値: 1 = frame に次の走者の文脈が入っている、
+ * 0 = frame は呼び出し側のまま */
+static int send_signal(uint64_t *frame, int runner, int sig)
+{
+    int level = level_of_runner(runner);
+    int idx = sig_index(sig);
+    uint64_t status = (uint64_t)(-(100 + sig));
+
+    if (sig != SIG_KILL && idx >= 0) {
+        int disp = sig_disp[level][idx];
+        if (disp == SIG_ACT_IGN) {
+            return 0;
+        }
+        if (disp == SIG_ACT_CATCH) {
+            sig_pending[level] |= (1 << idx);
+            if (runner != 0) {
+                /* 待ちで止まっているジョブを起こし、
+                 * EINTR (-4) で気づけるようにする */
+                struct job_slot *j = &jobs[runner - 1];
+                if (j->state == JOB_STOPPED ||
+                    j->state == JOB_SLEEPING ||
+                    j->state == JOB_PIPE_WAIT) {
+                    j->pipe_wait = -1;
+                    j->state = JOB_RUNNING;
+                }
+            }
+            return 0;
+        }
+    }
+    /* 既定動作 / SIGKILL: 終了させる */
+    if (runner != 0) {
+        return terminate_job(frame, runner, status);
+    }
+    if (exec_depth == 0) {
+        /* 根のプログラム自体が対象 (シェルが根で捕捉を
+         * 設定していない場合など)。セッションを終わらせる */
+        sig_level_cleanup(0, 0);
+        gfx_fb_release_level(0);
+        jobs_kill_all();
+        clear_fds(fd_table);
+        user_exit_jump();
+        return 1;
+    }
+    if (cur_runner != 0) {
+        /* 前面の子が凍結したままジョブが走っている間。
+         * 今のジョブを退避し、前面へ戻してから親へ返す */
+        save_runner(frame, r_sepc());
+        restore_runner(frame, 0);
+    }
+    /* sleep / getc 待ちの途中で止めた子の待ち印を消す。
+     * 残すと親 (Nish) が寝ている扱いになり、ラウンド
+     * ロビンが前面へ戻らなくなる */
+    fg_save.sleeping = 0;
+    fg_save.sleep_until = 0;
+    fg_save.getc_until = 0;
+    fg_getc_wait = 0;
+    resume_parent(frame, status);
+    return 1;
+}
+
+/* 入力を回収し、cooked モードで Ctrl-C が来ていたら
+ * コンソールの持ち主へ SIGINT を送る。タイマ割り込みと
+ * 待ちの合間で呼ぶ。通常文字はキューに残り、配送は
+ * 遅れない。Ctrl-C の時点でキューにあった未読文字は
+ * 破棄する。戻り値: 1 = frame に次の走者の文脈が
+ * 入っている、0 = そのまま続けてよい */
+static int signal_poll_input(uint64_t *frame)
+{
+    int target, level;
+    input_poll();
+    if (console_raw || !input_queue_has(0x03)) {
+        return 0;
+    }
+    target = console_owner;
+    level = level_of_runner(target);
+    input_queue_flush();
+    if (sig_disp[level][0] == SIG_ACT_IGN) {
+        return 0;  /* 無視: エコーも出さない */
+    }
+    console_putc('^');
+    console_putc('C');
+    console_putc('\n');
+    saver_note_activity();
+    return send_signal(frame, target, SIG_INT);
+}
+
+/* job_kill (23): ジョブへシグナルを送る。a1 = シグナル
+ * 番号で、0 は従来どおり SIGKILL (即座に強制終了して
+ * 回収する。常駐プログラムの停止・再起動のための口)。
+ * SIGINT / SIGTERM は対象の動作設定に従い、既定なら
+ * 終了させて done として残す (job_wait と Done 通知で
+ * 理由付きステータスが渡る)。終わっているジョブへの
+ * SIGKILL は回収だけし、SIGINT / SIGTERM は -1。
+ * 対象の指定はジョブ番号で、PID ではない */
 static void do_job_kill(uint64_t *frame)
 {
     uint64_t num = frame[FRAME_A0];
+    uint64_t sig = frame[FRAME_A1];
     struct job_slot *j;
     int level;
 
-    if (num < 1 || num > JOB_MAX) {
+    if (sig == 0) {
+        sig = SIG_KILL;
+    }
+    if (num < 1 || num > JOB_MAX ||
+        (sig != SIG_INT && sig != SIG_KILL && sig != SIG_TERM)) {
         frame[FRAME_A0] = (uint64_t)-1;
         return;
     }
@@ -2275,17 +2486,32 @@ static void do_job_kill(uint64_t *frame)
         return;
     }
     if (j->state == JOB_DONE) {
+        if (sig != SIG_KILL) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            return;
+        }
         j->state = JOB_FREE;  /* 回収だけ */
+        sig_level_cleanup(JOB_LEVEL_BASE + (int)(num - 1),
+                          (int)num);
         gfx_fb_release_level(JOB_LEVEL_BASE + (int)(num - 1));
         gfx_window_close((int)num);
         frame[FRAME_A0] = 0;
         return;
     }
+    if (sig != SIG_KILL) {
+        if (!send_signal(frame, (int)num, (int)sig)) {
+            frame[FRAME_A0] = 0;
+        }
+        return;
+    }
     level = JOB_LEVEL_BASE + (int)(num - 1);
+    sig_level_cleanup(level, (int)num);
     gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
     clear_fds(fd_tables[level]);
     vm_pages_release(level);
     j->state = JOB_FREE;
+    j->pipe_wait = -1;
+    j->sleep_until = 0;
     if (console_owner == (int)num) {
         console_owner = 0;
     }
@@ -2320,6 +2546,8 @@ static void do_job_kill(uint64_t *frame)
 #define FNV1A64_PRIME 1099511628211ULL         /* 0x100000001b3 */
 
 static int audio_open_flag;      /* 1 = 開いている */
+static int audio_owner_level = -1;  /* 開いた段 (終了時の
+                                     * 強制後始末用。-1 = なし) */
 static uint64_t audio_rate;      /* audio_open の a0 の保持 */
 
 /* audio.h の口: 再生中かどうかを共通コードへ返す */
@@ -2950,6 +3178,46 @@ static void kput_hex16(uint64_t x)
     }
 }
 
+/* オーディオの強制後始末 (doc/signal-design.md 段1)。
+ * 所有者 (audio_open した段) が閉じずに終わったら、
+ * リングの残りを捨てて即座に止める。通常の
+ * audio_close の流し切りとは分け、要約行に
+ * interrupted と残す。次の audio_open が使用中で
+ * 失敗し続ける穴を塞ぐためのもの */
+static void audio_force_close_level(int level)
+{
+    if (!audio_open_flag || audio_owner_level != level) {
+        return;
+    }
+#if BOARD_FEATURE_AUDIO
+    if (audio_dma_active) {
+        if (audio_feed_hart1) {
+            audio_feed_stop_hart1();
+        }
+        board_audio_dma_stop();
+        dma_block_active = 0;
+        audio_dma_active = 0;
+    }
+    audio_ring_head = audio_ring_tail;
+    audio_tail_local = audio_ring_tail;
+    audio_stream_live = 0;
+#endif
+    audio_open_flag = 0;
+    audio_owner_level = -1;
+#if BOARD_FEATURE_AUDIO
+    board_audio_close();
+#endif
+    kputs("audio: close interrupted rate=");
+    kput_dec(audio_rate);
+    kputs(" channels=");
+    kput_dec(audio_channels);
+    kputs(" samples=");
+    kput_dec(audio_samples);
+    kputs(" fnv=");
+    kput_hex16(audio_fnv);
+    kputc('\n');
+}
+
 /* --- パイプの読み書き (doc/pipe-design.md 段0) ----------------------
  * 待ちはコンソール入力・sleep_ms と同じ作法: 文脈を ecall の
  * 位置で保存して他の走者へ番を回し、再開時に syscall を
@@ -3045,6 +3313,13 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
         if (pipe_wait_block(frame, e->pipe, 0)) {
             return 1;
         }
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            return 0;
+        }
         trap_poll_priority();
         sched_poll();
     }
@@ -3109,6 +3384,13 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
         if (pipe_wait_block(frame, e->pipe, 1)) {
             return 1;
         }
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            frame[FRAME_A0] = is_putc ? 0 : (uint64_t)SIG_EINTR;
+            return 0;
+        }
         trap_poll_priority();
         sched_poll();
     }
@@ -3128,6 +3410,10 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
  * 0 = 完了した (frame の a0 に結果が入っている) */
 static int do_console_read(uint64_t *frame, int is_read)
 {
+    if (sig_take_pending_cur()) {
+        frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+        return 0;
+    }
     /* コンソール仲裁: 文字は持ち主にだけ配る。ジョブが
      * 無ければ従来とまったく同じ待ちになる (ポーリングの
      * 流儀はそのまま) */
@@ -3157,7 +3443,19 @@ static int do_console_read(uint64_t *frame, int is_read)
             frame[FRAME_A1] * (TIMER_HZ / 1000);
     }
     for (;;) {
-        int c = input_try_getc();
+        int c;
+        if (signal_poll_input(frame)) {
+            fg_getc_wait = 0;
+            fg_save.getc_until = 0;
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            fg_getc_wait = 0;
+            fg_save.getc_until = 0;
+            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            return 0;
+        }
+        c = input_try_getc();
         if (c >= 0) {
             charge_runner();  /* 待ちの間は数えない (旗が
                                * 立っている間に精算する) */
@@ -3258,6 +3556,17 @@ static struct {
     uint64_t resp_cap;   /* バッファの大きさ */
     uint64_t resp_stored; /* バッファへ書いた分 */
 } bridge_xfer;
+
+/* ホストブリッジの所有者が終わったら使用中状態を
+ * リセットする (doc/signal-design.md 後始末)。
+ * タイムアウトまで他走者を待たせない */
+static void bridge_reset_owner(int runner)
+{
+    if (bridge_xfer.busy && bridge_xfer.owner == runner) {
+        bridge_reset();
+        bridge_xfer.busy = 0;
+    }
+}
 
 static int do_host_bridge(uint64_t *frame)
 {
@@ -3368,6 +3677,9 @@ static int do_host_bridge(uint64_t *frame)
         }
         /* 誰も走れない: 装填とスケジューラを回しながら待つ
          * (do_console_read の待ちと同じ形) */
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
         trap_poll_priority();
         sched_poll();
     }
@@ -3419,6 +3731,17 @@ static int do_syscall(uint64_t *frame)
          * JOB_SLEEPING で止める。寝ている間は CPU 積算に
          * 数えない (charge_runner が旗と状態を見て外す) */
         uint64_t ms = frame[FRAME_A0];
+        if (sig_take_pending_cur()) {
+            if (cur_runner == 0) {
+                fg_save.sleeping = 0;
+                fg_save.sleep_until = 0;
+            } else {
+                jobs[cur_runner - 1].sleep_until = 0;
+                jobs[cur_runner - 1].state = JOB_RUNNING;
+            }
+            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            break;
+        }
         if (ms == 0) {
             frame[FRAME_A0] = 0;
             break;
@@ -3450,6 +3773,15 @@ static int do_syscall(uint64_t *frame)
                     save_runner(frame, r_sepc());
                     restore_runner(frame, target);
                     return 1;
+                }
+                if (signal_poll_input(frame)) {
+                    return 1;
+                }
+                if (sig_take_pending_cur()) {
+                    fg_save.sleeping = 0;
+                    fg_save.sleep_until = 0;
+                    frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+                    break;
                 }
                 trap_poll_priority();
                 sched_poll();
@@ -3508,12 +3840,19 @@ static int do_syscall(uint64_t *frame)
                     restore_runner(frame, next2);
                     return 1;
                 }
+                if (signal_poll_input(frame)) {
+                    return 1;
+                }
+                if (sig_pending[cur_level()] != 0) {
+                    break;
+                }
                 trap_poll_priority();
                 sched_poll();
             }
             j->state = JOB_RUNNING;
             j->sleep_until = 0;
-            frame[FRAME_A0] = 0;
+            frame[FRAME_A0] = sig_take_pending_cur()
+                ? (uint64_t)SIG_EINTR : 0;
             break;
         }
     }
@@ -3577,6 +3916,7 @@ static int do_syscall(uint64_t *frame)
          * 共にするので全部終わらせ、閉じ忘れた SD 書き込みが
          * あれば締めてから戻る (fd 自体の後始末は従来どおり
          * テーブルに残す) */
+        sig_level_cleanup(0, 0);
         gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();
         clear_fds(fd_table);  /* SD の締めとパイプ参照の解放 */
@@ -4643,6 +4983,56 @@ static int do_syscall(uint64_t *frame)
         }
         break;
     }
+    case SYS_SIG_DISPOSITION: {
+        /* 自分のシグナル動作の設定・問い合わせ・保留確認
+         * (doc/signal-design.md、doc/syscalls.md の 28 番)。
+         * a0 = シグナル番号、a1 = 0 既定 / 1 無視 / 2 捕捉 /
+         * -1 問い合わせ / 3 保留の確認と消去。設定時は
+         * 前の動作を返す。SIGKILL は設定できない */
+        int sig = (int)frame[FRAME_A0];
+        int act = (int)frame[FRAME_A1];
+        int idx = sig_index(sig);
+        int level = cur_level();
+        if (sig == SIG_KILL) {
+            frame[FRAME_A0] = act == -1 ? SIG_ACT_DFL
+                                        : (uint64_t)-1;
+        } else if (idx < 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+        } else if (act == -1) {
+            frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
+        } else if (act == 3) {
+            frame[FRAME_A0] =
+                (sig_pending[level] & (1 << idx)) ? 1 : 0;
+            sig_pending[level] &= ~(1 << idx);
+        } else if (act >= 0 && act <= 2) {
+            frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
+            sig_disp[level][idx] = act;
+            if (act != SIG_ACT_CATCH) {
+                sig_pending[level] &= ~(1 << idx);
+            }
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;
+        }
+        break;
+    }
+    case SYS_CONSOLE_MODE: {
+        /* コンソール入力の cooked / raw (29 番)。
+         * cooked では Ctrl-C が SIGINT になり、raw では
+         * 文字として配られる。設定できるのはコンソール
+         * の持ち主だけ。設定した段が終わると cooked へ
+         * 戻る (sig_level_cleanup)。負の引数は問い合わせ */
+        int v = (int)frame[FRAME_A0];
+        if (v < 0) {
+            frame[FRAME_A0] = (uint64_t)console_raw;
+        } else if (v > 1 || cur_runner != console_owner) {
+            frame[FRAME_A0] = (uint64_t)-1;
+        } else {
+            console_raw = v;
+            console_raw_level = v ? cur_level() : -1;
+            frame[FRAME_A0] = (uint64_t)console_raw;
+        }
+        break;
+    }
     case SYS_MMAP: {
         /* mmap (24): 匿名メモリ領域を割り当てる。
          * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は
@@ -4754,6 +5144,7 @@ static int do_syscall(uint64_t *frame)
         }
 #endif
         audio_open_flag = 1;
+        audio_owner_level = cur_level();
         audio_rate = frame[FRAME_A0];
         audio_channels = channels;
         audio_fnv = FNV1A64_OFFSET;
@@ -4948,6 +5339,7 @@ static int do_syscall(uint64_t *frame)
         kputc('\n');
 #endif
         audio_open_flag = 0;
+        audio_owner_level = -1;
 #if BOARD_FEATURE_AUDIO
         board_audio_close();  /* ドライバ側の要約行を先に出す */
 #endif
@@ -5347,7 +5739,16 @@ void trap_handler(uint64_t *frame, int from_user)
          * 入口 (trap_entry_user) を踏んだ場合と区別できない
          * ため、こちらを物差しにする */
         if (from_user && (r_sstatus() & (1ULL << 8)) == 0) {
-            job_round_robin(frame);
+            /* 入力回収と Ctrl-C 判定 (doc/signal-design.md)。
+             * 計算中のプログラムは入力を取りに来ないので、
+             * ここが検出の担い手になる (最大でタイマ刻み
+             * 程度の遅れ)。通常文字はキューに保管され、
+             * 入力待ちの読みはその場で回収するので、
+             * 文字入力はもたつかない。シグナルで走者が
+             * 切り替わったら、ラウンドロビンは次回へ回す */
+            if (!signal_poll_input(frame)) {
+                job_round_robin(frame);
+            }
         }
         return;
     }
@@ -5417,6 +5818,7 @@ void trap_handler(uint64_t *frame, int from_user)
             resume_parent(frame, (uint64_t)-2);
             return;
         }
+        sig_level_cleanup(0, 0);
         gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();  /* 根が落ちたらジョブも全部終わらせる */
         clear_fds(fd_table);  /* 根の SD の締めとパイプ参照の解放 */
