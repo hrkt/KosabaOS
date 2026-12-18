@@ -171,18 +171,18 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
   `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill`
   — IwaC + libc へ移植したもの。元ソースはゲスト内の
-  `/usr/share/examples/`、ライセンス文の写しは
+  `/usr/share/userland/ports/`、ライセンス文の写しは
   `/usr/share/licenses/` 配下に置いてある
   (`true` / `false` は public domain)
 - `fgrep` — 固定文字列検索 (grep -F 相当) の自前実装。
-  元ソースはゲスト内の `/usr/share/examples/fgrep/`、
+  元ソースはゲスト内の `/usr/share/userland/own/fgrep/`、
   表記は `/usr/share/licenses/fgrep.txt`
 - `kod` — バイト列ダンプの自前実装 (`od` の自作版)。
-  元ソースはゲスト内の `/usr/share/examples/kod/`、
+  元ソースはゲスト内の `/usr/share/userland/own/kod/`、
   表記は `/usr/share/licenses/kod.txt`
 - `ktime` — コマンドの実時間を測る自前実装。`time` は
   同じ実体を生成時に複製した別名。元ソースはゲスト内の
-  `/usr/share/examples/ktime/`、表記は
+  `/usr/share/userland/own/ktime/`、表記は
   `/usr/share/licenses/ktime.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
