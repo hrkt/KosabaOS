@@ -90,10 +90,11 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   リポジトリから固定コミットを取得する
   (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
-- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls`
+- OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
+  `tr` / `cut` / `uniq` / `true` / `false`
   — 元ソースはゲスト内の `/usr/share/examples/`、
-  ライセンス文 (BSD 3 条項) の写しは
-  `/usr/share/licenses/` 配下に置いてある
+  ライセンス文の写しは `/usr/share/licenses/` 配下に
+  置いてある (`true` / `false` は public domain)
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

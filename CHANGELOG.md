@@ -25,6 +25,10 @@
 
 ### 追加
 
+- Web デモと Docker 版の同梱に OpenBSD 移植の小物
+  `echo` / `tee` / `tr` / `cut` / `uniq` / `true` / `false`
+  を追加 (`/usr/bin/`、元ソース、man、ライセンス文)。
+  IwaC は 715cd3f (libc 0.2.0) へ追随
 - Web デモと Docker 版に tako + Microsoft BASIC を同梱:
   `/usr/bin/tako` (自作 6502 エミュレータ) と
   `/usr/share/tako/basic.bin` (mist64/msbasic)、
@@ -38,6 +42,9 @@
 
 ### 変更
 
+- Nish 組み込み `echo` を `niecho` へ改名。素の `echo` は
+  外部版 (OpenBSD 移植) が解決し、パイプの段にも書ける。
+  `nils` / `nicat` と同じ ni 接頭辞の形
 - 起動時の ASCII アートを K ロゴの形へ差し替え:
   直線の K の開いた所に縞模様の抽象サバが入る
   9 行の表示で、右に KosabaOS の文字を添えた
