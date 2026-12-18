@@ -20,7 +20,7 @@ libc ソースを一緒に渡す。libc 一式は
 `/usr/share/examples/hello-libc.c` にある。
 
     iwac --out hello.elf -I /usr/include hello.c \
-      /usr/lib/stdio.c \
+      /usr/lib/stdio.c /usr/lib/fmt_float.c \
       /usr/lib/string.c /usr/lib/malloc.c \
       /usr/lib/kosaba_io.c
 
