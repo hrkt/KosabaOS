@@ -91,7 +91,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
-  `tr` / `cut` / `uniq` / `true` / `false` / `od`
+  `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill`
   — 元ソースはゲスト内の `/usr/share/examples/`、
   ライセンス文の写しは `/usr/share/licenses/` 配下に
   置いてある (`true` / `false` は public domain)

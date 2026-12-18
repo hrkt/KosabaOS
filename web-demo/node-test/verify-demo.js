@@ -108,7 +108,7 @@ check('host bridge present',
 check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
-  out.includes('echo/tee/tr/cut/uniq/true/false/od') &&
+  out.includes('echo/tee/tr/cut/uniq/true/false/od/kill') &&
   out.includes('fgrep/kod') &&
   out.includes('tako + Microsoft BASIC'));
 
@@ -146,7 +146,7 @@ const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
-    'fgrep*', 'od*', 'kod*');
+    'fgrep*', 'od*', 'kod*', 'kill*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -200,6 +200,13 @@ if (materials.includes('iwac')) {
   send('man kod');
   check('man kod page',
     out.slice(odMark).includes('kod -'));
+  const killMark = out.length;
+  send('kill -l');
+  check('kill -l',
+    out.slice(killMark).includes('INT KILL TERM'));
+  send('man kill');
+  check('man kill page',
+    out.slice(killMark).includes('kill -'));
 }
 
 if (materials.includes('tako')) {

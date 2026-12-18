@@ -1938,12 +1938,12 @@ void _start(int argc, char **argv)
         }
         if (fd >= 0 && td >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill (OpenBSD ports), "
                   "fgrep/kod (own), tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill (OpenBSD ports), "
                   "fgrep/kod (own). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
