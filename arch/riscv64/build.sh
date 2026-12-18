@@ -317,7 +317,28 @@ case "$KOSABAOS_VERSION" in
 esac
 echo "build: KOSABAOS_VERSION=$KOSABAOS_VERSION"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
+# PID の上限。既定値は BSD 系 (OpenBSD / FreeBSD の
+# PID_MAX) と同じ 99999 で、環境変数 KOSABA_PID_MAX で
+# ビルド時に変えられる (上限で一周して空き番号を
+# 再利用する。trap.c の pid_alloc)。起動時パラメータの
+# 仕組みは現行カーネルに無いので当面はビルド時のみ。
+# 数字でない値と、同時に存在しうる実行単位数に
+# 近すぎる小さい値は、ビルドを壊す前にここで弾く
+# (下限 32 の理由は trap.c のコメント)
+KOSABA_PID_MAX=${KOSABA_PID_MAX:-99999}
+case "$KOSABA_PID_MAX" in
+    *[!0-9]*|"")
+        echo "build: KOSABA_PID_MAX must be a number: $KOSABA_PID_MAX" >&2
+        exit 1
+        ;;
+esac
+if [ "$KOSABA_PID_MAX" -lt 32 ]; then
+    echo "build: KOSABA_PID_MAX must be at least 32: $KOSABA_PID_MAX" >&2
+    exit 1
+fi
+echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
+
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
