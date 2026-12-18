@@ -218,7 +218,7 @@ static void splash_blocks_draw(void)
  * 出力は kputs なので UART 固定で、OLED (21 桁) や LCD 端末
  * (vtcon、53 桁) には届かない。コンソールの行き先は getty が
  * 後から切り替える形で、過去のカーネル出力が端末側へ
- * 流し直されることもない。約 41 桁のロゴ行が OLED で
+ * 流し直されることもない。約 38 桁のロゴ行が OLED で
  * 折り返して崩れる心配は、この経路では起きない。
  *
  * 形は assets/logo.svg の K ロゴ (直線の K の開いた所に
@@ -228,15 +228,15 @@ static void splash_blocks_draw(void)
 static void print_boot_logo(void)
 {
     kputs("\n"
-          "####             ####\n"
           "####          ####\n"
           "####       ####\n"
-          "####    ####   oo oo oooo  oo\n"
-          "############ <o oooo ooooooooo   KosabaOS\n"
-          "####    ####   oo oo oooo  oo\n"
+          "####    ####\n"
+          "#### ####   oo oo oooo  oo\n"
+          "########  <o oooo ooooooooo   KosabaOS\n"
+          "#### ####   oo oo oooo  oo\n"
+          "####    ####\n"
           "####       ####\n"
           "####          ####\n"
-          "####             ####\n"
           "\n");
 }
 
