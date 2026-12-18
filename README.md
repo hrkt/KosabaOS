@@ -180,9 +180,14 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
 - `kod` — バイト列ダンプの自前実装 (`od` の自作版)。
   元ソースはゲスト内の `/usr/share/examples/kod/`、
   表記は `/usr/share/licenses/kod.txt`
+- `ktime` — コマンドの実時間を測る自前実装。`time` は
+  同じ実体を生成時に複製した別名。元ソースはゲスト内の
+  `/usr/share/examples/ktime/`、表記は
+  `/usr/share/licenses/ktime.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
-  始まる名前 (`kod`) は自作の別実装、ni で始まる名前
-  (`nils` / `nicat` / `niecho` / `nikill`) は Nish 組み込み
+  始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
+  始まる名前 (`nils` / `nicat` / `niecho` / `nikill`) は
+  Nish 組み込み。`time` は例外で ktime の別名
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

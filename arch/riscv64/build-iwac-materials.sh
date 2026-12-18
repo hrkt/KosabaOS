@@ -18,6 +18,8 @@
 #   iwac-materials/od.elf     OpenBSD od (hexdump) の移植
 #   iwac-materials/kod.elf    バイト列ダンプ (自前実装)
 #   iwac-materials/kill.elf   OpenBSD kill の移植
+#   iwac-materials/ktime.elf  実時間を測る自前実装
+#                             (time の別名も同じ実体を置く)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -41,7 +43,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-0f8bd8df41c53132f3020143fd2567685343baae}
+IWAC_REV=${IWAC_REV:-dd145faed1bc28e7d11d8173630cbdb4c240665c}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -82,7 +84,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
     "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
     "$OUT/examples/false" "$OUT/examples/fgrep" \
     "$OUT/examples/od" "$OUT/examples/kod" \
-    "$OUT/examples/kill" \
+    "$OUT/examples/kill" "$OUT/examples/ktime" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -148,7 +150,16 @@ done
     libc/getopt.c libc/locale.c libc/stat.c \
     libc/malloc.c libc/signal.c \
     libc/kosaba_io.c > "$OUT/kill.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill built"
+# ktime は自前実装の time 相当。time の別名は生成時に
+# 同じ実体をもう1つ置く (symlink が無い間の段0)。
+# レシピは examples/ktime/README.md の形 (time.c を含む)
+(cd "$SRC" && "$IWAC" -I libc examples/ktime/ktime.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c \
+    libc/stdlib.c libc/ctype.c libc/errno.c \
+    libc/err.c libc/getopt.c libc/locale.c \
+    libc/stat.c libc/malloc.c libc/time.c \
+    libc/kosaba_io.c > "$OUT/ktime.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -178,11 +189,35 @@ cp "$SRC/examples/kod/kod.c" "$SRC/examples/kod/README.md" \
    "$OUT/examples/kod/"
 cp "$SRC/examples/kill/kill.c" "$SRC/examples/kill/README.md" \
    "$OUT/examples/kill/"
+cp "$SRC/examples/ktime/ktime.c" "$SRC/examples/ktime/README.md" \
+   "$OUT/examples/ktime/"
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
    "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
    "$SRC/man/od.md" "$SRC/man/kod.md" "$SRC/man/kill.md" \
+   "$SRC/man/ktime.md" \
    "$OUT/man/"
+# man time は別名側の参照ページ。実体は ktime と同じ
+cat > "$OUT/man/time.md" <<'TIMEMANEOF'
+# time(1)
+
+## 名前
+
+time - コマンドの実時間を測る (ktime の別名)
+
+## 書式
+
+```
+time [-p] command [args ...]
+```
+
+## 説明
+
+/usr/bin/time は ktime と同じ実体を生成時に
+複製した別名です。使い方は man ktime を
+参照してください。ユーザー時間とシステム
+時間は OS に計測が無いので常に 0.00 です。
+TIMEMANEOF
 
 # --- BSD ツールのライセンス文 ---
 # バイナリ配布時の条件 (著作権表示とライセンス条件の
@@ -271,6 +306,17 @@ POSIX の od の範囲を目安にしていますが、既存の
 実装のコードは使っていません。
 KODEOF
 
+# ktime も自前実装なので、ライセンス文はその旨を書く
+cat > "$OUT/licenses/ktime.txt" <<'KTIMEEOF'
+ktime / time (command timing)
+
+ktime は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
+examples/ktime/ktime.c として書かれた自前実装です。
+POSIX の time の -p 形式に寄せていますが、既存の
+実装のコードは使っていません。/usr/bin/time は
+同じ実体を生成時に複製した別名です。
+KTIMEEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -313,7 +359,7 @@ true と false は public domain です。
 - od: OpenBSD usr.bin/hexdump (hexdump.c ほか)
 - kill: OpenBSD bin/kill (kill.c v1.15)
 
-## fgrep と kod
+## fgrep と kod と ktime
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/examples/fgrep/、
@@ -321,10 +367,16 @@ true と false は public domain です。
 /usr/bin/kod はバイト列ダンプの自前実装です。元ソースは
 /usr/share/examples/kod/、表記は
 /usr/share/licenses/kod.txt にあります。
+/usr/bin/ktime はコマンドの実時間を測る自前実装です。
+/usr/bin/time は同じ実体を生成時に複製した別名で、
+本物の移植ではありません。元ソースは
+/usr/share/examples/ktime/、表記は
+/usr/share/licenses/ktime.txt にあります。
 
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
-名前 (kod) は自作の別実装、ni で始まる名前 (nils 等) は
-Nish 組み込みです。
+名前 (kod、ktime) は自作の別実装、ni で始まる名前
+(nils 等) は Nish 組み込みです。time は例外で、
+ktime の別名として同じ実体を置いています。
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

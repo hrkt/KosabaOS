@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill') &&
-  out.includes('fgrep/kod') &&
+  out.includes('fgrep/kod/ktime/time') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -146,7 +146,7 @@ const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
-    'fgrep*', 'od*', 'kod*', 'kill*');
+    'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -207,6 +207,23 @@ if (materials.includes('iwac')) {
   send('man kill');
   check('man kill page',
     out.slice(killMark).includes('kill -'));
+  const ktimeMark = out.length;
+  send('ktime -p echo ktime-ok');
+  check('ktime -p echo',
+    out.slice(ktimeMark).includes('ktime-ok') &&
+    /real [0-9]+\.[0-9][0-9]/.test(out.slice(ktimeMark)) &&
+    out.slice(ktimeMark).includes('user 0.00') &&
+    out.slice(ktimeMark).includes('sys 0.00'));
+  send('time echo time-ok');
+  check('time alias echo',
+    out.slice(ktimeMark).includes('time-ok') &&
+    /[0-9]+\.[0-9][0-9] real\s+0\.00 user\s+0\.00 sys/.test(out.slice(ktimeMark)));
+  send('man ktime');
+  check('man ktime page',
+    out.slice(ktimeMark).includes('ktime -'));
+  send('man time');
+  check('man time page',
+    out.slice(ktimeMark).includes('time -'));
 }
 
 if (materials.includes('tako')) {
