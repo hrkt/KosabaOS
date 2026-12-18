@@ -74,6 +74,8 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o stattest.elf stattest.c
 # pipetest はパイプ (pipe 67) の検証用 (シナリオ BS)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o pipetest.elf pipetest.c
+# sigtest はシグナル (Ctrl-C / nikill) の検証用 (シナリオ BT)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o sigtest.elf sigtest.c
 # devtest は /dev デバイスファイル段1の検証用 (シナリオ BM)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o devtest.elf devtest.c
 # mmaptest は匿名 mmap / munmap の検証用 (シナリオ BC)

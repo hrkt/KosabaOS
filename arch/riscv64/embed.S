@@ -132,6 +132,12 @@ stattest_prog_end:
 pipetest_prog_start:
     .incbin "pipetest.elf"
 pipetest_prog_end:
+    .balign 8
+    .globl sigtest_prog_start
+    .globl sigtest_prog_end
+sigtest_prog_start:
+    .incbin "sigtest.elf"
+sigtest_prog_end:
 
     .globl devtest_prog_start
     .globl devtest_prog_end

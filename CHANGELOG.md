@@ -25,6 +25,17 @@
 
 ### 追加
 
+- Ctrl-C とシグナル: 前面プログラムを Ctrl-C で止められる
+  ようになった。SIGINT / SIGKILL / SIGTERM の3つを持ち、
+  既定 / 無視 / 捕捉 (保留 + 待ちの -4 EINTR) を実行単位
+  ごとに設定できる (sig_disposition 28、console_mode 29、
+  job_kill 23 の a1 拡張)。raw モードでは Ctrl-C が文字
+  として届く。Nish はプロンプトで Ctrl-C が行キャンセルに
+  なり、組み込み `nikill [-INT|-TERM|-KILL] <番号>` で
+  ジョブへシグナルを送れる。`man signal` を追加。
+  オーディオを開いたプログラムが閉じずに終わっても
+  カーネルが止めるようになった
+
 - Web デモと Docker 版の同梱に固定文字列検索 `fgrep`
   (自前実装) を追加 (`/usr/bin/`、元ソース、man、
   表記)。IwaC は 204da25 へ追随
@@ -46,6 +57,9 @@
 
 ### 変更
 
+- Nish 組み込み `kill` を `nikill` へ改名。素の `kill` は
+  外部版コマンドの名前として空け、組み込みは
+  `nils` / `nicat` / `niecho` と同じ ni 接頭辞にした
 - Web デモ (Pages) のビルド番号が `build.1` になっていた
   問題を修正。Actions の checkout が浅いクローンで
   コミット総数が1になっていたため、全履歴を取る形にした
