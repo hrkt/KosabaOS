@@ -95,6 +95,9 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   — 元ソースはゲスト内の `/usr/share/examples/`、
   ライセンス文の写しは `/usr/share/licenses/` 配下に
   置いてある (`true` / `false` は public domain)
+- `fgrep` — 固定文字列検索 (grep -F 相当) の自前実装。
+  元ソースはゲスト内の `/usr/share/examples/fgrep/`、
+  表記は `/usr/share/licenses/fgrep.txt`
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

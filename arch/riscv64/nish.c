@@ -1829,11 +1829,12 @@ void _start(int argc, char **argv)
         if (fd >= 0 && td >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
                   "echo/tee/tr/cut/uniq/true/false (OpenBSD ports), "
-                  "tako + Microsoft BASIC (msbasic). "
+                  "fgrep, tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false (OpenBSD ports). "
+                  "echo/tee/tr/cut/uniq/true/false (OpenBSD ports), "
+                  "fgrep. "
                   "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
             puts_("Bundled: tako + Microsoft BASIC (msbasic). "

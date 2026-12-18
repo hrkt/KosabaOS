@@ -171,6 +171,9 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   `/usr/share/examples/`、ライセンス文の写しは
   `/usr/share/licenses/` 配下に置いてある
   (`true` / `false` は public domain)
+- `fgrep` — 固定文字列検索 (grep -F 相当) の自前実装。
+  元ソースはゲスト内の `/usr/share/examples/fgrep/`、
+  表記は `/usr/share/licenses/fgrep.txt`
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

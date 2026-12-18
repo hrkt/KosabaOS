@@ -25,6 +25,10 @@
 
 ### 追加
 
+- Web デモと Docker 版の同梱に固定文字列検索 `fgrep`
+  (自前実装) を追加 (`/usr/bin/`、元ソース、man、
+  表記)。IwaC は 204da25 へ追随
+
 - Web デモと Docker 版の同梱に OpenBSD 移植の小物
   `echo` / `tee` / `tr` / `cut` / `uniq` / `true` / `false`
   を追加 (`/usr/bin/`、元ソース、man、ライセンス文)。
@@ -58,6 +62,10 @@
 上げた。ビルド番号の自動表示もこの版から。
 
 ### 追加
+
+- Web デモと Docker 版の同梱に固定文字列検索 `fgrep`
+  (自前実装) を追加 (`/usr/bin/`、元ソース、man、
+  表記)。IwaC は 204da25 へ追随
 
 - パイプ段0: syscall 67 `pipe` と、Nish の2段
   パイプライン (`cat hello.txt | wc` の形)。リダイレクト
