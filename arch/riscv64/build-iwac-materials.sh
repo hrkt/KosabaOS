@@ -17,6 +17,7 @@
 #   iwac-materials/fgrep.elf  固定文字列検索 (自前実装)
 #   iwac-materials/od.elf     OpenBSD od (hexdump) の移植
 #   iwac-materials/kod.elf    バイト列ダンプ (自前実装)
+#   iwac-materials/kill.elf   OpenBSD kill の移植
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -40,7 +41,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-cdebe6ba5a9f041e6ccadb78e67cfa5e3b2bd8d3}
+IWAC_REV=${IWAC_REV:-0f8bd8df41c53132f3020143fd2567685343baae}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -81,6 +82,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
     "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
     "$OUT/examples/false" "$OUT/examples/fgrep" \
     "$OUT/examples/od" "$OUT/examples/kod" \
+    "$OUT/examples/kill" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -112,8 +114,12 @@ LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctyp
 # レシピどおり。libc の顔ぶれは共通で getline を含む
 LIBC_KOMONO="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
 for tool in echo tee cut uniq true false; do
+    # tee は SIGINT を無視するため signal.c が要る
+    # (libc 0.5.0 で signal が本物になった)
+    extra=""
+    if [ "$tool" = "tee" ]; then extra="libc/signal.c"; fi
     (cd "$SRC" && "$IWAC" -I libc -I "examples/$tool" \
-        "examples/$tool/$tool.c" $LIBC_KOMONO > "$OUT/$tool.elf")
+        "examples/$tool/$tool.c" $extra $LIBC_KOMONO > "$OUT/$tool.elf")
 done
 (cd "$SRC" && "$IWAC" -I libc -I examples/tr \
     examples/tr/tr.c examples/tr/str.c \
@@ -132,7 +138,17 @@ done
 # kod は自前実装のバイト列ダンプ (od の自作版)
 (cd "$SRC" && "$IWAC" -I libc examples/kod/kod.c \
     $LIBC_KOMONO > "$OUT/kod.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod built"
+# kill は OpenBSD bin/kill の移植。対象は PID で、
+# 素の kill はこの外部版が解決される (Nish 内蔵は nikill)。
+# レシピは examples/kill/README.md の形 (signal.c を含む)
+(cd "$SRC" && "$IWAC" -I libc -I examples/kill \
+    examples/kill/kill.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
+    libc/ctype.c libc/errno.c libc/err.c \
+    libc/getopt.c libc/locale.c libc/stat.c \
+    libc/malloc.c libc/signal.c \
+    libc/kosaba_io.c > "$OUT/kill.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -160,10 +176,12 @@ cp "$SRC"/examples/od/*.c "$SRC"/examples/od/*.h \
    "$SRC/examples/od/README.md" "$OUT/examples/od/"
 cp "$SRC/examples/kod/kod.c" "$SRC/examples/kod/README.md" \
    "$OUT/examples/kod/"
+cp "$SRC/examples/kill/kill.c" "$SRC/examples/kill/README.md" \
+   "$OUT/examples/kill/"
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
    "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
-   "$SRC/man/od.md" "$SRC/man/kod.md" \
+   "$SRC/man/od.md" "$SRC/man/kod.md" "$SRC/man/kill.md" \
    "$OUT/man/"
 
 # --- BSD ツールのライセンス文 ---
@@ -195,6 +213,7 @@ tools = {
     'true': [('OpenBSD usr.bin/true', ['examples/true/true.c'])],
     'false': [('OpenBSD usr.bin/false',
                ['examples/false/false.c'])],
+    'kill': [('OpenBSD bin/kill', ['examples/kill/kill.c'])],
     'od':   [('OpenBSD usr.bin/hexdump',
               ['examples/od/hexdump.c', 'examples/od/conv.c',
                'examples/od/display.c', 'examples/od/hexsyntax.c',
@@ -269,13 +288,14 @@ cat > "$OUT/NOTICE.md" <<EOF
 ## BSD ツール
 
 /usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
-uniq、true、false、od は OpenBSD のユーティリティを
+uniq、true、false、od、kill は OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
 tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
-uniq.txt、true.txt、false.txt、od.txt) にも置いてあります。
+uniq.txt、true.txt、false.txt、od.txt、kill.txt) にも
+置いてあります。
 true と false は public domain です。
 
 - wc: OpenBSD usr.bin/wc (wc.c v1.12)
@@ -291,6 +311,7 @@ true と false は public domain です。
 - true: OpenBSD usr.bin/true (true.c v1.1、public domain)
 - false: OpenBSD usr.bin/false (false.c v1.1、public domain)
 - od: OpenBSD usr.bin/hexdump (hexdump.c ほか)
+- kill: OpenBSD bin/kill (kill.c v1.15)
 
 ## fgrep と kod
 

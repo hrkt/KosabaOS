@@ -35,6 +35,13 @@
   浮動小数点変換 (%f %e %g %a) が入り、同梱コマンドの
   リンクへ `fmt_float.c` を追加 (`/usr/lib/` にも配置)。
   `od` の浮動小数点形式も正しく出るようになった
+- IwaC を 0f8bd8d (libc 0.5.0) へ追随。Web デモと
+  Docker 版の同梱に `kill` (OpenBSD bin/kill の移植) を
+  追加 (`/usr/bin/kill`、元ソース、man、ライセンス文)。
+  対象は PID で、素の `kill` は外部版が解決される
+  (Nish 内蔵は `nikill`)。libc の signal/kill/raise と
+  getpid/getppid が入り、`lib/signal.c` を `/usr/lib/` に
+  配置
 
 ### 変更
 
