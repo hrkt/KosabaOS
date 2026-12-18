@@ -102,7 +102,7 @@ share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
-# echo/tee/tr/cut/uniq/true/false と自前の fgrep)、
+# echo/tee/tr/cut/uniq/true/false/od と自前の fgrep/kod)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
 # 領域向けのため対象は virt のみ。出所とライセンスは
@@ -121,6 +121,8 @@ bin/uniq  iwac-materials/uniq.elf exec optional:iwac virt
 bin/true  iwac-materials/true.elf exec optional:iwac virt
 bin/false iwac-materials/false.elf exec optional:iwac virt
 bin/fgrep iwac-materials/fgrep.elf exec optional:iwac virt
+bin/od   iwac-materials/od.elf   exec optional:iwac virt
+bin/kod  iwac-materials/kod.elf  exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
 share/man/echo.md iwac-materials/man/echo.md file optional:iwac virt
 share/man/tee.md iwac-materials/man/tee.md file optional:iwac virt
@@ -130,6 +132,8 @@ share/man/uniq.md iwac-materials/man/uniq.md file optional:iwac virt
 share/man/true.md iwac-materials/man/true.md file optional:iwac virt
 share/man/false.md iwac-materials/man/false.md file optional:iwac virt
 share/man/fgrep.md iwac-materials/man/fgrep.md file optional:iwac virt
+share/man/od.md iwac-materials/man/od.md file optional:iwac virt
+share/man/kod.md iwac-materials/man/kod.md file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
 share/examples/hello-kosaba.c iwac-materials/examples/hello-kosaba.c file optional:iwac virt
@@ -168,6 +172,16 @@ share/examples/false/false.c iwac-materials/examples/false/false.c file optional
 share/examples/false/README.md iwac-materials/examples/false/README.md file optional:iwac virt
 share/examples/fgrep/fgrep.c iwac-materials/examples/fgrep/fgrep.c file optional:iwac virt
 share/examples/fgrep/README.md iwac-materials/examples/fgrep/README.md file optional:iwac virt
+share/examples/od/hexdump.c iwac-materials/examples/od/hexdump.c file optional:iwac virt
+share/examples/od/conv.c iwac-materials/examples/od/conv.c file optional:iwac virt
+share/examples/od/display.c iwac-materials/examples/od/display.c file optional:iwac virt
+share/examples/od/hexsyntax.c iwac-materials/examples/od/hexsyntax.c file optional:iwac virt
+share/examples/od/odsyntax.c iwac-materials/examples/od/odsyntax.c file optional:iwac virt
+share/examples/od/parse.c iwac-materials/examples/od/parse.c file optional:iwac virt
+share/examples/od/hexdump.h iwac-materials/examples/od/hexdump.h file optional:iwac virt
+share/examples/od/README.md iwac-materials/examples/od/README.md file optional:iwac virt
+share/examples/kod/kod.c iwac-materials/examples/kod/kod.c file optional:iwac virt
+share/examples/kod/README.md iwac-materials/examples/kod/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
@@ -199,6 +213,7 @@ lib/stdio.c iwac-materials/libc/stdio.c file optional:iwac virt
 include/stdio.h iwac-materials/libc/stdio.h file optional:iwac virt
 lib/stdlib.c iwac-materials/libc/stdlib.c file optional:iwac virt
 include/stdlib.h iwac-materials/libc/stdlib.h file optional:iwac virt
+lib/strdup.c iwac-materials/libc/strdup.c file optional:iwac virt
 lib/string.c iwac-materials/libc/string.c file optional:iwac virt
 include/string.h iwac-materials/libc/string.h file optional:iwac virt
 include/strings.h iwac-materials/libc/strings.h file optional:iwac virt
@@ -233,6 +248,8 @@ share/licenses/uniq.txt iwac-materials/licenses/uniq.txt file optional:iwac virt
 share/licenses/true.txt iwac-materials/licenses/true.txt file optional:iwac virt
 share/licenses/false.txt iwac-materials/licenses/false.txt file optional:iwac virt
 share/licenses/fgrep.txt iwac-materials/licenses/fgrep.txt file optional:iwac virt
+share/licenses/od.txt iwac-materials/licenses/od.txt file optional:iwac virt
+share/licenses/kod.txt iwac-materials/licenses/kod.txt file optional:iwac virt
 
 # --- tako 素材 (build-tako-materials.sh が用意する) ---
 # 6502 エミュレータ tako と Microsoft BASIC (msbasic) の
