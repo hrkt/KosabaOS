@@ -25,6 +25,15 @@
 
 ### 追加
 
+- PID: 実行単位ごとに単調増加・再利用なしの PID を
+  割り当てるようになった (getty が 1、常駐と Nish と
+  前面コマンドと背景ジョブは起動した順)。getpid (83)
+  と PID 指定の kill (84) を追加し、`ps` に PID と
+  親 PID、`jobs` に PID が出る。`nikill` は素の数字を
+  PID 指定、`%N` をジョブ番号指定として受ける
+  (job_kill 23 のジョブ番号指定は互換として残る)。
+  `man ps` を追加。fork / wait は次段
+
 - Ctrl-C とシグナル: 前面プログラムを Ctrl-C で止められる
   ようになった。SIGINT / SIGKILL / SIGTERM の3つを持ち、
   既定 / 無視 / 捕捉 (保留 + 待ちの -4 EINTR) を実行単位

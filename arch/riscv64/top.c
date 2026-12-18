@@ -81,8 +81,10 @@ static void exit_(long status)
     }
 }
 
-/* 前回の cpu= (ミリ秒)。task と run で別に持つ */
-static long prev_cpu[2][8];
+/* 前回の cpu= (ミリ秒)。task は番号、pid 行は行順で持つ
+ * (PID は単調増加で枠に収まらないため) */
+static long prev_cpu[2][32];
+static int pid_line_idx;
 static int have_prev;
 
 static void put_pct(long delta_cpu, long delta_wall)
@@ -107,7 +109,8 @@ static void put_pct(long delta_cpu, long delta_wall)
 }
 
 /* 1 行 (改行を含まない) を出し、cpu= があれば % を足す。
- * 行の先頭の "task N:" / "run N:" から前回値を引く */
+ * 行の先頭の "task N:" / "pid N:" から前回値を引く
+ * (pid 行は行順で対応付ける) */
 static void draw_line(const char *s, int len, long delta_wall)
 {
     int i;
@@ -120,10 +123,10 @@ static void draw_line(const char *s, int len, long delta_wall)
         kind = 0;
         id = atoi_(s + 5);
     }
-    if (len > 4 && s[0] == 'r' && s[1] == 'u' && s[2] == 'n' &&
+    if (len > 4 && s[0] == 'p' && s[1] == 'i' && s[2] == 'd' &&
         s[3] == ' ') {
         kind = 1;
-        id = atoi_(s + 4);
+        id = pid_line_idx++;
     }
     for (i = 0; i + 4 < len; i++) {
         if (s[i] == 'c' && s[i + 1] == 'p' && s[i + 2] == 'u' &&
@@ -135,7 +138,7 @@ static void draw_line(const char *s, int len, long delta_wall)
     for (i = 0; i < len; i++) {
         putc_(s[i]);
     }
-    if (kind >= 0 && cpu >= 0 && id >= 0 && id < 8) {
+    if (kind >= 0 && cpu >= 0 && id >= 0 && id < 32) {
         puts_("  ");
         put_pct(cpu - prev_cpu[kind][id], delta_wall);
         prev_cpu[kind][id] = cpu;
@@ -170,6 +173,7 @@ void _start(int argc, char **argv)
         put_dec_(now / 1000);
         puts_(" s   (q: quit)\n");
         start = 0;
+        pid_line_idx = 0;
         for (i = 0; i < n; i++) {
             if (buf[i] == '\n') {
                 draw_line(buf + start, (int)(i - start),
