@@ -166,7 +166,7 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   `arch/riscv64/build-iwac-materials.sh`、出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` に記録される
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
-  `tr` / `cut` / `uniq` / `true` / `false`
+  `tr` / `cut` / `uniq` / `true` / `false` / `od`
   — IwaC + libc へ移植したもの。元ソースはゲスト内の
   `/usr/share/examples/`、ライセンス文の写しは
   `/usr/share/licenses/` 配下に置いてある
@@ -174,6 +174,12 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
 - `fgrep` — 固定文字列検索 (grep -F 相当) の自前実装。
   元ソースはゲスト内の `/usr/share/examples/fgrep/`、
   表記は `/usr/share/licenses/fgrep.txt`
+- `kod` — バイト列ダンプの自前実装 (`od` の自作版)。
+  元ソースはゲスト内の `/usr/share/examples/kod/`、
+  表記は `/usr/share/licenses/kod.txt`
+- 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
+  始まる名前 (`kod`) は自作の別実装、ni で始まる名前
+  (`nils` / `nicat` / `niecho` / `nikill`) は Nish 組み込み
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

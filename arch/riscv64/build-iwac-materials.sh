@@ -15,6 +15,8 @@
 #   iwac-materials/echo.elf   OpenBSD echo の移植 (ほか tee/tr/
 #                             cut/uniq/true/false)
 #   iwac-materials/fgrep.elf  固定文字列検索 (自前実装)
+#   iwac-materials/od.elf     OpenBSD od (hexdump) の移植
+#   iwac-materials/kod.elf    バイト列ダンプ (自前実装)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -38,7 +40,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-204da25d2fea8e344cb7afb72e6bf9d4eca7eacc}
+IWAC_REV=${IWAC_REV:-afc50fd5f69d1c930b7b8c0fed719b3479209d55}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -78,6 +80,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
     "$OUT/examples/echo" "$OUT/examples/tee" "$OUT/examples/tr" \
     "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
     "$OUT/examples/false" "$OUT/examples/fgrep" \
+    "$OUT/examples/od" "$OUT/examples/kod" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -117,7 +120,19 @@ done
 # fgrep は自前実装 (examples/fgrep/README.md のレシピどおり)
 (cd "$SRC" && "$IWAC" -I libc examples/fgrep/fgrep.c \
     $LIBC_KOMONO > "$OUT/fgrep.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep built"
+# od は OpenBSD hexdump 一式の移植。argv[0] が od で終わる
+# 名前で起動すると od の書式になるので、配置名は od。
+# レシピは IwaC test.sh の od の形 (README の fmt_float.c は
+# この版の libc に無い)
+(cd "$SRC" && "$IWAC" -I libc -I examples/od \
+    examples/od/hexdump.c examples/od/conv.c \
+    examples/od/display.c examples/od/hexsyntax.c \
+    examples/od/odsyntax.c examples/od/parse.c \
+    libc/strdup.c $LIBC_KOMONO > "$OUT/od.elf")
+# kod は自前実装のバイト列ダンプ (od の自作版)
+(cd "$SRC" && "$IWAC" -I libc examples/kod/kod.c \
+    $LIBC_KOMONO > "$OUT/kod.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -141,9 +156,14 @@ done
 cp "$SRC/examples/tr/extern.h" "$OUT/examples/tr/"
 cp "$SRC/examples/fgrep/fgrep.c" "$SRC/examples/fgrep/README.md" \
    "$OUT/examples/fgrep/"
+cp "$SRC"/examples/od/*.c "$SRC"/examples/od/*.h \
+   "$SRC/examples/od/README.md" "$OUT/examples/od/"
+cp "$SRC/examples/kod/kod.c" "$SRC/examples/kod/README.md" \
+   "$OUT/examples/kod/"
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
    "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
+   "$SRC/man/od.md" "$SRC/man/kod.md" \
    "$OUT/man/"
 
 # --- BSD ツールのライセンス文 ---
@@ -175,6 +195,11 @@ tools = {
     'true': [('OpenBSD usr.bin/true', ['examples/true/true.c'])],
     'false': [('OpenBSD usr.bin/false',
                ['examples/false/false.c'])],
+    'od':   [('OpenBSD usr.bin/hexdump',
+              ['examples/od/hexdump.c', 'examples/od/conv.c',
+               'examples/od/display.c', 'examples/od/hexsyntax.c',
+               'examples/od/odsyntax.c', 'examples/od/parse.c',
+               'examples/od/hexdump.h'])],
 }
 for name, groups in tools.items():
     parts = []
@@ -217,6 +242,16 @@ POSIX の fgrep の範囲を目安にしていますが、既存の
 実装のコードは使っていません。
 FGREPEOF
 
+# kod も自前実装なので、ライセンス文はその旨を書く
+cat > "$OUT/licenses/kod.txt" <<'KODEOF'
+kod (byte dump)
+
+kod は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
+examples/kod/kod.c として書かれた自前実装です。
+POSIX の od の範囲を目安にしていますが、既存の
+実装のコードは使っていません。
+KODEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -234,13 +269,13 @@ cat > "$OUT/NOTICE.md" <<EOF
 ## BSD ツール
 
 /usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
-uniq、true、false は OpenBSD のユーティリティを
+uniq、true、false、od は OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
 tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
-uniq.txt、true.txt、false.txt) にも置いてあります。
+uniq.txt、true.txt、false.txt、od.txt) にも置いてあります。
 true と false は public domain です。
 
 - wc: OpenBSD usr.bin/wc (wc.c v1.12)
@@ -255,12 +290,20 @@ true と false は public domain です。
 - uniq: OpenBSD usr.bin/uniq (uniq.c v1.33)
 - true: OpenBSD usr.bin/true (true.c v1.1、public domain)
 - false: OpenBSD usr.bin/false (false.c v1.1、public domain)
+- od: OpenBSD usr.bin/hexdump (hexdump.c ほか)
 
-## fgrep
+## fgrep と kod
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/examples/fgrep/、
 表記は /usr/share/licenses/fgrep.txt にあります。
+/usr/bin/kod はバイト列ダンプの自前実装です。元ソースは
+/usr/share/examples/kod/、表記は
+/usr/share/licenses/kod.txt にあります。
+
+名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
+名前 (kod) は自作の別実装、ni で始まる名前 (nils 等) は
+Nish 組み込みです。
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

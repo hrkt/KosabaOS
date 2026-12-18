@@ -108,8 +108,8 @@ check('host bridge present',
 check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
-  out.includes('echo/tee/tr/cut/uniq/true/false') &&
-  out.includes('fgrep') &&
+  out.includes('echo/tee/tr/cut/uniq/true/false/od') &&
+  out.includes('fgrep/kod') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -146,7 +146,7 @@ const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
-    'fgrep*');
+    'fgrep*', 'od*', 'kod*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -187,6 +187,19 @@ if (materials.includes('iwac')) {
   send('man fgrep');
   check('man fgrep page',
     out.slice(fgrepMark).includes('fgrep -'));
+  const odMark = out.length;
+  send('echo AB | od -A x -t x1');
+  check('echo AB | od -A x -t x1',
+    /41\s+42\s+0a/.test(out.slice(odMark)));
+  send('echo AB | kod -A x -t x1');
+  check('echo AB | kod -A x -t x1',
+    out.slice(odMark).includes('41 42 0a'));
+  send('man od');
+  check('man od page',
+    out.slice(odMark).includes('od -'));
+  send('man kod');
+  check('man kod page',
+    out.slice(odMark).includes('kod -'));
 }
 
 if (materials.includes('tako')) {

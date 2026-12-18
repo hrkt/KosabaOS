@@ -25,6 +25,13 @@
 
 ### 追加
 
+- Web デモと Docker 版の同梱に `od` (OpenBSD hexdump
+  一式の移植) と `kod` (バイト列ダンプの自前実装) を
+  追加 (`/usr/bin/`、元ソース、man、ライセンス文)。
+  IwaC は afc50fd (libc 0.3.0) へ追随。名前の約束
+  (素の名前=本物の移植、k*=自作の別実装、ni*=Nish
+  組み込み) を案内に明記
+
 - Ctrl-C とシグナル: 前面プログラムを Ctrl-C で止められる
   ようになった。SIGINT / SIGKILL / SIGTERM の3つを持ち、
   既定 / 無視 / 捕捉 (保留 + 待ちの -4 EINTR) を実行単位
