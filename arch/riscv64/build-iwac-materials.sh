@@ -12,6 +12,8 @@
 #   iwac-materials/head.elf   OpenBSD head の移植
 #   iwac-materials/tail.elf   OpenBSD tail の移植
 #   iwac-materials/ls.elf     OpenBSD ls の移植
+#   iwac-materials/echo.elf   OpenBSD echo の移植 (ほか tee/tr/
+#                             cut/uniq/true/false)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -35,7 +37,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-eb70f4d44242a8a64ef25ac3447478ac4f4406ad}
+IWAC_REV=${IWAC_REV:-715cd3f21b3d3a2380fe7562a82734bad650c2c1}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -72,7 +74,9 @@ fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
-    "$OUT/licenses" "$OUT/man"
+    "$OUT/examples/echo" "$OUT/examples/tee" "$OUT/examples/tr" \
+    "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
+    "$OUT/examples/false" "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
 # --- BSD ツール (OpenBSD 移植) ---
@@ -98,7 +102,17 @@ LIBC_COMMON="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c 
     examples/ls/cmp.c examples/ls/util.c \
     $LIBC_COMMON libc/dirent.c libc/fts.c \
     libc/util.c libc/time.c > "$OUT/ls.elf")
-echo "iwac-materials: wc/cat/head/tail/ls built"
+# 小物 (echo/tee/tr/cut/uniq/true/false) は各 README の
+# レシピどおり。libc の顔ぶれは共通で getline を含む
+LIBC_KOMONO="libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
+for tool in echo tee cut uniq true false; do
+    (cd "$SRC" && "$IWAC" -I libc -I "examples/$tool" \
+        "examples/$tool/$tool.c" $LIBC_KOMONO > "$OUT/$tool.elf")
+done
+(cd "$SRC" && "$IWAC" -I libc -I examples/tr \
+    examples/tr/tr.c examples/tr/str.c \
+    $LIBC_KOMONO > "$OUT/tr.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -115,7 +129,14 @@ cp "$SRC"/examples/tail/*.c "$SRC"/examples/tail/*.h \
    "$SRC/examples/tail/README.md" "$OUT/examples/tail/"
 cp "$SRC"/examples/ls/*.c "$SRC"/examples/ls/*.h \
    "$SRC/examples/ls/README.md" "$OUT/examples/ls/"
-cp "$SRC/man/ls.md" "$OUT/man/"
+for tool in echo tee tr cut uniq true false; do
+    cp "$SRC/examples/$tool"/*.c "$SRC/examples/$tool/README.md" \
+       "$OUT/examples/$tool/"
+done
+cp "$SRC/examples/tr/extern.h" "$OUT/examples/tr/"
+cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
+   "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
+   "$SRC/man/true.md" "$SRC/man/false.md" "$OUT/man/"
 
 # --- BSD ツールのライセンス文 ---
 # バイナリ配布時の条件 (著作権表示とライセンス条件の
@@ -136,6 +157,16 @@ tools = {
               ['examples/ls/ls.c', 'examples/ls/print.c',
                'examples/ls/cmp.c', 'examples/ls/util.c',
                'examples/ls/ls.h', 'examples/ls/extern.h'])],
+    'echo': [('OpenBSD bin/echo', ['examples/echo/echo.c'])],
+    'tee':  [('OpenBSD usr.bin/tee', ['examples/tee/tee.c'])],
+    'tr':   [('OpenBSD usr.bin/tr',
+              ['examples/tr/tr.c', 'examples/tr/str.c',
+               'examples/tr/extern.h'])],
+    'cut':  [('OpenBSD usr.bin/cut', ['examples/cut/cut.c'])],
+    'uniq': [('OpenBSD usr.bin/uniq', ['examples/uniq/uniq.c'])],
+    'true': [('OpenBSD usr.bin/true', ['examples/true/true.c'])],
+    'false': [('OpenBSD usr.bin/false',
+               ['examples/false/false.c'])],
 }
 for name, groups in tools.items():
     parts = []
@@ -147,7 +178,8 @@ for name, groups in tools.items():
             # Copyright を含む最初のブロックコメントを抜く
             m = None
             for cand in re.finditer(r'/\*.*?\*/', text, re.S):
-                if 'Copyright' in cand.group(0):
+                if ('Copyright' in cand.group(0)
+                        or 'Public domain' in cand.group(0)):
                     m = cand
                     break
             if m is None:
@@ -183,18 +215,28 @@ cat > "$OUT/NOTICE.md" <<EOF
 
 ## BSD ツール
 
-/usr/bin/wc、cat、head、tail、ls は OpenBSD のユーティリティを
+/usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
+uniq、true、false は OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
-tail.txt、ls.txt) にも置いてあります。
+tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
+uniq.txt、true.txt、false.txt) にも置いてあります。
+true と false は public domain です。
 
 - wc: OpenBSD usr.bin/wc (wc.c v1.12)
 - cat: OpenBSD bin/cat (cat.c v1.19)
 - head: OpenBSD usr.bin/head (head.c v1.11)
 - tail: OpenBSD usr.bin/tail (tail.c v1.16 ほか)
 - ls: OpenBSD bin/ls (ls.c rev 1.57 ほか)
+- echo: OpenBSD bin/echo (echo.c v1.12)
+- tee: OpenBSD usr.bin/tee (tee.c v1.15)
+- tr: OpenBSD usr.bin/tr (tr.c v1.22、str.c v1.15)
+- cut: OpenBSD usr.bin/cut (cut.c v1.28)
+- uniq: OpenBSD usr.bin/uniq (uniq.c v1.33)
+- true: OpenBSD usr.bin/true (true.c v1.1、public domain)
+- false: OpenBSD usr.bin/false (false.c v1.1、public domain)
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

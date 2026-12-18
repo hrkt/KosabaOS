@@ -53,7 +53,8 @@
  *     非0・フォルトだけ出す。-v では各プログラムの
  *     job: done <パス> status=<値> を出す。バックグラウンド
  *     ジョブの完了通知は既定でも出す
- *   echo <本文>     本文をそのまま表示
+ *   niecho <本文>   本文をそのまま表示 (組み込み。外部版
+ *                   echo と被るため ni 接頭辞)
  *   ps              カーネルタスクの一覧
  *   dmesg           カーネルログを表示
  *   clear           画面を消す
@@ -824,7 +825,7 @@ static void cmd_set(char *arg)
  * < in / 複数指定可。演算子の前の数字 (0/1/2) が対象 fd で、
  * 省略時は > が 1、< が 0。同じ fd へ複数指定したら
  * 最後が勝つ (先に指定したファイルは作られない)。
- * 2>&1 の形はまだ無い。組み込みコマンド (nils や echo 等)
+ * 2>&1 の形はまだ無い。組み込みコマンド (nils や niecho 等)
  * へのリダイレクトは対象外で、プログラム実行だけに付く。
  * パイプは下記の cmd_pipeline が段ごとにこの解釈を使う。
  *
@@ -1602,7 +1603,7 @@ static void cmd_pipeline(char *line)
         }
         st->name[j] = '\0';
         /* 組み込みは段にしない。外部コマンドとして解決
-         * できない名前 (echo 等) はここで弾く */
+         * できない名前 (niecho 等) はここで弾く */
         resolved = resolve_command(st->name, st->path,
                                    sizeof(st->path));
         if (resolved <= 0) {
@@ -1826,12 +1827,14 @@ void _start(int argc, char **argv)
             syscall3(SYS_CLOSE, td, 0, 0);
         }
         if (fd >= 0 && td >= 0) {
-            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls "
-                  "(OpenBSD ports), tako + Microsoft BASIC (msbasic). "
+            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
+                  "echo/tee/tr/cut/uniq/true/false (OpenBSD ports), "
+                  "tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
-            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls "
-                  "(OpenBSD ports). Licenses: /usr/share/licenses/\n");
+            puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
+                  "echo/tee/tr/cut/uniq/true/false (OpenBSD ports). "
+                  "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
             puts_("Bundled: tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
@@ -1903,7 +1906,7 @@ void _start(int argc, char **argv)
             puts_("fg [n]          wait for a background job in front\n");
             puts_("kill <n>        stop a background job\n");
             puts_("set [-v|+v]     show job completion (default: off)\n");
-            puts_("echo <text>     print text\n");
+            puts_("niecho <text>   print text (builtin; no disk needed)\n");
             puts_("vt [lcd|serial|both]  output destination\n");
             puts_("ps              kernel tasks\n");
             puts_("dmesg           show the kernel log\n");
@@ -1937,7 +1940,7 @@ void _start(int argc, char **argv)
             cmd_kill(arg);
         } else if (streq(line, "set")) {
             cmd_set(arg);
-        } else if (streq(line, "echo")) {
+        } else if (streq(line, "niecho")) {
             puts_(arg);
             putc_('\n');
         } else if (streq(line, "vt")) {

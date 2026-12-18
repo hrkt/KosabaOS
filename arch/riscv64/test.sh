@@ -856,7 +856,7 @@ wait nish>
 send run /test/slow 12 &\n
 wait job 3: /test/slow started
 wait slow 1/12
-send echo during\n
+send niecho during\n
 wait during
 wait slow 2/12
 send jobs\n
@@ -869,7 +869,7 @@ send run /test/slow 2 5 &\n
 wait job 3: /test/slow started
 wait nish>
 sleep 1.5
-send echo poke\n
+send niecho poke\n
 wait job 3: /test/slow done status=5
 wait nish>
 send jobs\n
@@ -878,7 +878,7 @@ wait nish>
 send run /test/crash &\n
 wait job 3: /test/crash started
 wait nish>
-send echo alive\n
+send niecho alive\n
 wait alive
 wait nish>
 send fg\n
@@ -1022,7 +1022,7 @@ wait nish>
 send run /test/gjob 12 &\n
 wait job 4: /test/gjob started
 wait nish>
-send echo during\n
+send niecho during\n
 wait during
 wait nish>
 send jobs\n
@@ -1542,7 +1542,7 @@ wait top - up
 wait top - up
 wait top - up
 wait nish>
-send echo top-done\n
+send niecho top-done\n
 wait top-done
 wait nish>
 EOF
@@ -1606,11 +1606,11 @@ send \n
 wait nish>
 send vt lcd\n
 quiet 0.3
-send echo lcd-hidden\n
+send niecho lcd-hidden\n
 quiet 0.3
 send vt serial\n
 quiet 0.3
-send echo serial-shown\n
+send niecho serial-shown\n
 wait serial-shown
 wait nish>
 send vt\n
@@ -1643,7 +1643,7 @@ wait vtcon
 wait nish>
 send vt lcd\n
 quiet 0.3
-send echo vtcon-check\n
+send niecho vtcon-check\n
 sleep 1.5
 send vt serial\n
 wait nish>
@@ -1681,7 +1681,7 @@ send exit\n
 wait [kernel] back from user program
 send s
 wait nish>
-send echo at-front-check\n
+send niecho at-front-check\n
 wait at-front-check
 wait nish>
 send vt serial\n
@@ -1858,7 +1858,7 @@ send exit\n
 wait [kernel] back from user program
 send s
 wait nish>
-send echo az-oled-check\n
+send niecho az-oled-check\n
 wait az-oled-check
 wait nish>
 send vt serial\n
@@ -2009,7 +2009,7 @@ wait nish>
 send run /test/redirtest > /no-dir/bc.txt\n
 wait run: cannot open /no-dir/bc.txt
 wait nish>
-send echo bc-done\n
+send niecho bc-done\n
 wait bc-done
 wait nish>
 send exit\n
@@ -2052,7 +2052,7 @@ wait nish>
 send run uux\n
 wait usage: uux
 wait nish>
-send echo bd-done\n
+send niecho bd-done\n
 wait bd-done
 wait nish>
 send exit\n
@@ -2077,17 +2077,17 @@ drive test-be.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send echo 富士山\n
+send niecho 富士山\n
 wait nish>
 send write memo.txt 桜の花\n
 wait nish>
 send nicat memo.txt\n
 wait nish>
-send echo 富士山岳\177\n
+send niecho 富士山岳\177\n
 wait nish>
-send echo 山\033[D富\n
+send niecho 山\033[D富\n
 wait nish>
-send echo be-done\n
+send niecho be-done\n
 wait be-done
 wait nish>
 send exit\n
@@ -2095,8 +2095,8 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-be.log)
 rc=0
-# 富士山だけの行が 2 本 (1 回目の echo 出力と、
-# 岳をバックスペースで消した echo 出力)。
+# 富士山だけの行が 2 本 (1 回目の niecho 出力と、
+# 岳をバックスペースで消した niecho 出力)。
 # 1 バイトだけ消す作りだと 2 本目は壊れたバイト列になる
 [ "$(echo "$out" | grep -ac '^富士山$')" -eq 2 ] || rc=1
 # 桜の花は write の入力行と cat の出力で 2 回
@@ -2122,7 +2122,7 @@ wait nish>
 send run /test/fattest\n
 wait fattest ok
 wait nish>
-send echo bf-done\n
+send niecho bf-done\n
 wait bf-done
 wait nish>
 send exit\n
@@ -2218,7 +2218,7 @@ echo "== scenario BI: sh-style command resolution (no run, no .elf) =="
 # run なし・.elf なしの実行、cwd を移した先からの
 # /bin へのフォールバック、/mnt/sd 上の 8.3 名 (BIUNAME.ELF) への小文字での
 # 到達、リダイレクト、& 起動、見つからない名前の
-# エラー、組み込みの優先 (echo.elf があっても echo は
+# エラー、組み込みの優先 (niecho.elf があっても niecho は
 # 組み込み)、run 形式の互換 (run uname / run uname)
 # を見る。使うプログラムは常時埋め込まれる uname / copy /
 # slow だけなので素材に依存しない
@@ -2262,10 +2262,10 @@ wait nish>
 send nosuchcmd\n
 wait nosuchcmd: command not found
 wait nish>
-send copy /bin/uname echo.elf\n
+send copy /bin/uname niecho.elf\n
 wait copied
 wait nish>
-send echo bi-builtin\n
+send niecho bi-builtin\n
 wait bi-builtin
 wait nish>
 send run uname\n
@@ -2274,7 +2274,7 @@ wait nish>
 send run uname\n
 wait KosabaOS
 wait nish>
-send echo bi-done\n
+send niecho bi-done\n
 wait bi-done
 wait nish>
 send exit\n
@@ -2285,8 +2285,8 @@ rc=0
 # uname の出力は裸・cwd 移動後・/mnt/sd 経由・リダイレクト
 # 読み戻し・run 形式 x2 の計 6 回出るはず
 [ "$(echo "$out" | grep -ac '^KosabaOS ')" -ge 6 ] || rc=1
-# 組み込み echo が優先されれば bi-builtin だけの行が出る
-# (echo.elf が実行されると KosabaOS の行になる)
+# 組み込み niecho が優先されれば bi-builtin だけの行が出る
+# (niecho.elf が実行されると KosabaOS の行になる)
 [ "$(echo "$out" | grep -ac '^bi-builtin$')" -eq 1 ] || rc=1
 check_order "$out" "Nish, the KosabaOS shell" \
     "job " "slow started" "slow done" \
@@ -2350,7 +2350,7 @@ wait nish>
 send nils /mnt/sd\n
 wait BJPROG.ELF*
 wait nish>
-send echo bj-done\n
+send niecho bj-done\n
 wait bj-done
 wait nish>
 send exit\n
@@ -2590,7 +2590,7 @@ wait devtest ok
 wait nish>
 send cd /\n
 wait nish>
-send echo bn-done\n
+send niecho bn-done\n
 wait bn-done
 wait nish>
 send exit\n
@@ -2636,7 +2636,7 @@ wait nish>
 send man wm\n
 wait man: command not found
 wait nish>
-send echo bo-nodisk\n
+send niecho bo-nodisk\n
 wait bo-nodisk
 wait nish>
 send exit\n
@@ -2723,7 +2723,7 @@ send nils /usr/share/man\n
 wait man.md
 wait wm.md
 wait nish>
-send echo bo-done\n
+send niecho bo-done\n
 wait bo-done
 wait nish>
 send exit\n
@@ -2779,7 +2779,7 @@ wait nish>
 send dmesg\n
 wait gfx: fb flush
 wait nish>
-send echo bp-done\n
+send niecho bp-done\n
 wait bp-done
 wait nish>
 send exit\n
@@ -2808,7 +2808,7 @@ wait nish>
 send /test/stattest\n
 wait stattest ok
 wait nish>
-send echo bq-nodisk\n
+send niecho bq-nodisk\n
 wait bq-nodisk
 wait nish>
 send exit\n
@@ -2820,7 +2820,7 @@ send /test/stattest\n
 wait stattest fat ok
 wait stattest ok
 wait nish>
-send echo bq-done\n
+send niecho bq-done\n
 wait bq-done
 wait nish>
 send exit\n
@@ -2895,7 +2895,7 @@ send cd ../..\n
 wait nish>
 send pwd\n
 wait nish>
-send echo br-done\n
+send niecho br-done\n
 wait br-done
 wait nish>
 send exit\n
@@ -2950,7 +2950,7 @@ send /test/nap 1 &\n
 wait started
 wait nish>
 sleep 2
-send echo bs-bg-check\n
+send niecho bs-bg-check\n
 wait bs-bg-check
 wait done status=0
 wait nish>
@@ -2994,7 +2994,7 @@ send jobs\n
 wait /sbin/clock
 wait /sbin/vtcon
 wait nish>
-send echo bs-done\n
+send niecho bs-done\n
 wait bs-done
 wait nish>
 send exit\n
@@ -3032,7 +3032,7 @@ wait nish>
 send man nish\n
 wait KosabaOS shell
 wait nish>
-send echo bs-man-done\n
+send niecho bs-man-done\n
 wait bs-man-done
 wait nish>
 send exit\n
@@ -3047,7 +3047,7 @@ wait nish>
 send cat hello.txt | wc\n
 wait 82
 wait nish>
-send echo bs-catwc-done\n
+send niecho bs-catwc-done\n
 wait bs-catwc-done
 wait nish>
 send exit\n
