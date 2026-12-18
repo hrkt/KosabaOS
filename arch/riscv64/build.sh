@@ -317,6 +317,16 @@ case "$KOSABAOS_VERSION" in
 esac
 echo "build: KOSABAOS_VERSION=$KOSABAOS_VERSION"
 
+# カーネル版の数値成分。kfs の互換判定 (カーネル版 x fs 版の
+# 組み合わせ表、doc/kosaba-fs-design.md) が使う。数字でない
+# 版 (unknown 等) は 0.0.0 として渡し、表に当たらず弾かれる
+KOSABA_KERNEL_MAJOR=$(echo "$KOSABAOS_VERSION" | cut -d. -f1)
+KOSABA_KERNEL_MINOR=$(echo "$KOSABAOS_VERSION" | cut -d. -f2)
+KOSABA_KERNEL_PATCH=$(echo "$KOSABAOS_VERSION" | cut -d. -f3 | cut -d- -f1)
+for v in KOSABA_KERNEL_MAJOR KOSABA_KERNEL_MINOR KOSABA_KERNEL_PATCH; do
+    eval "case \"\$$v\" in *[!0-9]*|\"\") $v=0 ;; esac"
+done
+
 # PID の上限。既定値は BSD 系 (OpenBSD / FreeBSD の
 # PID_MAX) と同じ 99999 で、環境変数 KOSABA_PID_MAX で
 # ビルド時に変えられる (上限で一周して空き番号を
@@ -338,7 +348,7 @@ if [ "$KOSABA_PID_MAX" -lt 32 ]; then
 fi
 echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c vfs.c kfs.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes

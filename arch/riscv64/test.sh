@@ -2606,20 +2606,17 @@ check_order "$out" "hello.txt" "bin/" "sbin/" "test/" \
 report "BN program layout (/bin /sbin /test)" $rc
 
 
-echo "== scenario BO: rootfs stage 1 (mount table + LFN + man) =="
-# rootfs 段1 (doc/rootfs-design.md 5・6 節)。マウント表で
-# /usr が FAT 上の KOSABA/ を指し、LFN 読みで ls /usr/bin に
-# 小文字・拡張子なしの論理名が出て、長い名前と 8.3 別名の
-# 両方で開け・実行できること。検索は cwd → /bin →
-# /usr/bin → /mnt/sd で、ディスク側だけにある man が裸で打て、
-# 同名では RAM FS の /bin が勝つこと。KOSABA/ が無い
-# ramdisk では ls / に usr/ が見えて配下は失敗し、man は
-# 見つからないこと。rootfs イメージは段0の生成物
-# (make_rootfs.py) を virtio-blk で付ける。test.sh 全体を
-# rootfs 付きで回す形は段2の範囲
+echo "== scenario BO: kfs stage 0 (VFS + readonly /usr) =="
+# kfs 段0 (doc/kosaba-fs-design.md)。/usr は FAT 上の
+# KOSABA.IMG (kfs 1.0) を読み専用で付け、ls / man /
+# コマンド実行が従来どおり動くこと。名前は大文字小文字を
+# 区別し、別名 (.ELF) は無い。/usr への書き込み・削除は
+# 失敗し、マウント中の KOSABA.IMG 自身も消せないこと。
+# ディスクが無い ramdisk では ls / に usr/ が見えて配下は
+# 失敗し、man は見つからないこと
 if ! python3 make_rootfs.py > test-bo-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bo-rootfs.log)"
-    report "BO rootfs stage 1 (mount + LFN + man)" 1
+    report "BO kfs stage 0 (VFS + readonly /usr)" 1
 else
 cp rootfs.img test-rootfs.img
 drive test-bo1.log 30 <<'EOF'
@@ -2643,6 +2640,7 @@ send exit\n
 wait [kernel] back from user program
 EOF
 drive test-bo2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait [kfs] /usr mounted (kfs 1.0, readonly
 wait nish>
 send nils /\n
 wait usr/
@@ -2670,19 +2668,17 @@ wait nish>
 send man nosuchpage\n
 wait man: no manual entry for nosuchpage
 wait nish>
-send write /usr/share/man/oldpage.txt old-txt-page\n
-wait wrote /usr/share/man/oldpage.txt
-wait nish>
-send man oldpage\n
-wait old-txt-page
+send nicat /usr/VERSION.TXT\n
+wait kfs-version: 1.0
 wait nish>
 send nicat /usr/share/man/WM.MD\n
-wait wm - window manager
+wait nicat: no such file
 wait nish>
-send nicat /mnt/sd/KOSABA/share/man/wm.md\n
-wait wm - window manager
+send nils /mnt/sd\n
+wait ETC/
+wait KOSABA.IMG
 wait nish>
-send /usr/bin/WM.ELF once\n
+send /usr/bin/wm once\n
 wait wm: desktop drawn
 wait nish>
 send /usr/test/redirtest\n
@@ -2705,23 +2701,25 @@ send rm /usr\n
 wait rm: cannot remove
 wait nish>
 send write /usr/bin/uname not-an-elf\n
-wait wrote /usr/bin/uname
-wait nish>
-send uname\n
-wait KosabaOS
+wait write: cannot create
 wait nish>
 send /usr/bin/uname\n
-wait cannot start
+wait KosabaOS
 wait nish>
 send rm /usr/share/man/fnv.md\n
-wait removed /usr/share/man/fnv.md
+wait rm: cannot remove
 wait nish>
-send nicat /usr/share/man/FNV.MD\n
-wait nicat: no such file
+send nicat /usr/share/man/fnv.md\n
+wait fnv - FNV-1a-64
 wait nish>
-send nils /usr/share/man\n
-wait man.md
-wait wm.md
+send rm /mnt/sd/KOSABA.IMG\n
+wait rm: cannot remove
+wait nish>
+send write /mnt/sd/kosaba.img x\n
+wait write: cannot create
+wait nish>
+send man wm\n
+wait wm - window manager
 wait nish>
 send niecho bo-done\n
 wait bo-done
@@ -2735,20 +2733,15 @@ rc=0
 check_order "$out1" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" "usr/" \
     "nils: no such directory" "man: command not found" \
     "bo-nodisk" "[kernel] back from user program" || rc=1
-# wm ページの見出しは man / 別名 cat / /mnt/sd 経由 cat の 3 回
-[ "$(echo "$out2" | grep -c "wm - window manager")" -eq 3 ] || rc=1
-# ls の fnv.md 行は削除前の 1 回だけ
-# (削除後の ls には出ない。LFN 項も一緒に消える)
-[ "$(echo "$out2" | grep -c "^  fnv.md$")" -eq 1 ] || rc=1
-check_order "$out2" "usr/" "MANIFEST.TXT" "bin/" "man*" \
-    "wm*" "wm - window manager" \
-    "man: no manual entry for nosuchpage" "old-txt-page" \
-    "wm: desktop drawn" "redir-out" "/usr/bin" \
-    "mkdir: cannot create" "rm: cannot remove" \
-    "wrote /usr/bin/uname" "KosabaOS" "cannot start" \
-    "removed /usr/share/man/fnv.md" "nicat: no such file" \
+check_order "$out2" "[kfs] /usr mounted (kfs 1.0, readonly" \
+    "usr/" "MANIFEST.TXT" "bin/" "man*" "wm*" \
+    "wm - window manager" \
+    "man: no manual entry for nosuchpage" "kfs-version: 1.0" \
+    "nicat: no such file" "wm: desktop drawn" "redir-out" \
+    "/usr/bin" "mkdir: cannot create" "rm: cannot remove" \
+    "write: cannot create" "KosabaOS" \
     "bo-done" "[kernel] back from user program" || rc=1
-report "BO rootfs stage 1 (mount + LFN + man)" $rc
+report "BO kfs stage 0 (VFS + readonly /usr)" $rc
 fi
 
 echo "== scenario BP: paint (mouse input + fb_claim) =="
@@ -2797,7 +2790,7 @@ echo "== scenario BQ: stat syscalls (fstat/stat) =="
 # stat 系 syscall (64 / 65、doc/stat-design.md 段1)。
 # stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
 # flags・位置不変・書き込み中 FAT の大きさの差を確かめ、
-# rootfs 付きでは FAT の時刻と /usr と /mnt/sd の同一性も見る
+# rootfs 付きでは kfs の実モード・uid/gid・inode も見る
 if ! python3 make_rootfs.py > test-bq-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bq-rootfs.log)"
     report "BQ stat syscalls (fstat/stat)" 1
@@ -2817,7 +2810,7 @@ EOF
 drive test-bq2.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
 wait nish>
 send /test/stattest\n
-wait stattest fat ok
+wait stattest rootfs ok
 wait stattest ok
 wait nish>
 send niecho bq-done\n
@@ -2829,10 +2822,10 @@ EOF
 out=$(strip_ticks < test-bq1.log; strip_ticks < test-bq2.log)
 rc=0
 [ "$(echo "$out" | grep -c "stattest ok")" -eq 2 ] || rc=1
-[ "$(echo "$out" | grep -c "stattest fat ok")" -eq 1 ] || rc=1
+[ "$(echo "$out" | grep -c "stattest rootfs ok")" -eq 1 ] || rc=1
 case "$out" in *"stattest FAIL"*) echo "  unexpected: stattest FAIL"; rc=1 ;; esac
 check_order "$out" "stattest ok" "bq-nodisk" \
-    "stattest fat ok" "bq-done" \
+    "stattest rootfs ok" "bq-done" \
     "[kernel] back from user program" || rc=1
 report "BQ stat syscalls (fstat/stat)" $rc
 fi

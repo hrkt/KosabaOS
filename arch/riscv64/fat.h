@@ -146,4 +146,16 @@ int fat_mkdir(const char *path);
  * fat_unlink と同じ。成功 0、失敗 -1 */
 int fat_rmdir(const char *path);
 
+/* FAT 上のファイルを仮想 blkdev として開く (kfs 段0、
+ * doc/kosaba-fs-design.md 案 A)。クラスタ鎖の変換表を
+ * マウント時に作るので、読み書きは表引きとセクタ入出力
+ * だけになる。大きさはファイルの大きさ固定で、書き込みは
+ * その範囲内だけ (外側 FAT の目録と鎖は書き換えない)。
+ * 戻り値: 0 = 開けた、1 = ファイルが無い (メディア無し
+ * 含む)、-1 = あるが使えない (鎖が切れている等)。
+ * 同時に開けるのは 1 本だけ (KOSABA.IMG 用) */
+struct blkdev;
+int fat_image_blkdev(const char *path, struct blkdev **out,
+                     uint64_t *size_out);
+
 #endif

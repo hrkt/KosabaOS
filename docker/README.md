@@ -34,7 +34,8 @@ Ctrl-A c で QEMU モニタへ切り替わる。
 ## ディスク (/mnt/sd) と永続化
 
 `/mnt/sd` は virtio-blk の FAT イメージで、同梱の
-rootfs.img が SD 役を兼ねる (`/usr` と man ページは
+rootfs.img が SD 役を兼ねる (`/usr` は FAT 上の
+KOSABA.IMG、kfs 読み専用。man ページは
 この中にある)。初回起動時に `/data/sd.img` へ複製され、
 以後はそちらが使われる。
 

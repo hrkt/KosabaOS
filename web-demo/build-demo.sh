@@ -132,7 +132,7 @@ KERNEL_BIN="$ARCH/kernel.bin"
 ls -l "$KERNEL_BIN"
 
 # --- 3. rootfs.img を作る ---
-# /usr (FAT 基点 KOSABA) と man はディスク側にあるので、
+# /usr (FAT 上の KOSABA.IMG、kfs 読み専用) と man はディスク側にあるので、
 # デモにも rootfs.img を載せて virtio-blk の SD 役にする。
 # 成果物は virt ビルド直後の姿で読む必要があるため、
 # カーネルビルドの直後にここで生成する

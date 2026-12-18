@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""rootfs ツリーと rootfs.img を作る (doc/rootfs-design.md 段0)。
+"""rootfs イメージを作る (doc/rootfs-design.md、kfs 段0)。
 
 配置の正本は rootfs-manifest.txt。ビルド済みの成果物
 (arch/riscv64/ 直下の *.elf 等) を読み、次を作る:
 
-  rootfs/KOSABA/...   配置済みツリー (論理名のまま。
-                      実機カードへのファイル同期の元になる)
+  rootfs/KOSABA.IMG   kfs イメージ (中身が /usr になる。
+                      形式バージョンは make_kfs.py の
+                      KFS_VERSION_MAJOR / MINOR)
+  rootfs/ETC/         設定の置き場 (/etc の基点)
   rootfs.img          FAT32 イメージ (virtio-blk・デモ・
-                      空カードへの初期投入用)。論理名は
-                      LFN、8.3 別名は決定的に割り当て、
-                      実行可能なものは別名が .ELF になる
+                      空カードへの初期投入用)。中身は
+                      KOSABA.IMG と ETC/ だけ
 
-ツリーとイメージの両方に KOSABA/VERSION.TXT と
-KOSABA/MANIFEST.TXT が入る。MANIFEST は論理配置・別名・
-大きさ・SHA-256・FNV-1a-64 の一覧で、自分自身は含めない
-(自分のハッシュは書けないため)。
+kfs の中には VERSION.TXT と MANIFEST.TXT が入る。
+MANIFEST は論理配置・モード・大きさ・SHA-256・
+FNV-1a-64 の一覧で、自分自身は含めない。
 
 生成は決定的: 同じ成果物からは同じバイト列のイメージに
-なる。生成直後に check_sd_image.py 相当の独立検証を
-回し、全ファイルのバイト一致まで見る (--no-check で省略)。
+なる。生成直後に内側 (make_kfs の検証) と外側
+(check_sd_image.py) の独立検証を回し、全ファイルの
+バイト一致まで見る (--no-check で省略)。
 
 使い方:
   ./build.sh で成果物を作ってから
@@ -34,11 +35,12 @@ import shutil
 import subprocess
 import sys
 
+import make_kfs
 import make_sd_image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST = os.path.join(HERE, "rootfs-manifest.txt")
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 1 = FAT KOSABA/、2 = kfs KOSABA.IMG
 # fs.c の hello.txt と同じ本文 (段0では複製の姿をそろえる)
 HELLO = (b"Hello from the KosabaOS RAM filesystem.\n"
          b"This file lives only in memory (for now).\n")
@@ -123,48 +125,6 @@ def collect(rows):
     return files
 
 
-def alias_paths(files):
-    """論理配置から物理配置 (KOSABA/ 配下の別名) を決める。
-
-    イメージ生成側 (make_sd_image) と同じ割り当て規則・
-    同じ順序 (ディレクトリごとに名前順) で別名を引く。
-    MANIFEST.TXT に書く別名とイメージ内の別名がずれない
-    ことが大事。VERSION.TXT / MANIFEST.TXT も同じ土俵で
-    割り当てる。
-    """
-    # 木を作る: 節は [実行可能か, 子の辞書]
-    tree = [False, {}]
-
-    def add(path, executable):
-        node = tree
-        for part in path.split("/"):
-            node = node[1].setdefault(part, [False, {}])
-        node[0] = executable
-
-    for logical, _, executable in files:
-        add("KOSABA/" + logical, executable)
-    add("KOSABA/VERSION.TXT", False)
-    add("KOSABA/MANIFEST.TXT", False)
-    # 空でも作るディレクトリ (man ページの置き場)
-    add("KOSABA/share/man", False)
-
-    alias_of = {}
-
-    def walk(node, logical_dir, alias_dir):
-        taken = set()
-        for name in sorted(node[1]):
-            child = node[1][name]
-            alias = make_sd_image.alias_display(
-                make_sd_image.make_alias(name, child[0], taken))
-            child_logical = (logical_dir + "/" + name).strip("/")
-            child_alias = (alias_dir + "/" + alias).strip("/")
-            alias_of[child_logical] = child_alias
-            walk(child, child_logical, child_alias)
-
-    walk(tree, "", "")
-    return alias_of
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--board", default="virt",
@@ -182,7 +142,6 @@ def main():
     args = ap.parse_args()
 
     files = collect(read_manifest(args.board))
-    alias_of = alias_paths(files)
 
     # 番号はリポジトリ直下の VERSION が正本。カーネルと
     # rootfs が同じ番号を名乗ることで、対応が目で分かる。
@@ -210,46 +169,53 @@ def main():
     if not build_number.isdigit():
         build_number = "unknown"
     version = ("rootfs-format: %d\n"
+               "kfs-version: %d.%d\n"
                "version: %s\n"
                "build: %s\n"
                "kernel: %s\n"
                "board: %s\n"
-               % (FORMAT_VERSION, number, build_number,
+               % (FORMAT_VERSION, make_kfs.KFS_VERSION_MAJOR,
+                  make_kfs.KFS_VERSION_MINOR, number, build_number,
                   args.kernel_version, args.board)
                ).encode()
     listed = files + [("VERSION.TXT", version, False)]
-    lines = ["# KosabaOS rootfs MANIFEST (format %d)" % FORMAT_VERSION,
-             "# logical alias size sha256 fnv1a64"]
-    for logical, data, _ in sorted(listed):
-        lines.append("%s %s %d %s %s" % (
-            logical, alias_of["KOSABA/" + logical], len(data),
+    lines = ["# KosabaOS rootfs MANIFEST (format %d, kfs %d.%d)"
+             % (FORMAT_VERSION, make_kfs.KFS_VERSION_MAJOR,
+                make_kfs.KFS_VERSION_MINOR),
+             "# logical mode size sha256 fnv1a64"]
+    for logical, data, executable in sorted(listed):
+        lines.append("%s %04o %d %s %s" % (
+            logical, 0o755 if executable else 0o644, len(data),
             hashlib.sha256(data).hexdigest(), fnv1a64(data)))
     manifest = ("\n".join(lines) + "\n").encode()
     all_files = listed + [("MANIFEST.TXT", manifest, False)]
 
-    # ツリー (論理名のまま。実機カードへの同期の元)
+    # 内側: kfs イメージ。実行可能なものは 0755、それ以外は
+    # 0644、所有者は root (0)。share/man は空でも作る
+    kfs_files = [(logical, data, 0o755 if executable else 0o644)
+                 for logical, data, executable in all_files]
+    kfs_files.append(("share/man", None, 0o755))
+    kfs_img = make_kfs.build_image(kfs_files)
+
+    # 同期用ツリー: 実機カードへは KOSABA.IMG と ETC/ を置く
     tree_dir = os.path.join(args.out_dir, "rootfs")
     if os.path.isdir(tree_dir):
         shutil.rmtree(tree_dir)
-    for logical, data, _ in all_files:
-        path = os.path.join(tree_dir, "KOSABA", logical)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(data)
-    os.makedirs(os.path.join(tree_dir, "KOSABA", "share", "man"),
-                exist_ok=True)
-    # 設定の置き場 ETC/ (/etc の基点、doc/namespace-design.md)。
-    # 設定は配布物ではないので MANIFEST の対象外で、空の
-    # ディレクトリだけ用意する (無いと目印ファイルの書き込みが
-    # 親不在で失敗するため)
     os.makedirs(os.path.join(tree_dir, "ETC"), exist_ok=True)
+    kfs_path = os.path.join(tree_dir, "KOSABA.IMG")
+    with open(kfs_path, "wb") as f:
+        f.write(kfs_img)
 
-    # イメージ (LFN = 論理名、別名は alias_of と同じ割り当て)
-    entries = [("KOSABA/share/man", None, False),
-               ("ETC", None, False)]
-    entries += [("KOSABA/" + logical, data, executable)
-                for logical, data, executable in all_files]
-    total = args.size_mib * 1024 * 1024 // make_sd_image.SECTOR
+    # 外側: FAT32。KOSABA.IMG が入りきらない指定サイズなら
+    # 広げる (デモや Docker の生成経路が中身の増減で
+    # 壊れないように)
+    size_mib = args.size_mib
+    need_mib = (len(kfs_img) + 2 * 1024 * 1024) // (1024 * 1024) + 1
+    if size_mib < need_mib:
+        size_mib = need_mib
+    entries = [("ETC", None, False),
+               ("KOSABA.IMG", kfs_img, False)]
+    total = size_mib * 1024 * 1024 // make_sd_image.SECTOR
     img = make_sd_image.build_tree(entries, total)
     img_path = os.path.join(args.out_dir, "rootfs.img")
     with open(img_path, "wb") as f:
@@ -258,23 +224,24 @@ def main():
     print("rootfs: %d ファイル、合計 %d バイト" % (len(all_files),
                                                   total_bytes))
     print("wrote", tree_dir)
+    print("wrote", kfs_path, "(kfs %d.%d、%d バイト)"
+          % (make_kfs.KFS_VERSION_MAJOR, make_kfs.KFS_VERSION_MINOR,
+             len(kfs_img)))
     print("wrote", img_path, "(%d バイト)" % len(img))
 
     if not args.no_check:
-        # 独立検証: イメージを読み直して全ファイルの
-        # バイト一致と LFN/別名の対を見る
+        # 内側の独立検証: 全ファイルのバイト一致まで
+        make_kfs.verify_image(kfs_img, kfs_files)
+        # 外側の独立検証: KOSABA.IMG のバイト一致
         cmd = [sys.executable,
-               os.path.join(HERE, "check_sd_image.py"), img_path]
-        for logical, _, _ in all_files:
-            host = os.path.join(tree_dir, "KOSABA", logical)
-            cmd += ["--file", "KOSABA/" + logical + "=" + host]
+               os.path.join(HERE, "check_sd_image.py"), img_path,
+               "--file", "KOSABA.IMG=" + kfs_path]
         r = subprocess.run(cmd, capture_output=True, text=True)
         sys.stdout.write(r.stdout)
         sys.stderr.write(r.stderr)
         if r.returncode != 0:
             raise SystemExit("check_sd_image.py が失敗した")
-        print("rootfs: 独立検証 OK")
-
+        print("rootfs: 独立検証 OK (kfs + FAT)")
 
 if __name__ == "__main__":
     main()
