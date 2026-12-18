@@ -7,7 +7,7 @@
 # optional:iwac 組の成果物を iwac-materials/ 配下へ置く:
 #
 #   iwac-materials/iwac.elf   KosabaOS 上で動く iwac 本体
-#   iwac-materials/wc.elf     OpenBSD wc の移植 (examples/wc.c)
+#   iwac-materials/wc.elf     OpenBSD wc の移植 (userland/ports/wc/wc.c)
 #   iwac-materials/cat.elf    OpenBSD cat の移植
 #   iwac-materials/head.elf   OpenBSD head の移植
 #   iwac-materials/tail.elf   OpenBSD tail の移植
@@ -21,7 +21,8 @@
 #   iwac-materials/ktime.elf  実時間を測る自前実装
 #                             (time の別名も同じ実体を置く)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
-#   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
+#   iwac-materials/examples/  hello 系のサンプル
+#   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
 #
 # IwaC の取得と固定:
@@ -43,7 +44,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-dd145faed1bc28e7d11d8173630cbdb4c240665c}
+IWAC_REV=${IWAC_REV:-d74c13b5abf6357c0181f49317afbafe42d82879}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -79,12 +80,16 @@ else
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
-    "$OUT/examples/echo" "$OUT/examples/tee" "$OUT/examples/tr" \
-    "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
-    "$OUT/examples/false" "$OUT/examples/fgrep" \
-    "$OUT/examples/od" "$OUT/examples/kod" \
-    "$OUT/examples/kill" "$OUT/examples/ktime" \
+mkdir -p "$OUT/libc/sys" "$OUT/examples" \
+    "$OUT/userland/ports/wc" "$OUT/userland/ports/cat" \
+    "$OUT/userland/ports/head" "$OUT/userland/ports/tail" \
+    "$OUT/userland/ports/ls" "$OUT/userland/ports/echo" \
+    "$OUT/userland/ports/tee" "$OUT/userland/ports/tr" \
+    "$OUT/userland/ports/cut" "$OUT/userland/ports/uniq" \
+    "$OUT/userland/ports/true" "$OUT/userland/ports/false" \
+    "$OUT/userland/ports/od" "$OUT/userland/ports/kill" \
+    "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
+    "$OUT/userland/own/ktime" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -92,24 +97,24 @@ cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 # レシピは各ソース冒頭のビルド例と IwaC test.sh の
 # KosabaOS 向け ELF 生成に合わせる
 LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
-(cd "$SRC" && "$IWAC" -I libc examples/wc.c $LIBC_COMMON \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON \
     > "$OUT/wc.elf")
-(cd "$SRC" && "$IWAC" -I libc examples/cat.c $LIBC_COMMON \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/cat/cat.c $LIBC_COMMON \
     > "$OUT/cat.elf")
-(cd "$SRC" && "$IWAC" -I libc examples/head.c \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/head/head.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c libc/getopt.c \
     libc/malloc.c \
     libc/kosaba_io.c \
     > "$OUT/head.elf")
-(cd "$SRC" && "$IWAC" -I libc examples/tail/tail.c \
-    examples/tail/forward.c examples/tail/reverse.c \
-    examples/tail/read.c examples/tail/misc.c \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/tail/tail.c \
+    userland/ports/tail/forward.c userland/ports/tail/reverse.c \
+    userland/ports/tail/read.c userland/ports/tail/misc.c \
     $LIBC_COMMON > "$OUT/tail.elf")
-# ls は examples/ls/README.md のレシピどおり
-(cd "$SRC" && "$IWAC" -I libc -I examples/ls \
-    examples/ls/ls.c examples/ls/print.c \
-    examples/ls/cmp.c examples/ls/util.c \
+# ls は userland/ports/ls/README.md のレシピどおり
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/ls \
+    userland/ports/ls/ls.c userland/ports/ls/print.c \
+    userland/ports/ls/cmp.c userland/ports/ls/util.c \
     $LIBC_COMMON libc/dirent.c libc/fts.c \
     libc/util.c libc/time.c > "$OUT/ls.elf")
 # 小物 (echo/tee/tr/cut/uniq/true/false) は各 README の
@@ -120,31 +125,31 @@ for tool in echo tee cut uniq true false; do
     # (libc 0.5.0 で signal が本物になった)
     extra=""
     if [ "$tool" = "tee" ]; then extra="libc/signal.c"; fi
-    (cd "$SRC" && "$IWAC" -I libc -I "examples/$tool" \
-        "examples/$tool/$tool.c" $extra $LIBC_KOMONO > "$OUT/$tool.elf")
+    (cd "$SRC" && "$IWAC" -I libc -I "userland/ports/$tool" \
+        "userland/ports/$tool/$tool.c" $extra $LIBC_KOMONO > "$OUT/$tool.elf")
 done
-(cd "$SRC" && "$IWAC" -I libc -I examples/tr \
-    examples/tr/tr.c examples/tr/str.c \
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/tr \
+    userland/ports/tr/tr.c userland/ports/tr/str.c \
     $LIBC_KOMONO > "$OUT/tr.elf")
-# fgrep は自前実装 (examples/fgrep/README.md のレシピどおり)
-(cd "$SRC" && "$IWAC" -I libc examples/fgrep/fgrep.c \
+# fgrep は自前実装 (userland/own/fgrep/README.md のレシピどおり)
+(cd "$SRC" && "$IWAC" -I libc userland/own/fgrep/fgrep.c \
     $LIBC_KOMONO > "$OUT/fgrep.elf")
 # od は OpenBSD hexdump 一式の移植。argv[0] が od で終わる
 # 名前で起動すると od の書式になるので、配置名は od。
-# レシピは examples/od/README.md の形
-(cd "$SRC" && "$IWAC" -I libc -I examples/od \
-    examples/od/hexdump.c examples/od/conv.c \
-    examples/od/display.c examples/od/hexsyntax.c \
-    examples/od/odsyntax.c examples/od/parse.c \
+# レシピは userland/ports/od/README.md の形
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/od \
+    userland/ports/od/hexdump.c userland/ports/od/conv.c \
+    userland/ports/od/display.c userland/ports/od/hexsyntax.c \
+    userland/ports/od/odsyntax.c userland/ports/od/parse.c \
     libc/strdup.c $LIBC_KOMONO > "$OUT/od.elf")
 # kod は自前実装のバイト列ダンプ (od の自作版)
-(cd "$SRC" && "$IWAC" -I libc examples/kod/kod.c \
+(cd "$SRC" && "$IWAC" -I libc userland/own/kod/kod.c \
     $LIBC_KOMONO > "$OUT/kod.elf")
 # kill は OpenBSD bin/kill の移植。対象は PID で、
 # 素の kill はこの外部版が解決される (Nish 内蔵は nikill)。
-# レシピは examples/kill/README.md の形 (signal.c を含む)
-(cd "$SRC" && "$IWAC" -I libc -I examples/kill \
-    examples/kill/kill.c \
+# レシピは userland/ports/kill/README.md の形 (signal.c を含む)
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/kill \
+    userland/ports/kill/kill.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c \
     libc/getopt.c libc/locale.c libc/stat.c \
@@ -152,8 +157,8 @@ done
     libc/kosaba_io.c > "$OUT/kill.elf")
 # ktime は自前実装の time 相当。time の別名は生成時に
 # 同じ実体をもう1つ置く (symlink が無い間の段0)。
-# レシピは examples/ktime/README.md の形 (time.c を含む)
-(cd "$SRC" && "$IWAC" -I libc examples/ktime/ktime.c \
+# レシピは userland/own/ktime/README.md の形 (time.c を含む)
+(cd "$SRC" && "$IWAC" -I libc userland/own/ktime/ktime.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
     libc/err.c libc/getopt.c libc/locale.c \
@@ -170,27 +175,31 @@ echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/
 cp "$SRC"/libc/*.c "$SRC"/libc/*.h "$OUT/libc/"
 cp "$SRC"/libc/sys/*.h "$OUT/libc/sys/"
 cp "$SRC/examples/hello-libc.c" "$SRC/examples/hello-kosaba.c" \
-   "$SRC/examples/wc.c" "$SRC/examples/cat.c" \
-   "$SRC/examples/head.c" "$OUT/examples/"
-cp "$SRC"/examples/tail/*.c "$SRC"/examples/tail/*.h \
-   "$SRC/examples/tail/README.md" "$OUT/examples/tail/"
-cp "$SRC"/examples/ls/*.c "$SRC"/examples/ls/*.h \
-   "$SRC/examples/ls/README.md" "$OUT/examples/ls/"
-for tool in echo tee tr cut uniq true false; do
-    cp "$SRC/examples/$tool"/*.c "$SRC/examples/$tool/README.md" \
-       "$OUT/examples/$tool/"
+   "$OUT/examples/"
+for tool in wc cat head; do
+    cp "$SRC/userland/ports/$tool/$tool.c" \
+       "$SRC/userland/ports/$tool/README.md" \
+       "$OUT/userland/ports/$tool/"
 done
-cp "$SRC/examples/tr/extern.h" "$OUT/examples/tr/"
-cp "$SRC/examples/fgrep/fgrep.c" "$SRC/examples/fgrep/README.md" \
-   "$OUT/examples/fgrep/"
-cp "$SRC"/examples/od/*.c "$SRC"/examples/od/*.h \
-   "$SRC/examples/od/README.md" "$OUT/examples/od/"
-cp "$SRC/examples/kod/kod.c" "$SRC/examples/kod/README.md" \
-   "$OUT/examples/kod/"
-cp "$SRC/examples/kill/kill.c" "$SRC/examples/kill/README.md" \
-   "$OUT/examples/kill/"
-cp "$SRC/examples/ktime/ktime.c" "$SRC/examples/ktime/README.md" \
-   "$OUT/examples/ktime/"
+cp "$SRC"/userland/ports/tail/*.c "$SRC"/userland/ports/tail/*.h \
+   "$SRC/userland/ports/tail/README.md" "$OUT/userland/ports/tail/"
+cp "$SRC"/userland/ports/ls/*.c "$SRC"/userland/ports/ls/*.h \
+   "$SRC/userland/ports/ls/README.md" "$OUT/userland/ports/ls/"
+for tool in echo tee tr cut uniq true false; do
+    cp "$SRC/userland/ports/$tool"/*.c "$SRC/userland/ports/$tool/README.md" \
+       "$OUT/userland/ports/$tool/"
+done
+cp "$SRC/userland/ports/tr/extern.h" "$OUT/userland/ports/tr/"
+cp "$SRC/userland/own/fgrep/fgrep.c" "$SRC/userland/own/fgrep/README.md" \
+   "$OUT/userland/own/fgrep/"
+cp "$SRC"/userland/ports/od/*.c "$SRC"/userland/ports/od/*.h \
+   "$SRC/userland/ports/od/README.md" "$OUT/userland/ports/od/"
+cp "$SRC/userland/own/kod/kod.c" "$SRC/userland/own/kod/README.md" \
+   "$OUT/userland/own/kod/"
+cp "$SRC/userland/ports/kill/kill.c" "$SRC/userland/ports/kill/README.md" \
+   "$OUT/userland/ports/kill/"
+cp "$SRC/userland/own/ktime/ktime.c" "$SRC/userland/own/ktime/README.md" \
+   "$OUT/userland/own/ktime/"
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
    "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
@@ -227,33 +236,33 @@ python3 - "$SRC" "$OUT/licenses" <<'PYEOF'
 import os, re, sys
 src, out = sys.argv[1], sys.argv[2]
 tools = {
-    'wc':   [('OpenBSD usr.bin/wc', ['examples/wc.c'])],
-    'cat':  [('OpenBSD bin/cat', ['examples/cat.c'])],
-    'head': [('OpenBSD usr.bin/head', ['examples/head.c'])],
+    'wc':   [('OpenBSD usr.bin/wc', ['userland/ports/wc/wc.c'])],
+    'cat':  [('OpenBSD bin/cat', ['userland/ports/cat/cat.c'])],
+    'head': [('OpenBSD usr.bin/head', ['userland/ports/head/head.c'])],
     'tail': [('OpenBSD usr.bin/tail',
-              ['examples/tail/tail.c', 'examples/tail/forward.c',
-               'examples/tail/reverse.c', 'examples/tail/read.c',
-               'examples/tail/misc.c', 'examples/tail/extern.h'])],
+              ['userland/ports/tail/tail.c', 'userland/ports/tail/forward.c',
+               'userland/ports/tail/reverse.c', 'userland/ports/tail/read.c',
+               'userland/ports/tail/misc.c', 'userland/ports/tail/extern.h'])],
     'ls':   [('OpenBSD bin/ls',
-              ['examples/ls/ls.c', 'examples/ls/print.c',
-               'examples/ls/cmp.c', 'examples/ls/util.c',
-               'examples/ls/ls.h', 'examples/ls/extern.h'])],
-    'echo': [('OpenBSD bin/echo', ['examples/echo/echo.c'])],
-    'tee':  [('OpenBSD usr.bin/tee', ['examples/tee/tee.c'])],
+              ['userland/ports/ls/ls.c', 'userland/ports/ls/print.c',
+               'userland/ports/ls/cmp.c', 'userland/ports/ls/util.c',
+               'userland/ports/ls/ls.h', 'userland/ports/ls/extern.h'])],
+    'echo': [('OpenBSD bin/echo', ['userland/ports/echo/echo.c'])],
+    'tee':  [('OpenBSD usr.bin/tee', ['userland/ports/tee/tee.c'])],
     'tr':   [('OpenBSD usr.bin/tr',
-              ['examples/tr/tr.c', 'examples/tr/str.c',
-               'examples/tr/extern.h'])],
-    'cut':  [('OpenBSD usr.bin/cut', ['examples/cut/cut.c'])],
-    'uniq': [('OpenBSD usr.bin/uniq', ['examples/uniq/uniq.c'])],
-    'true': [('OpenBSD usr.bin/true', ['examples/true/true.c'])],
+              ['userland/ports/tr/tr.c', 'userland/ports/tr/str.c',
+               'userland/ports/tr/extern.h'])],
+    'cut':  [('OpenBSD usr.bin/cut', ['userland/ports/cut/cut.c'])],
+    'uniq': [('OpenBSD usr.bin/uniq', ['userland/ports/uniq/uniq.c'])],
+    'true': [('OpenBSD usr.bin/true', ['userland/ports/true/true.c'])],
     'false': [('OpenBSD usr.bin/false',
-               ['examples/false/false.c'])],
-    'kill': [('OpenBSD bin/kill', ['examples/kill/kill.c'])],
+               ['userland/ports/false/false.c'])],
+    'kill': [('OpenBSD bin/kill', ['userland/ports/kill/kill.c'])],
     'od':   [('OpenBSD usr.bin/hexdump',
-              ['examples/od/hexdump.c', 'examples/od/conv.c',
-               'examples/od/display.c', 'examples/od/hexsyntax.c',
-               'examples/od/odsyntax.c', 'examples/od/parse.c',
-               'examples/od/hexdump.h'])],
+              ['userland/ports/od/hexdump.c', 'userland/ports/od/conv.c',
+               'userland/ports/od/display.c', 'userland/ports/od/hexsyntax.c',
+               'userland/ports/od/odsyntax.c', 'userland/ports/od/parse.c',
+               'userland/ports/od/hexdump.h'])],
 }
 for name, groups in tools.items():
     parts = []
@@ -291,7 +300,7 @@ cat > "$OUT/licenses/fgrep.txt" <<'FGREPEOF'
 fgrep (fixed-string search)
 
 fgrep は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
-examples/fgrep/fgrep.c として書かれた自前実装です。
+userland/own/fgrep/fgrep.c として書かれた自前実装です。
 POSIX の fgrep の範囲を目安にしていますが、既存の
 実装のコードは使っていません。
 FGREPEOF
@@ -301,7 +310,7 @@ cat > "$OUT/licenses/kod.txt" <<'KODEOF'
 kod (byte dump)
 
 kod は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
-examples/kod/kod.c として書かれた自前実装です。
+userland/own/kod/kod.c として書かれた自前実装です。
 POSIX の od の範囲を目安にしていますが、既存の
 実装のコードは使っていません。
 KODEOF
@@ -311,7 +320,7 @@ cat > "$OUT/licenses/ktime.txt" <<'KTIMEEOF'
 ktime / time (command timing)
 
 ktime は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
-examples/ktime/ktime.c として書かれた自前実装です。
+userland/own/ktime/ktime.c として書かれた自前実装です。
 POSIX の time の -p 形式に寄せていますが、既存の
 実装のコードは使っていません。/usr/bin/time は
 同じ実体を生成時に複製した別名です。
@@ -336,7 +345,7 @@ cat > "$OUT/NOTICE.md" <<EOF
 /usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
 uniq、true、false、od、kill は OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
-/usr/share/examples/ にあり、各ファイル冒頭の著作権表示と
+/usr/share/userland/ports/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
 tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
@@ -362,15 +371,15 @@ true と false は public domain です。
 ## fgrep と kod と ktime
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
-自前実装です。元ソースは /usr/share/examples/fgrep/、
+自前実装です。元ソースは /usr/share/userland/own/fgrep/、
 表記は /usr/share/licenses/fgrep.txt にあります。
 /usr/bin/kod はバイト列ダンプの自前実装です。元ソースは
-/usr/share/examples/kod/、表記は
+/usr/share/userland/own/kod/、表記は
 /usr/share/licenses/kod.txt にあります。
 /usr/bin/ktime はコマンドの実時間を測る自前実装です。
 /usr/bin/time は同じ実体を生成時に複製した別名で、
 本物の移植ではありません。元ソースは
-/usr/share/examples/ktime/、表記は
+/usr/share/userland/own/ktime/、表記は
 /usr/share/licenses/ktime.txt にあります。
 
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる

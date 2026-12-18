@@ -25,6 +25,13 @@
 
 ### 変更
 
+- IwaC を d74c13b へ追随。コマンド類が IwaC 側で
+  `examples/` から `userland/own/` (自前実装) と
+  `userland/ports/` (OpenBSD 移植) へ分かれたのに合わせ、
+  同梱ビルドのパス参照を更新し、ゲスト内の元ソースも
+  `/usr/share/userland/own/` と `/usr/share/userland/ports/`
+  へ分けて置く形にした (`examples/` は hello 系のみ)
+
 - `/usr` を FAT 上の `KOSABA/` から、FAT 上の
   イメージ `KOSABA.IMG` の中身 (独自ファイルシステム
   kfs 1.0) へ替えた。読み専用で、`/usr` への

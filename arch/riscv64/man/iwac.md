@@ -26,6 +26,6 @@ libc ソースを一緒に渡す。libc 一式は
 
 入っている版と出所は `/usr/share/doc/iwac/NOTICE.md` を参照。
 wc、cat、head、tail は OpenBSD ユーティリティの移植で、
-元ソースとライセンス表示は `/usr/share/examples/` にある。
+元ソースは `/usr/share/userland/` (移植は `ports/`、自前実装は `own/`)、ライセンス表示は `/usr/share/licenses/` にある。
 
 このコマンドは virt 向けの素材として入る場合だけ存在する。
