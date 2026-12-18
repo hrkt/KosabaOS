@@ -65,8 +65,9 @@ function send(cmd) {
 function sendRaw(text) {
   for (const ch of text) riscv.put_input(ch.charCodeAt(0));
 }
-function waitFor(text, from) {
-  return runUntil(() => out.slice(from || 0).includes(text), 60000);
+function waitFor(text, from, deadlineMs) {
+  return runUntil(() => out.slice(from || 0).includes(text),
+    deadlineMs || 60000);
 }
 
 const checks = [];
@@ -94,6 +95,11 @@ if (expected) {
 }
 check('host bridge present',
   out.includes('bridge: host bridge present'));
+check('boot ASCII logo',
+  out.includes('########  <o oooo ooooooooo   KosabaOS'));
+check('bundled tools line',
+  out.includes('echo/tee/tr/cut/uniq/true/false') &&
+  out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
 for (const name of ['hello.txt', 'bin/', 'sbin/',
@@ -110,7 +116,7 @@ for (const name of binNames) {
 }
 
 send('uname');
-const um = out.match(/KosabaOS [0-9][0-9A-Za-z.-]* \((?:[0-9a-f]{7}(?:-dirty)?|unknown)\)\r?\n/g);
+const um = out.match(/KosabaOS [0-9][0-9A-Za-z.+-]* \((?:[0-9a-f]{7}(?:-dirty)?|unknown)\)\r?\n/g);
 check('uname output', !!um && um.length >= 1,
   um && um[um.length - 1].trim());
 if (expected) {
@@ -127,7 +133,8 @@ if (materials.includes('fnv')) {
 send('nils /usr/bin');
 const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
-  usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*');
+  usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
+    'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -154,6 +161,13 @@ if (materials.includes('iwac')) {
   send('ls / | wc -l');
   check('ls / | wc -l',
     /\b9\b/.test(out));
+  const pipeMark = out.length;
+  send('ls | wc');
+  check('ls | wc without job done lines',
+    !out.slice(pipeMark).includes('job: done'));
+  send('echo hello | tr a-z A-Z');
+  check('echo hello | tr a-z A-Z',
+    out.slice(pipeMark).includes('HELLO'));
 }
 
 if (materials.includes('tako')) {
@@ -165,12 +179,16 @@ if (materials.includes('tako')) {
     out.includes('tako - 6502 emulator'));
   const takoMark = out.length;
   sendRaw('tako /usr/share/tako/basic.bin\r');
+  check('tako loaded', waitFor('tako: loaded', takoMark));
   check('tako BASIC memory prompt', waitFor('MEMORY SIZE?', takoMark));
   sendRaw('\r');
-  check('tako BASIC width prompt', waitFor('TERMINAL WIDTH?', takoMark));
+  // Wasm エミュレータ上では BASIC の入力受付まで時間がかかる
+  // (実測で幅プロンプトまで約80秒) ため長めに待つ
+  check('tako BASIC width prompt',
+    waitFor('TERMINAL WIDTH?', takoMark, 240000));
   sendRaw('\r');
   check('tako BASIC banner',
-    waitFor('OSI 6502 BASIC VERSION 1.0 REV 3.2', takoMark));
+    waitFor('OSI 6502 BASIC VERSION 1.0 REV 3.2', takoMark, 240000));
   sendRaw('PRINT 1+2\r');
   check('tako BASIC PRINT 1+2', waitFor(' 3 ', takoMark));
   sendRaw('10 INPUT "A=";A\r20 PRINT A*2\rRUN\r');
