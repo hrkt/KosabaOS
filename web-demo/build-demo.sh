@@ -95,7 +95,7 @@ echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
 
 # --- 1. 素材を用意する ---
 # IwaC 一式 (iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls/
-# echo/tee/tr/cut/uniq/true/false、
+# echo/tee/tr/cut/uniq/true/false と自前の fgrep、
 # libc) と tako + Microsoft BASIC はデモの目玉として常に
 # 入れる。取得と版の固定は build-iwac-materials.sh と
 # build-tako-materials.sh が担い、手元に無ければ公開

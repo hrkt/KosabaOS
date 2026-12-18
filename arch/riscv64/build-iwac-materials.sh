@@ -14,6 +14,7 @@
 #   iwac-materials/ls.elf     OpenBSD ls の移植
 #   iwac-materials/echo.elf   OpenBSD echo の移植 (ほか tee/tr/
 #                             cut/uniq/true/false)
+#   iwac-materials/fgrep.elf  固定文字列検索 (自前実装)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello-libc.c と BSD ツールの元ソース
 #   iwac-materials/NOTICE.md  出所・版・ライセンス表記
@@ -37,7 +38,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-715cd3f21b3d3a2380fe7562a82734bad650c2c1}
+IWAC_REV=${IWAC_REV:-204da25d2fea8e344cb7afb72e6bf9d4eca7eacc}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -76,7 +77,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT/libc/sys" "$OUT/examples/tail" "$OUT/examples/ls" \
     "$OUT/examples/echo" "$OUT/examples/tee" "$OUT/examples/tr" \
     "$OUT/examples/cut" "$OUT/examples/uniq" "$OUT/examples/true" \
-    "$OUT/examples/false" "$OUT/licenses" "$OUT/man"
+    "$OUT/examples/false" "$OUT/examples/fgrep" \
+    "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
 # --- BSD ツール (OpenBSD 移植) ---
@@ -112,7 +114,10 @@ done
 (cd "$SRC" && "$IWAC" -I libc -I examples/tr \
     examples/tr/tr.c examples/tr/str.c \
     $LIBC_KOMONO > "$OUT/tr.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false built"
+# fgrep は自前実装 (examples/fgrep/README.md のレシピどおり)
+(cd "$SRC" && "$IWAC" -I libc examples/fgrep/fgrep.c \
+    $LIBC_KOMONO > "$OUT/fgrep.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -134,9 +139,12 @@ for tool in echo tee tr cut uniq true false; do
        "$OUT/examples/$tool/"
 done
 cp "$SRC/examples/tr/extern.h" "$OUT/examples/tr/"
+cp "$SRC/examples/fgrep/fgrep.c" "$SRC/examples/fgrep/README.md" \
+   "$OUT/examples/fgrep/"
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
-   "$SRC/man/true.md" "$SRC/man/false.md" "$OUT/man/"
+   "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
+   "$OUT/man/"
 
 # --- BSD ツールのライセンス文 ---
 # バイナリ配布時の条件 (著作権表示とライセンス条件の
@@ -199,6 +207,16 @@ for name, groups in tools.items():
 print('iwac-materials: licenses written')
 PYEOF
 
+# fgrep は自前実装なので、ライセンス文はその旨を書く
+cat > "$OUT/licenses/fgrep.txt" <<'FGREPEOF'
+fgrep (fixed-string search)
+
+fgrep は IwaC リポジトリ (https://github.com/hrkt/IwaC) の
+examples/fgrep/fgrep.c として書かれた自前実装です。
+POSIX の fgrep の範囲を目安にしていますが、既存の
+実装のコードは使っていません。
+FGREPEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -237,6 +255,12 @@ true と false は public domain です。
 - uniq: OpenBSD usr.bin/uniq (uniq.c v1.33)
 - true: OpenBSD usr.bin/true (true.c v1.1、public domain)
 - false: OpenBSD usr.bin/false (false.c v1.1、public domain)
+
+## fgrep
+
+/usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
+自前実装です。元ソースは /usr/share/examples/fgrep/、
+表記は /usr/share/licenses/fgrep.txt にあります。
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

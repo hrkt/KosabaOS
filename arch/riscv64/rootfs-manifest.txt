@@ -100,7 +100,7 @@ share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
-# echo/tee/tr/cut/uniq/true/false)、
+# echo/tee/tr/cut/uniq/true/false と自前の fgrep)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
 # 領域向けのため対象は virt のみ。出所とライセンスは
@@ -118,6 +118,7 @@ bin/cut   iwac-materials/cut.elf exec optional:iwac virt
 bin/uniq  iwac-materials/uniq.elf exec optional:iwac virt
 bin/true  iwac-materials/true.elf exec optional:iwac virt
 bin/false iwac-materials/false.elf exec optional:iwac virt
+bin/fgrep iwac-materials/fgrep.elf exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
 share/man/echo.md iwac-materials/man/echo.md file optional:iwac virt
 share/man/tee.md iwac-materials/man/tee.md file optional:iwac virt
@@ -126,6 +127,7 @@ share/man/cut.md iwac-materials/man/cut.md file optional:iwac virt
 share/man/uniq.md iwac-materials/man/uniq.md file optional:iwac virt
 share/man/true.md iwac-materials/man/true.md file optional:iwac virt
 share/man/false.md iwac-materials/man/false.md file optional:iwac virt
+share/man/fgrep.md iwac-materials/man/fgrep.md file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
 share/examples/hello-kosaba.c iwac-materials/examples/hello-kosaba.c file optional:iwac virt
@@ -162,6 +164,8 @@ share/examples/true/true.c iwac-materials/examples/true/true.c file optional:iwa
 share/examples/true/README.md iwac-materials/examples/true/README.md file optional:iwac virt
 share/examples/false/false.c iwac-materials/examples/false/false.c file optional:iwac virt
 share/examples/false/README.md iwac-materials/examples/false/README.md file optional:iwac virt
+share/examples/fgrep/fgrep.c iwac-materials/examples/fgrep/fgrep.c file optional:iwac virt
+share/examples/fgrep/README.md iwac-materials/examples/fgrep/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
@@ -226,6 +230,7 @@ share/licenses/cut.txt iwac-materials/licenses/cut.txt file optional:iwac virt
 share/licenses/uniq.txt iwac-materials/licenses/uniq.txt file optional:iwac virt
 share/licenses/true.txt iwac-materials/licenses/true.txt file optional:iwac virt
 share/licenses/false.txt iwac-materials/licenses/false.txt file optional:iwac virt
+share/licenses/fgrep.txt iwac-materials/licenses/fgrep.txt file optional:iwac virt
 
 # --- tako 素材 (build-tako-materials.sh が用意する) ---
 # 6502 エミュレータ tako と Microsoft BASIC (msbasic) の

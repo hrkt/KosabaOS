@@ -109,6 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false') &&
+  out.includes('fgrep') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -144,7 +145,8 @@ send('nils /usr/bin');
 const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
-    'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*');
+    'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
+    'fgrep*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -178,6 +180,13 @@ if (materials.includes('iwac')) {
   send('echo hello | tr a-z A-Z');
   check('echo hello | tr a-z A-Z',
     out.slice(pipeMark).includes('HELLO'));
+  const fgrepMark = out.length;
+  send('ls /usr/bin | fgrep grep');
+  check('ls /usr/bin | fgrep grep',
+    out.slice(fgrepMark).includes('fgrep'));
+  send('man fgrep');
+  check('man fgrep page',
+    out.slice(fgrepMark).includes('fgrep -'));
 }
 
 if (materials.includes('tako')) {
