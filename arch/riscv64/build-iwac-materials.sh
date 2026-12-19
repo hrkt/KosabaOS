@@ -20,6 +20,8 @@
 #   iwac-materials/kill.elf   OpenBSD kill の移植
 #   iwac-materials/ktime.elf  実時間を測る自前実装
 #                             (time の別名も同じ実体を置く)
+#   iwac-materials/cp.elf     OpenBSD cp の移植 (ほか mv/rm/
+#                             mkdir/rmdir)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -44,7 +46,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-d74c13b5abf6357c0181f49317afbafe42d82879}
+IWAC_REV=${IWAC_REV:-6d5a1b95cd35589bb558aca2100dcaa47d3c596f}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -88,6 +90,9 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/ports/cut" "$OUT/userland/ports/uniq" \
     "$OUT/userland/ports/true" "$OUT/userland/ports/false" \
     "$OUT/userland/ports/od" "$OUT/userland/ports/kill" \
+    "$OUT/userland/ports/cp" "$OUT/userland/ports/mv" \
+    "$OUT/userland/ports/rm" "$OUT/userland/ports/mkdir" \
+    "$OUT/userland/ports/rmdir" \
     "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
     "$OUT/userland/own/ktime" \
     "$OUT/licenses" "$OUT/man"
@@ -164,7 +169,29 @@ done
     libc/err.c libc/getopt.c libc/locale.c \
     libc/stat.c libc/malloc.c libc/time.c \
     libc/kosaba_io.c > "$OUT/ktime.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime built"
+# cp/mv/rm/mkdir/rmdir は OpenBSD bin/ の移植。素の名前は
+# この外部版が解決される (Nish 内蔵は nirm/nimkdir/nirmdir)。
+# レシピは各 README の形 (libc/file.c を含む)。rename は
+# libc 側でコピー+unlink、ディレクトリは EXDEV 経由で
+# mv 内蔵の cp+rm 経路へ落ちる割り切り (libc 0.7.0)
+LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c"
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/cp \
+    userland/ports/cp/cp.c userland/ports/cp/utils.c \
+    $LIBC_FILE libc/dirent.c libc/fts.c > "$OUT/cp.elf")
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/mv \
+    userland/ports/mv/mv.c userland/ports/mv/cp.c \
+    userland/ports/mv/rm.c \
+    $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
+    > "$OUT/mv.elf")
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/rm \
+    userland/ports/rm/rm.c \
+    $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
+    > "$OUT/rm.elf")
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/mkdir \
+    userland/ports/mkdir/mkdir.c $LIBC_FILE > "$OUT/mkdir.elf")
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/rmdir \
+    userland/ports/rmdir/rmdir.c $LIBC_FILE > "$OUT/rmdir.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -200,11 +227,22 @@ cp "$SRC/userland/ports/kill/kill.c" "$SRC/userland/ports/kill/README.md" \
    "$OUT/userland/ports/kill/"
 cp "$SRC/userland/own/ktime/ktime.c" "$SRC/userland/own/ktime/README.md" \
    "$OUT/userland/own/ktime/"
+cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
+   "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
+cp "$SRC"/userland/ports/mv/*.c \
+   "$SRC/userland/ports/mv/README.md" "$OUT/userland/ports/mv/"
+for tool in rm mkdir rmdir; do
+    cp "$SRC/userland/ports/$tool/$tool.c" \
+       "$SRC/userland/ports/$tool/README.md" \
+       "$OUT/userland/ports/$tool/"
+done
 cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tr.md" "$SRC/man/cut.md" "$SRC/man/uniq.md" \
    "$SRC/man/true.md" "$SRC/man/false.md" "$SRC/man/fgrep.md" \
    "$SRC/man/od.md" "$SRC/man/kod.md" "$SRC/man/kill.md" \
-   "$SRC/man/ktime.md" \
+   "$SRC/man/ktime.md" "$SRC/man/cp.md" "$SRC/man/mv.md" \
+   "$SRC/man/rm.md" "$SRC/man/mkdir.md" "$SRC/man/rmdir.md" \
+   "$SRC/man/fileops.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -258,6 +296,15 @@ tools = {
     'false': [('OpenBSD usr.bin/false',
                ['userland/ports/false/false.c'])],
     'kill': [('OpenBSD bin/kill', ['userland/ports/kill/kill.c'])],
+    'cp':   [('OpenBSD bin/cp',
+              ['userland/ports/cp/cp.c', 'userland/ports/cp/utils.c',
+               'userland/ports/cp/extern.h'])],
+    'mv':   [('OpenBSD bin/mv',
+              ['userland/ports/mv/mv.c', 'userland/ports/mv/cp.c',
+               'userland/ports/mv/rm.c'])],
+    'rm':   [('OpenBSD bin/rm', ['userland/ports/rm/rm.c'])],
+    'mkdir': [('OpenBSD bin/mkdir', ['userland/ports/mkdir/mkdir.c'])],
+    'rmdir': [('OpenBSD bin/rmdir', ['userland/ports/rmdir/rmdir.c'])],
     'od':   [('OpenBSD usr.bin/hexdump',
               ['userland/ports/od/hexdump.c', 'userland/ports/od/conv.c',
                'userland/ports/od/display.c', 'userland/ports/od/hexsyntax.c',
@@ -343,13 +390,15 @@ cat > "$OUT/NOTICE.md" <<EOF
 ## BSD ツール
 
 /usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
-uniq、true、false、od、kill は OpenBSD のユーティリティを
+uniq、true、false、od、kill、cp、mv、rm、mkdir、rmdir は
+OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/userland/ports/ にあり、各ファイル冒頭の著作権表示と
 BSD 3 条項ライセンスをそのまま保持しています。ライセンス文の
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
 tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
-uniq.txt、true.txt、false.txt、od.txt、kill.txt) にも
+uniq.txt、true.txt、false.txt、od.txt、kill.txt、cp.txt、
+mv.txt、rm.txt、mkdir.txt、rmdir.txt) にも
 置いてあります。
 true と false は public domain です。
 
@@ -367,6 +416,11 @@ true と false は public domain です。
 - false: OpenBSD usr.bin/false (false.c v1.1、public domain)
 - od: OpenBSD usr.bin/hexdump (hexdump.c ほか)
 - kill: OpenBSD bin/kill (kill.c v1.15)
+- cp: OpenBSD bin/cp (cp.c v1.53、utils.c v1.50 ほか)
+- mv: OpenBSD bin/mv (mv.c v1.47、内蔵 cp.c v1.11、rm.c v1.11)
+- rm: OpenBSD bin/rm (rm.c v1.45)
+- mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
+- rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
 ## fgrep と kod と ktime
 
@@ -384,7 +438,8 @@ true と false は public domain です。
 
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
-(nils 等) は Nish 組み込みです。time は例外で、
+(nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
+time は例外で、
 ktime の別名として同じ実体を置いています。
 EOF
 echo "iwac-materials: done -> $OUT"

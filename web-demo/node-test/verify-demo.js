@@ -108,7 +108,7 @@ check('host bridge present',
 check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
-  out.includes('echo/tee/tr/cut/uniq/true/false/od/kill') &&
+  out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
   out.includes('fgrep/kod/ktime/time') &&
   out.includes('tako + Microsoft BASIC'));
 
@@ -146,7 +146,8 @@ const usrBinNames = ['man*', 'wm*'];
 if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
-    'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*');
+    'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
+    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -224,6 +225,29 @@ if (materials.includes('iwac')) {
   send('man time');
   check('man time page',
     out.slice(ktimeMark).includes('time -'));
+  const cpMark = out.length;
+  send('cp hello.txt /tmp/cp-copy.txt');
+  send('cat /tmp/cp-copy.txt');
+  check('cp hello.txt /tmp/cp-copy.txt',
+    out.slice(cpMark).includes('Hello from the KosabaOS'));
+  send('mv /tmp/cp-copy.txt /tmp/cp-moved.txt');
+  send('ls /tmp');
+  check('mv to /tmp/cp-moved.txt',
+    out.slice(cpMark).includes('cp-moved.txt'));
+  send('mkdir /tmp/cpdir');
+  send('cp hello.txt /tmp/cpdir/a.txt');
+  send('ls /tmp/cpdir');
+  check('mkdir + cp into dir',
+    out.slice(cpMark).includes('a.txt'));
+  send('rm /tmp/cpdir/a.txt');
+  send('rmdir /tmp/cpdir');
+  send('rm /tmp/cp-moved.txt');
+  send('ls /tmp');
+  check('rm + rmdir cleanup',
+    !out.slice(cpMark).split('ls /tmp').pop().includes('cp-moved.txt'));
+  send('man cp');
+  check('man cp page',
+    out.slice(cpMark).includes('cp -'));
 }
 
 if (materials.includes('tako')) {

@@ -15,10 +15,11 @@
  *     被らないよう ni 接頭辞を付け、ディスク無しのときの
  *     最低限の手段として残す)
  *   write <名前> <本文>  ファイルを作って本文を書く
- *   rm <名前>       ファイルを消す
+ *   nirm <名前>     ファイルを消す (組み込み。素の rm は
+ *                   外部版の名前なので ni 接頭辞)
  *   chmod <+x|-x|8進> <名前>  ファイルのモードを変える
- *   mkdir <名前>    ディレクトリを作る
- *   rmdir <名前>    空のディレクトリを消す
+ *   nimkdir <名前>  ディレクトリを作る (組み込み。同上)
+ *   nirmdir <名前>  空のディレクトリを消す (組み込み。同上)
  *   cd <名前>       ディレクトリを移る (省略時は /)
  *   pwd             現在のディレクトリを表示
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
@@ -475,10 +476,10 @@ static void cmd_nils(const char *arg)
     }
 }
 
-static void cmd_mkdir(const char *arg)
+static void cmd_nimkdir(const char *arg)
 {
     if (syscall3(SYS_MKDIR, (long)arg, 0, 0) < 0) {
-        puts_("mkdir: cannot create\n");
+        puts_("nimkdir: cannot create\n");
         return;
     }
     puts_("created ");
@@ -486,10 +487,10 @@ static void cmd_mkdir(const char *arg)
     putc_('\n');
 }
 
-static void cmd_rmdir(const char *arg)
+static void cmd_nirmdir(const char *arg)
 {
     if (syscall3(SYS_RMDIR, (long)arg, 0, 0) < 0) {
-        puts_("rmdir: cannot remove\n");
+        puts_("nirmdir: cannot remove\n");
         return;
     }
     puts_("removed ");
@@ -537,10 +538,10 @@ static void cmd_nicat(const char *name)
     syscall3(SYS_CLOSE, fd, 0, 0);
 }
 
-static void cmd_rm(const char *name)
+static void cmd_nirm(const char *name)
 {
     if (syscall3(SYS_UNLINK, (long)name, 0, 0) < 0) {
-        puts_("rm: cannot remove\n");
+        puts_("nirm: cannot remove\n");
         return;
     }
     puts_("removed ");
@@ -1938,12 +1939,12 @@ void _start(int argc, char **argv)
         }
         if (fd >= 0 && td >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od/kill (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
                   "fgrep/kod/ktime/time (own), tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od/kill (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
                   "fgrep/kod/ktime/time (own). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
@@ -1998,10 +1999,10 @@ void _start(int argc, char **argv)
             puts_("nils [dir]      list files (builtin; no disk needed)\n");
             puts_("nicat <name>    show a file (builtin; no disk needed)\n");
             puts_("write <n> <t>   create a file with text\n");
-            puts_("rm <name>       remove a file\n");
+            puts_("nirm <name>     remove a file (builtin; no disk needed)\n");
             puts_("chmod <+x|-x|mode> <name>  change file mode\n");
-            puts_("mkdir <name>    make a directory\n");
-            puts_("rmdir <name>    remove an empty directory\n");
+            puts_("nimkdir <name>  make a directory (builtin; no disk needed)\n");
+            puts_("nirmdir <name>  remove an empty directory (builtin; no disk needed)\n");
             puts_("cd <name>       change directory (default: /)\n");
             puts_("pwd             print working directory\n");
             puts_("<name> [..]     run a program (needs execute bit)\n");
@@ -2025,10 +2026,10 @@ void _start(int argc, char **argv)
             puts_("exit            leave Nish (to the kernel console)\n");
         } else if (streq(line, "nils")) {
             cmd_nils(arg);
-        } else if (streq(line, "mkdir")) {
-            cmd_mkdir(arg);
-        } else if (streq(line, "rmdir")) {
-            cmd_rmdir(arg);
+        } else if (streq(line, "nimkdir")) {
+            cmd_nimkdir(arg);
+        } else if (streq(line, "nirmdir")) {
+            cmd_nirmdir(arg);
         } else if (streq(line, "cd")) {
             cmd_cd(arg);
         } else if (streq(line, "pwd")) {
@@ -2037,8 +2038,8 @@ void _start(int argc, char **argv)
             cmd_nicat(arg);
         } else if (streq(line, "write")) {
             cmd_write(arg);
-        } else if (streq(line, "rm")) {
-            cmd_rm(arg);
+        } else if (streq(line, "nirm")) {
+            cmd_nirm(arg);
         } else if (streq(line, "chmod")) {
             cmd_chmod(arg);
         } else if (streq(line, "run")) {

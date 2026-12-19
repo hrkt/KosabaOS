@@ -55,6 +55,18 @@
 
 ### 追加
 
+- IwaC を 6d5a1b9 (libc 0.7.0) へ追随。Web デモと
+  Docker 版の同梱に `cp` / `mv` / `rm` / `mkdir` /
+  `rmdir` (OpenBSD bin/ の移植) を追加 (`/usr/bin/`、
+  元ソース、man、ライセンス文)。割り切りは rename が
+  コピー+unlink、ディレクトリの移動は EXDEV 経由で
+  mv 内蔵の cp+rm 経路、`cp -p` はモードのみ。
+  libc の `lib/file.c` と `sys/mount.h` / `sys/time.h` /
+  `sys/wait.h` を `/usr/include/`・`/usr/lib/` に配置。
+  Nish 組み込みの `rm` / `mkdir` / `rmdir` は名前の
+  約束 (素の名前=本物の移植、ni*=Nish 組み込み) に
+  沿って `nirm` / `nimkdir` / `nirmdir` へ改名した
+  (素の名前は外部版が解決される)
 - バージョン管理の方針を `doc/versioning.md` に
   まとめた。自作ユーザーランドは基本 OS バージョンに
   含め、単独で進化する karei / smfplay / nami だけ
