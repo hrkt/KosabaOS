@@ -29,6 +29,7 @@ FNV-1a-64 の一覧で、自分自身は含めない。
 """
 
 import argparse
+import gzip
 import hashlib
 import os
 import shutil
@@ -113,6 +114,11 @@ def collect(rows):
             continue
         if artifact == "@hello":
             data = HELLO
+        elif artifact == "@hello-gz":
+            # gunzip / zcat の試し用。ホストの gzip で
+            # 作った形 (mtime=0 で決定的) を置く
+            data = gzip.compress(HELLO, compresslevel=9,
+                                 mtime=0)
         else:
             path = os.path.join(HERE, artifact)
             if not os.path.exists(path):

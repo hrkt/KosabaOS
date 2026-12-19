@@ -22,6 +22,8 @@
 #                             (time の別名も同じ実体を置く)
 #   iwac-materials/cp.elf     OpenBSD cp の移植 (ほか mv/rm/
 #                             mkdir/rmdir)
+#   iwac-materials/gunzip.elf gzip 伸長 (自前実装、核は
+#                             libc/deflate.c。zcat も同じ実体)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -46,7 +48,7 @@ cd "$(dirname "$0")"
 ARCH=$(pwd)
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-6d5a1b95cd35589bb558aca2100dcaa47d3c596f}
+IWAC_REV=${IWAC_REV:-45fee3af660b4621eb61253c463264b3201325c4}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -94,7 +96,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/ports/rm" "$OUT/userland/ports/mkdir" \
     "$OUT/userland/ports/rmdir" \
     "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
-    "$OUT/userland/own/ktime" \
+    "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -191,7 +193,13 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     userland/ports/mkdir/mkdir.c $LIBC_FILE > "$OUT/mkdir.elf")
 (cd "$SRC" && "$IWAC" -I libc -I userland/ports/rmdir \
     userland/ports/rmdir/rmdir.c $LIBC_FILE > "$OUT/rmdir.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir built"
+# gunzip / zcat は自前実装。主成果物は libc の核
+# (deflate.c) で、コマンドは副産物として薄い。
+# zcat は生成時に同じ実体をもう1つ置く。
+# レシピは userland/own/gunzip/README.md の形
+(cd "$SRC" && "$IWAC" -I libc userland/own/gunzip/gunzip.c \
+    libc/deflate.c $LIBC_FILE > "$OUT/gunzip.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gunzip built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -227,6 +235,9 @@ cp "$SRC/userland/ports/kill/kill.c" "$SRC/userland/ports/kill/README.md" \
    "$OUT/userland/ports/kill/"
 cp "$SRC/userland/own/ktime/ktime.c" "$SRC/userland/own/ktime/README.md" \
    "$OUT/userland/own/ktime/"
+cp "$SRC/userland/own/gunzip/gunzip.c" \
+   "$SRC/userland/own/gunzip/README.md" \
+   "$OUT/userland/own/gunzip/"
 cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
@@ -242,7 +253,8 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/od.md" "$SRC/man/kod.md" "$SRC/man/kill.md" \
    "$SRC/man/ktime.md" "$SRC/man/cp.md" "$SRC/man/mv.md" \
    "$SRC/man/rm.md" "$SRC/man/mkdir.md" "$SRC/man/rmdir.md" \
-   "$SRC/man/fileops.md" \
+   "$SRC/man/fileops.md" "$SRC/man/deflate.md" \
+   "$SRC/man/gunzip.md" "$SRC/man/zcat.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -373,6 +385,19 @@ POSIX の time の -p 形式に寄せていますが、既存の
 同じ実体を生成時に複製した別名です。
 KTIMEEOF
 
+# gunzip / zcat も自前実装なので、ライセンス文は
+# その旨を書く。核 (libc/deflate.c) も同じ扱い。
+cat > "$OUT/licenses/gunzip.txt" <<'GUNZIPEOF'
+gunzip / zcat (gzip decompression)
+
+gunzip / zcat と、核である libc/deflate.c は
+IwaC リポジトリ (https://github.com/hrkt/IwaC) として
+書かれた自前実装です。RFC 1951 (DEFLATE) と
+RFC 1952 (gzip) の公開仕様を基準にクリーンルームで
+作っており、既存の実装のコードは使っていません。
+/usr/bin/zcat は同じ実体を生成時に複製した別名です。
+GUNZIPEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -422,7 +447,7 @@ true と false は public domain です。
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
-## fgrep と kod と ktime
+## fgrep と kod と ktime と gunzip
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/userland/own/fgrep/、
@@ -436,11 +461,21 @@ true と false は public domain です。
 /usr/share/userland/own/ktime/、表記は
 /usr/share/licenses/ktime.txt にあります。
 
+/usr/bin/gunzip と /usr/bin/zcat は gzip 形式の
+伸長の自前実装です。主成果物は libc の核
+(/usr/lib/deflate.c、/usr/include/deflate.h) で、
+コマンドは副産物として薄く置いています。元ソースは
+/usr/share/userland/own/gunzip/、表記は
+/usr/share/licenses/gunzip.txt にあります。
+zcat は同じ実体を生成時に複製した別名です。
+
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
 (nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
 time は例外で、
-ktime の別名として同じ実体を置いています。
+ktime の別名として同じ実体を置いています。gunzip / zcat も
+例外で、gzip 形式互換で相互運用できる自作として
+素の名前を使っています。
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time') &&
+  out.includes('fgrep/kod/ktime/time/gunzip/zcat') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -147,7 +147,7 @@ if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
-    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*');
+    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gunzip*', 'zcat*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -225,6 +225,16 @@ if (materials.includes('iwac')) {
   send('man time');
   check('man time page',
     out.slice(ktimeMark).includes('time -'));
+  const gunzipMark = out.length;
+  send('man gunzip');
+  check('man gunzip page',
+    out.slice(gunzipMark).includes('gunzip -'));
+  send('man zcat');
+  check('man zcat page',
+    out.slice(gunzipMark).includes('zcat -'));
+  send('man deflate');
+  check('man deflate page',
+    out.slice(gunzipMark).includes('deflate_inflate'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');

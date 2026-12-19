@@ -3304,6 +3304,73 @@ PYEOF
     (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
 fi
 
+echo "== scenario BW: gunzip / zcat (inflate stage 0) =="
+# 圧縮・伸長 段0。主成果物は libc の核
+# (deflate.c) で、gunzip / zcat は副産物として
+# 薄い。ホスト gzip で作った /usr/share/hello.txt.gz
+# をゲストで伸長して中身が一致すること、zcat と
+# パイプ、ファイル置き換えで元が消えること、
+# 壊れた入力でエラーになり元が残ることを見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/gunzip.elf ]; then
+    echo "  (iwac materials absent: gunzip skipped)"
+else
+if ! python3 make_rootfs.py > test-bw-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bw-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bw1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send zcat /usr/share/hello.txt.gz\n
+wait Hello from the KosabaOS RAM filesystem.
+wait nish>
+send zcat /usr/share/hello.txt.gz | wc\n
+wait 82
+wait nish>
+send gunzip -t /usr/share/hello.txt.gz\n
+wait nish>
+send cp /usr/share/hello.txt.gz /tmp/hello.txt.gz\n
+wait nish>
+send gunzip /tmp/hello.txt.gz\n
+wait nish>
+send cat /tmp/hello.txt\n
+wait This file lives only in memory (for now).
+wait nish>
+send ls /tmp\n
+wait hello.txt
+wait nish>
+send nicat /tmp/hello.txt.gz\n
+wait nicat: no such file
+wait nish>
+send write /tmp/bad.gz notgzip\n
+wait nish>
+send gunzip /tmp/bad.gz\n
+wait invalid gzip data
+wait nish>
+send ls /tmp\n
+wait bad.gz
+wait nish>
+send man gunzip\n
+wait gunzip -
+wait nish>
+send niecho bw-done\n
+wait bw-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bw1.log)
+check_order "$out" "Hello from the KosabaOS RAM filesystem." \
+    "82" "This file lives only in memory (for now)." \
+    "hello.txt" "nicat: no such file" "invalid gzip data" "bad.gz" \
+    "gunzip -" "bw-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "BW gunzip / zcat (inflate stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

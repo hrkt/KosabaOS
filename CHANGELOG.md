@@ -55,6 +55,16 @@
 
 ### 追加
 
+- IwaC を 45fee3a (libc 0.8.0) へ追随。圧縮・伸長の
+  段0として、DEFLATE / gzip 伸長の核
+  (`/usr/lib/deflate.c`、`/usr/include/deflate.h`) と
+  `gunzip` / `zcat` を Web デモと Docker 版の同梱に
+  追加 (`/usr/bin/`、元ソース、man、ライセンス文)。
+  主成果物は libc 相当で OS 層でも使える核であり、
+  コマンドは副産物として薄い (オプションは
+  -c -d -f -k -t のみ)。圧縮と zlib 形式は段1以降。
+  名前は gzip 形式互換で相互運用できる自作として
+  素の名前を使う (名前の約束の例外)
 - IwaC を 6d5a1b9 (libc 0.7.0) へ追随。Web デモと
   Docker 版の同梱に `cp` / `mv` / `rm` / `mkdir` /
   `rmdir` (OpenBSD bin/ の移植) を追加 (`/usr/bin/`、
