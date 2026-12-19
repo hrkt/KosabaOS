@@ -397,7 +397,7 @@ echo "== scenario M: fs stage 2 (64 files + rm) =="
 send nils\n
 wait f17.txt
 wait nish>
-send rm f01.txt\n
+send nirm f01.txt\n
 wait removed f01.txt
 wait nish>
 send nicat f01.txt\n
@@ -433,7 +433,7 @@ drive test-o.log 35 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send mkdir work\n
+send nimkdir work\n
 wait created work
 wait nish>
 send write work/memo.txt dir-test\n
@@ -464,13 +464,13 @@ wait nish>
 send nils /mnt/sd/SUB\n
 wait INNER.TXT
 wait nish>
-send rmdir work\n
-wait rmdir: cannot remove
+send nirmdir work\n
+wait nirmdir: cannot remove
 wait nish>
-send rm work/memo.txt\n
+send nirm work/memo.txt\n
 wait removed work/memo.txt
 wait nish>
-send rmdir work\n
+send nirmdir work\n
 wait removed work
 wait nish>
 send cd work\n
@@ -483,7 +483,7 @@ out=$(strip_ticks < test-o.log)
 check_order "$out" "Nish, the KosabaOS shell" "created work" \
     "wrote work/memo.txt" "memo.txt" "/work" "dir-test" \
     "Hello from the KosabaOS RAM filesystem." "work/" \
-    "HELLO.TXT" "SUB/" "INNER.TXT" "rmdir: cannot remove" \
+    "HELLO.TXT" "SUB/" "INNER.TXT" "nirmdir: cannot remove" \
     "removed work/memo.txt" "removed work" \
     "cd: no such directory" "[kernel] back from user program"
 report "O fs stage 4 (mkdir/cd/pwd, relative paths, nils /mnt/sd)" $?
@@ -738,7 +738,7 @@ wait nish>
 send nils /mnt/sd\n
 wait WTEST.TXT
 wait nish>
-send rm /mnt/sd/WTEST.TXT\n
+send nirm /mnt/sd/WTEST.TXT\n
 wait removed /mnt/sd/WTEST.TXT
 wait nish>
 send nicat /mnt/sd/WTEST.TXT\n
@@ -767,19 +767,19 @@ drive test-aa.log 30 <<'EOF'
 wait nish>
 send \n
 wait nish>
-send mkdir /mnt/sd/RDTEST\n
+send nimkdir /mnt/sd/RDTEST\n
 wait created /mnt/sd/RDTEST
 wait nish>
 send write /mnt/sd/RDTEST/F.TXT in-dir\n
 wait wrote /mnt/sd/RDTEST/F.TXT
 wait nish>
-send rmdir /mnt/sd/RDTEST\n
-wait rmdir: cannot remove
+send nirmdir /mnt/sd/RDTEST\n
+wait nirmdir: cannot remove
 wait nish>
-send rm /mnt/sd/RDTEST/F.TXT\n
+send nirm /mnt/sd/RDTEST/F.TXT\n
 wait removed /mnt/sd/RDTEST/F.TXT
 wait nish>
-send rmdir /mnt/sd/RDTEST\n
+send nirmdir /mnt/sd/RDTEST\n
 wait removed /mnt/sd/RDTEST
 wait nish>
 send nicat /mnt/sd/RDTEST/F.TXT\n
@@ -791,7 +791,7 @@ EOF
 out=$(strip_ticks < test-aa.log)
 check_order "$out" "Nish, the KosabaOS shell" \
     "created /mnt/sd/RDTEST" "wrote /mnt/sd/RDTEST/F.TXT" \
-    "rmdir: cannot remove" "removed /mnt/sd/RDTEST/F.TXT" \
+    "nirmdir: cannot remove" "removed /mnt/sd/RDTEST/F.TXT" \
     "removed /mnt/sd/RDTEST" "nicat: no such file" \
     "[kernel] back from user program"
 report "AA SD rmdir (mkdir / non-empty refused / unlink / rmdir)" $?
@@ -2229,7 +2229,7 @@ wait nish>
 send uname\n
 wait KosabaOS
 wait nish>
-send mkdir bi\n
+send nimkdir bi\n
 wait nish>
 send cd bi\n
 wait nish>
@@ -2512,10 +2512,10 @@ wait nish>
 send /dev/null\n
 wait permission denied
 wait nish>
-send mkdir /dev/x\n
+send nimkdir /dev/x\n
 wait mkdir: cannot create
 wait nish>
-send rm /dev/null\n
+send nirm /dev/null\n
 wait rm: cannot remove
 wait nish>
 send chmod +x /dev/null\n
@@ -2694,10 +2694,10 @@ send cd ../..\n
 wait nish>
 send pwd\n
 wait nish>
-send mkdir /usr\n
+send nimkdir /usr\n
 wait mkdir: cannot create
 wait nish>
-send rm /usr\n
+send nirm /usr\n
 wait rm: cannot remove
 wait nish>
 send write /usr/bin/uname not-an-elf\n
@@ -2706,13 +2706,13 @@ wait nish>
 send /usr/bin/uname\n
 wait KosabaOS
 wait nish>
-send rm /usr/share/man/fnv.md\n
+send nirm /usr/share/man/fnv.md\n
 wait rm: cannot remove
 wait nish>
 send nicat /usr/share/man/fnv.md\n
 wait fnv - FNV-1a-64
 wait nish>
-send rm /mnt/sd/KOSABA.IMG\n
+send nirm /mnt/sd/KOSABA.IMG\n
 wait rm: cannot remove
 wait nish>
 send write /mnt/sd/kosaba.img x\n
@@ -2867,13 +2867,13 @@ wait nish>
 send nicat /tmp/br.txt\n
 wait br-tmp
 wait nish>
-send mkdir /mnt/x\n
+send nimkdir /mnt/x\n
 wait mkdir: cannot create
 wait nish>
 send write /mnt/x y\n
 wait write: cannot create
 wait nish>
-send rm /tmp\n
+send nirm /tmp\n
 wait rm: cannot remove
 wait nish>
 send chmod +x /tmp\n

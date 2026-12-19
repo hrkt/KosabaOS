@@ -92,7 +92,8 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
-  `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill`
+  `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill` /
+  `cp` / `mv` / `rm` / `mkdir` / `rmdir`
   — 元ソースはゲスト内の `/usr/share/userland/ports/`、
   ライセンス文の写しは `/usr/share/licenses/` 配下に
   置いてある (`true` / `false` は public domain)
@@ -108,7 +109,8 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   `/usr/share/licenses/ktime.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
-  始まる名前 (`nils` / `nicat` / `niecho` / `nikill`) は
+  始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
+  `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、

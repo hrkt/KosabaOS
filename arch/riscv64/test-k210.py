@@ -166,7 +166,7 @@ def main():
     print("== scenario K5: write + cat + rm ==")
     ok = command("write memo.txt hw-test", "wrote memo\\.txt")
     ok = command("nicat memo.txt", "hw-test") and ok
-    ok = command("rm memo.txt", "removed memo\\.txt") and ok
+    ok = command("nirm memo.txt", "removed memo\\.txt") and ok
     ok = command("nicat memo.txt", "nicat: no such file") and ok
     report("K5 write + cat + rm", ok)
 
@@ -187,11 +187,11 @@ def main():
     ok = command("cd /mnt/sd", "nish>") and ok
     ok = command("nicat BOOT.PY", "fpioa_manager") and ok
     ok = command("cd /", "nish>") and ok
-    ok = command("mkdir hw4", "created hw4") and ok
+    ok = command("nimkdir hw4", "created hw4") and ok
     ok = command("cd hw4", "nish>") and ok
     ok = command("pwd", "/hw4") and ok
     ok = command("cd /", "nish>") and ok
-    ok = command("rmdir hw4", "removed hw4") and ok
+    ok = command("nirmdir hw4", "removed hw4") and ok
     report("K8 fs stage 4 (ls /mnt/sd, cd, relative cat)", ok)
 
     print("== scenario K9: exec multilevel (chain) ==")
@@ -322,7 +322,7 @@ def main():
                  "wrote /mnt/sd/K15TEST\\.TXT")
     ok = command("nicat /mnt/sd/K15TEST.TXT", "k210-sd-write") and ok
     ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
-    ok = command("rm /mnt/sd/K15TEST.TXT",
+    ok = command("nirm /mnt/sd/K15TEST.TXT",
                  "removed /mnt/sd/K15TEST\\.TXT") and ok
     ok = command("nicat /mnt/sd/K15TEST.TXT", "nicat: no such file") and ok
     report("K15 SD write (create/write/read-back/unlink, "
@@ -344,7 +344,7 @@ def main():
     cur = log_total()
     send_chunked("e")
     ok = expect("run: exit status 7", 10000, cursor=cur) and ok
-    ok = command("rm /mnt/sd/UPROG.ELF",
+    ok = command("nirm /mnt/sd/UPROG.ELF",
                  "removed /mnt/sd/UPROG\\.ELF") and ok
     ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K20 SD exec (copy to /mnt/sd, run, exit status 7)", ok)
@@ -432,13 +432,13 @@ def main():
     # 削除だけ (既存ファイルは変更しない)。中にファイルが
     # ある間は rmdir が断られ、消せば通ること。前後で
     # BOOT.PY が無傷に読めることも見る
-    ok = command("mkdir /mnt/sd/K19DIR", "created /mnt/sd/K19DIR")
+    ok = command("nimkdir /mnt/sd/K19DIR", "created /mnt/sd/K19DIR")
     ok = command("write /mnt/sd/K19DIR/F.TXT k19",
                  "wrote /mnt/sd/K19DIR/F\\.TXT") and ok
-    ok = command("rmdir /mnt/sd/K19DIR", "rmdir: cannot remove") and ok
-    ok = command("rm /mnt/sd/K19DIR/F.TXT",
+    ok = command("nirmdir /mnt/sd/K19DIR", "nirmdir: cannot remove") and ok
+    ok = command("nirm /mnt/sd/K19DIR/F.TXT",
                  "removed /mnt/sd/K19DIR/F\\.TXT") and ok
-    ok = command("rmdir /mnt/sd/K19DIR", "removed /mnt/sd/K19DIR") and ok
+    ok = command("nirmdir /mnt/sd/K19DIR", "removed /mnt/sd/K19DIR") and ok
     ok = command("nicat /mnt/sd/K19DIR/F.TXT", "nicat: no such file") and ok
     ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K19 SD rmdir (mkdir / non-empty refused / unlink / "
@@ -502,9 +502,9 @@ def main():
                      "wrote /mnt/sd/FAKE\\.MP3") and ok
         ok = command("run nami /mnt/sd/FAKE.MP3",
                      "run: exit status 3") and ok
-        ok = command("rm /mnt/sd/TEST.WAV",
+        ok = command("nirm /mnt/sd/TEST.WAV",
                      "removed /mnt/sd/TEST\\.WAV") and ok
-        ok = command("rm /mnt/sd/FAKE.MP3",
+        ok = command("nirm /mnt/sd/FAKE.MP3",
                      "removed /mnt/sd/FAKE\\.MP3") and ok
     ok = command("nicat /mnt/sd/BOOT.PY", "fpioa_manager") and ok
     report("K22 nami player (wavgen -> nami, fnv via dmesg, "

@@ -7,8 +7,8 @@
 ## Description
 
 KosabaOS のシェル。組み込みコマンド (help / nils / nicat /
-write / rm / chmod / mkdir / rmdir / cd / pwd / niecho /
-vt / ps / dmesg / clear / jobs / fg / nikill / set / exit) と、
+write / nirm / chmod / nimkdir / nirmdir / cd / pwd /
+niecho / vt / ps / dmesg / clear / jobs / fg / nikill / set / exit) と、
 プログラムの実行を受け付ける。
 
 プログラム名は、組み込みが優先し、次に実行ビットのある
@@ -31,9 +31,11 @@ vt / ps / dmesg / clear / jobs / fg / nikill / set / exit) と、
 明示リダイレクトがパイプより勝つ (`a >out | b` では
 b は EOF を読む)。組み込みコマンドはパイプの段に
 しない。組み込みの `nils`、`nicat`、
-`niecho` は、ディスクが無いときの最低限の一覧・表示・
-文字列出力のためのものである。素の `ls`、`cat`、`echo`
-は外部コマンド (/usr/bin の OpenBSD 移植) として解決し、
+`niecho`、`nirm`、`nimkdir`、`nirmdir` は、ディスクが
+無いときの最低限の一覧・表示・文字列出力・削除・
+ディレクトリ操作のためのものである。素の `ls`、`cat`、
+`echo`、`rm`、`mkdir`、`rmdir` は外部コマンド
+(/usr/bin の OpenBSD 移植) として解決し、
 パイプの段にも書ける。外部コマンドが見つからなければ
 エラーになる。`||` は未対応で、空の段は構文エラー。
 クォートが無いため、`|` を含む引数は書けない。

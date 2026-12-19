@@ -103,7 +103,8 @@ share/man/tako.md   man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
-# echo/tee/tr/cut/uniq/true/false/od/kill と自前の
+# echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/
+# rmdir と自前の
 # fgrep/kod/ktime。time は ktime の生成時複製の別名)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
@@ -128,6 +129,11 @@ bin/kod  iwac-materials/kod.elf  exec optional:iwac virt
 bin/kill iwac-materials/kill.elf exec optional:iwac virt
 bin/ktime iwac-materials/ktime.elf exec optional:iwac virt
 bin/time iwac-materials/ktime.elf exec optional:iwac virt
+bin/cp   iwac-materials/cp.elf   exec optional:iwac virt
+bin/mv   iwac-materials/mv.elf   exec optional:iwac virt
+bin/rm   iwac-materials/rm.elf   exec optional:iwac virt
+bin/mkdir iwac-materials/mkdir.elf exec optional:iwac virt
+bin/rmdir iwac-materials/rmdir.elf exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
 share/man/echo.md iwac-materials/man/echo.md file optional:iwac virt
 share/man/tee.md iwac-materials/man/tee.md file optional:iwac virt
@@ -142,6 +148,12 @@ share/man/kod.md iwac-materials/man/kod.md file optional:iwac virt
 share/man/kill.md iwac-materials/man/kill.md file optional:iwac virt
 share/man/ktime.md iwac-materials/man/ktime.md file optional:iwac virt
 share/man/time.md iwac-materials/man/time.md file optional:iwac virt
+share/man/cp.md iwac-materials/man/cp.md file optional:iwac virt
+share/man/mv.md iwac-materials/man/mv.md file optional:iwac virt
+share/man/rm.md iwac-materials/man/rm.md file optional:iwac virt
+share/man/mkdir.md iwac-materials/man/mkdir.md file optional:iwac virt
+share/man/rmdir.md iwac-materials/man/rmdir.md file optional:iwac virt
+share/man/fileops.md iwac-materials/man/fileops.md file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
 share/examples/hello-kosaba.c iwac-materials/examples/hello-kosaba.c file optional:iwac virt
@@ -197,6 +209,20 @@ share/userland/ports/kill/kill.c iwac-materials/userland/ports/kill/kill.c file 
 share/userland/ports/kill/README.md iwac-materials/userland/ports/kill/README.md file optional:iwac virt
 share/userland/own/ktime/ktime.c iwac-materials/userland/own/ktime/ktime.c file optional:iwac virt
 share/userland/own/ktime/README.md iwac-materials/userland/own/ktime/README.md file optional:iwac virt
+share/userland/ports/cp/cp.c iwac-materials/userland/ports/cp/cp.c file optional:iwac virt
+share/userland/ports/cp/utils.c iwac-materials/userland/ports/cp/utils.c file optional:iwac virt
+share/userland/ports/cp/extern.h iwac-materials/userland/ports/cp/extern.h file optional:iwac virt
+share/userland/ports/cp/README.md iwac-materials/userland/ports/cp/README.md file optional:iwac virt
+share/userland/ports/mv/mv.c iwac-materials/userland/ports/mv/mv.c file optional:iwac virt
+share/userland/ports/mv/cp.c iwac-materials/userland/ports/mv/cp.c file optional:iwac virt
+share/userland/ports/mv/rm.c iwac-materials/userland/ports/mv/rm.c file optional:iwac virt
+share/userland/ports/mv/README.md iwac-materials/userland/ports/mv/README.md file optional:iwac virt
+share/userland/ports/rm/rm.c iwac-materials/userland/ports/rm/rm.c file optional:iwac virt
+share/userland/ports/rm/README.md iwac-materials/userland/ports/rm/README.md file optional:iwac virt
+share/userland/ports/mkdir/mkdir.c iwac-materials/userland/ports/mkdir/mkdir.c file optional:iwac virt
+share/userland/ports/mkdir/README.md iwac-materials/userland/ports/mkdir/README.md file optional:iwac virt
+share/userland/ports/rmdir/rmdir.c iwac-materials/userland/ports/rmdir/rmdir.c file optional:iwac virt
+share/userland/ports/rmdir/README.md iwac-materials/userland/ports/rmdir/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
@@ -207,6 +233,7 @@ include/err.h iwac-materials/libc/err.h file optional:iwac virt
 lib/errno.c iwac-materials/libc/errno.c file optional:iwac virt
 include/errno.h iwac-materials/libc/errno.h file optional:iwac virt
 include/fcntl.h iwac-materials/libc/fcntl.h file optional:iwac virt
+lib/file.c iwac-materials/libc/file.c file optional:iwac virt
 lib/fmt_float.c iwac-materials/libc/fmt_float.c file optional:iwac virt
 lib/fmt_scaled.c iwac-materials/libc/fmt_scaled.c file optional:iwac virt
 lib/fts.c iwac-materials/libc/fts.c file optional:iwac virt
@@ -240,10 +267,13 @@ include/sys/file.h iwac-materials/libc/sys/file.h file optional:iwac virt
 include/sys/ioctl.h iwac-materials/libc/sys/ioctl.h file optional:iwac virt
 include/sys/limits.h iwac-materials/libc/sys/limits.h file optional:iwac virt
 include/sys/mman.h iwac-materials/libc/sys/mman.h file optional:iwac virt
+include/sys/mount.h iwac-materials/libc/sys/mount.h file optional:iwac virt
 include/sys/param.h iwac-materials/libc/sys/param.h file optional:iwac virt
 include/sys/queue.h iwac-materials/libc/sys/queue.h file optional:iwac virt
 include/sys/stat.h iwac-materials/libc/sys/stat.h file optional:iwac virt
+include/sys/time.h iwac-materials/libc/sys/time.h file optional:iwac virt
 include/sys/types.h iwac-materials/libc/sys/types.h file optional:iwac virt
+include/sys/wait.h iwac-materials/libc/sys/wait.h file optional:iwac virt
 lib/time.c iwac-materials/libc/time.c file optional:iwac virt
 include/time.h iwac-materials/libc/time.h file optional:iwac virt
 include/unistd.h iwac-materials/libc/unistd.h file optional:iwac virt
@@ -270,6 +300,11 @@ share/licenses/kod.txt iwac-materials/licenses/kod.txt file optional:iwac virt
 share/licenses/kill.txt iwac-materials/licenses/kill.txt file optional:iwac virt
 share/licenses/ktime.txt iwac-materials/licenses/ktime.txt file optional:iwac virt
 share/licenses/time.txt iwac-materials/licenses/ktime.txt file optional:iwac virt
+share/licenses/cp.txt iwac-materials/licenses/cp.txt file optional:iwac virt
+share/licenses/mv.txt iwac-materials/licenses/mv.txt file optional:iwac virt
+share/licenses/rm.txt iwac-materials/licenses/rm.txt file optional:iwac virt
+share/licenses/mkdir.txt iwac-materials/licenses/mkdir.txt file optional:iwac virt
+share/licenses/rmdir.txt iwac-materials/licenses/rmdir.txt file optional:iwac virt
 
 # --- tako 素材 (build-tako-materials.sh が用意する) ---
 # 6502 エミュレータ tako と Microsoft BASIC (msbasic) の
