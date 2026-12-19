@@ -107,7 +107,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   同じ実体を生成時に複製した別名。元ソースはゲスト内の
   `/usr/share/userland/own/ktime/`、表記は
   `/usr/share/licenses/ktime.txt`
-- `gunzip` / `zcat` — gzip 形式の伸長の自前実装。
+- `gzip` / `gunzip` / `zcat` — gzip 形式の圧縮・伸長の自前実装。
   主成果物は libc の核 (`/usr/lib/deflate.c`) で、
   コマンドは副産物として薄い。元ソースはゲスト内の
   `/usr/share/userland/own/gunzip/`、表記は
@@ -117,7 +117,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gunzip` / `zcat` も例外で、gzip 形式互換で
+  `gzip` / `gunzip` / `zcat` も例外で、gzip 形式互換で
   相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、

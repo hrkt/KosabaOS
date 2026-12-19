@@ -22,7 +22,7 @@
 # 成果物は arch/riscv64/ 直下のビルド生成物か、
 # man/ 配下のページ本文を指す。
 # @hello は fs.c の hello.txt と同じ本文を生成側で作る印。
-# @hello-gz はその gzip 版 (gunzip / zcat の試し用)。
+# @hello-gz はその gzip 版 (gzip / gunzip / zcat の試し用)。
 #
 # 段0では中身は現行埋め込みの複製で、挙動は変えない。
 # 段2・段3で埋め込みから外すときも、この表が配置の
@@ -107,7 +107,7 @@ share/man/tako.md   man/tako.md  file required all
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
 # echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/
 # rmdir と自前の
-# fgrep/kod/ktime/gunzip。time は ktime、zcat は gunzip の生成時複製の別名)、
+# fgrep/kod/ktime/gzip。time は ktime、gzip / zcat は gunzip の生成時複製の別名)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
 # 領域向けのため対象は virt のみ。出所とライセンスは
@@ -136,6 +136,7 @@ bin/mv   iwac-materials/mv.elf   exec optional:iwac virt
 bin/rm   iwac-materials/rm.elf   exec optional:iwac virt
 bin/mkdir iwac-materials/mkdir.elf exec optional:iwac virt
 bin/rmdir iwac-materials/rmdir.elf exec optional:iwac virt
+bin/gzip iwac-materials/gunzip.elf exec optional:iwac virt
 bin/gunzip iwac-materials/gunzip.elf exec optional:iwac virt
 bin/zcat iwac-materials/gunzip.elf exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
@@ -159,6 +160,7 @@ share/man/mkdir.md iwac-materials/man/mkdir.md file optional:iwac virt
 share/man/rmdir.md iwac-materials/man/rmdir.md file optional:iwac virt
 share/man/fileops.md iwac-materials/man/fileops.md file optional:iwac virt
 share/man/deflate.md iwac-materials/man/deflate.md file optional:iwac virt
+share/man/gzip.md iwac-materials/man/gzip.md file optional:iwac virt
 share/man/gunzip.md iwac-materials/man/gunzip.md file optional:iwac virt
 share/man/zcat.md iwac-materials/man/zcat.md file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
@@ -316,6 +318,7 @@ share/licenses/mv.txt iwac-materials/licenses/mv.txt file optional:iwac virt
 share/licenses/rm.txt iwac-materials/licenses/rm.txt file optional:iwac virt
 share/licenses/mkdir.txt iwac-materials/licenses/mkdir.txt file optional:iwac virt
 share/licenses/rmdir.txt iwac-materials/licenses/rmdir.txt file optional:iwac virt
+share/licenses/gzip.txt iwac-materials/licenses/gunzip.txt file optional:iwac virt
 share/licenses/gunzip.txt iwac-materials/licenses/gunzip.txt file optional:iwac virt
 share/licenses/zcat.txt iwac-materials/licenses/gunzip.txt file optional:iwac virt
 
