@@ -55,6 +55,18 @@
 
 ### 追加
 
+- IwaC を 615ec1c (libc 0.9.0) へ追随。圧縮・伸長の
+  段1として、DEFLATE 圧縮 (固定 Huffman ブロックと
+  無圧縮ブロックの逃げ道) と gzip 包みの書き出しを
+  核 (`/usr/lib/deflate.c`) に追加し、`gzip` を
+  Web デモと Docker 版の同梱に追加 (`/usr/bin/`、
+  man、ライセンス文)。主成果物は libc 相当で
+  OS 層でも使える核であり、コマンドは副産物として
+  薄い (オプションは -c -d -f -k -t のみ、圧縮
+  レベルは持たない)。圧縮率は追い込んでおらず、
+  調整点と実測の物差しは IwaC 側の設計メモと
+  test/deflate-measure.py に残した。動的 Huffman
+  と zlib 形式は段2
 - IwaC を 45fee3a (libc 0.8.0) へ追随。圧縮・伸長の
   段0として、DEFLATE / gzip 伸長の核
   (`/usr/lib/deflate.c`、`/usr/include/deflate.h`) と

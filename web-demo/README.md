@@ -48,7 +48,7 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
   スクリプトが `cargo install` する（初回だけ少し重い）
 - IwaC 一式（iwac 本体、OpenBSD 移植の wc/cat/head/tail/ls/
   echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir と自前の
-  fgrep/kod/ktime (time は ktime の別名) と gunzip/zcat、
+  fgrep/kod/ktime (time は ktime の別名) と gzip/gunzip/zcat、
   libc）と tako + Microsoft BASIC は常に入る。手元に無ければ
   公開リポジトリから固定コミットを取得してビルドする
   （取得と固定は `arch/riscv64/build-iwac-materials.sh` と
