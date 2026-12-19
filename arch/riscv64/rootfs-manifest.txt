@@ -22,6 +22,7 @@
 # 成果物は arch/riscv64/ 直下のビルド生成物か、
 # man/ 配下のページ本文を指す。
 # @hello は fs.c の hello.txt と同じ本文を生成側で作る印。
+# @hello-gz はその gzip 版 (gunzip / zcat の試し用)。
 #
 # 段0では中身は現行埋め込みの複製で、挙動は変えない。
 # 段2・段3で埋め込みから外すときも、この表が配置の
@@ -86,6 +87,7 @@ test/test.mp3  test.mp3      file optional:ikesu  virt
 
 # --- /usr/share: データ ---
 share/hello.txt @hello       file required       all
+share/hello.txt.gz @hello-gz file required       all
 # man ページ (段1の試行。まず数件。ページは RAM FS の
 # 枠を使わずディスク側に置く実証を兼ねる)
 share/man/wm.md     man/wm.md    file required all
@@ -105,7 +107,7 @@ share/man/tako.md   man/tako.md  file required all
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
 # echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/
 # rmdir と自前の
-# fgrep/kod/ktime。time は ktime の生成時複製の別名)、
+# fgrep/kod/ktime/gunzip。time は ktime、zcat は gunzip の生成時複製の別名)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
 # 領域向けのため対象は virt のみ。出所とライセンスは
@@ -134,6 +136,8 @@ bin/mv   iwac-materials/mv.elf   exec optional:iwac virt
 bin/rm   iwac-materials/rm.elf   exec optional:iwac virt
 bin/mkdir iwac-materials/mkdir.elf exec optional:iwac virt
 bin/rmdir iwac-materials/rmdir.elf exec optional:iwac virt
+bin/gunzip iwac-materials/gunzip.elf exec optional:iwac virt
+bin/zcat iwac-materials/gunzip.elf exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
 share/man/echo.md iwac-materials/man/echo.md file optional:iwac virt
 share/man/tee.md iwac-materials/man/tee.md file optional:iwac virt
@@ -154,6 +158,9 @@ share/man/rm.md iwac-materials/man/rm.md file optional:iwac virt
 share/man/mkdir.md iwac-materials/man/mkdir.md file optional:iwac virt
 share/man/rmdir.md iwac-materials/man/rmdir.md file optional:iwac virt
 share/man/fileops.md iwac-materials/man/fileops.md file optional:iwac virt
+share/man/deflate.md iwac-materials/man/deflate.md file optional:iwac virt
+share/man/gunzip.md iwac-materials/man/gunzip.md file optional:iwac virt
+share/man/zcat.md iwac-materials/man/zcat.md file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
 share/examples/hello-kosaba.c iwac-materials/examples/hello-kosaba.c file optional:iwac virt
@@ -223,9 +230,13 @@ share/userland/ports/mkdir/mkdir.c iwac-materials/userland/ports/mkdir/mkdir.c f
 share/userland/ports/mkdir/README.md iwac-materials/userland/ports/mkdir/README.md file optional:iwac virt
 share/userland/ports/rmdir/rmdir.c iwac-materials/userland/ports/rmdir/rmdir.c file optional:iwac virt
 share/userland/ports/rmdir/README.md iwac-materials/userland/ports/rmdir/README.md file optional:iwac virt
+share/userland/own/gunzip/gunzip.c iwac-materials/userland/own/gunzip/gunzip.c file optional:iwac virt
+share/userland/own/gunzip/README.md iwac-materials/userland/own/gunzip/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
+lib/deflate.c iwac-materials/libc/deflate.c file optional:iwac virt
+include/deflate.h iwac-materials/libc/deflate.h file optional:iwac virt
 lib/dirent.c iwac-materials/libc/dirent.c file optional:iwac virt
 include/dirent.h iwac-materials/libc/dirent.h file optional:iwac virt
 lib/err.c iwac-materials/libc/err.c file optional:iwac virt
@@ -305,6 +316,8 @@ share/licenses/mv.txt iwac-materials/licenses/mv.txt file optional:iwac virt
 share/licenses/rm.txt iwac-materials/licenses/rm.txt file optional:iwac virt
 share/licenses/mkdir.txt iwac-materials/licenses/mkdir.txt file optional:iwac virt
 share/licenses/rmdir.txt iwac-materials/licenses/rmdir.txt file optional:iwac virt
+share/licenses/gunzip.txt iwac-materials/licenses/gunzip.txt file optional:iwac virt
+share/licenses/zcat.txt iwac-materials/licenses/gunzip.txt file optional:iwac virt
 
 # --- tako 素材 (build-tako-materials.sh が用意する) ---
 # 6502 エミュレータ tako と Microsoft BASIC (msbasic) の
