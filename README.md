@@ -34,6 +34,12 @@ OS (カーネル＋自作ユーザーランド)、単独で進化するもの
 (karei / nami)、kfs 形式、外部由来の分類と上げる基準は
 [`doc/versioning.md`](doc/versioning.md) に置く。
 
+自作の設計・実装は公開仕様を基準にし、既存実装の
+ソースは参照しないクリーンルームで進める。参照先と
+節、仕様から導いたテストケースの書き方、意図的な
+移植 (OpenBSD ユーティリティ等) と外部由来の例外は
+[`doc/clean-room.md`](doc/clean-room.md) に置く。
+
 ## ブラウザで試す
 
 KosabaOS virt 版を Wasm 化した RISC-V エミュレータの上で
