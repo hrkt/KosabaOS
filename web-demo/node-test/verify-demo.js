@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff') &&
+  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -148,7 +148,7 @@ if (materials.includes('iwac')) {
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
     'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
-    'diff*');
+    'diff*', 'patch*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -264,6 +264,23 @@ if (materials.includes('iwac')) {
   send('man diffseq');
   check('man diffseq page',
     out.slice(diffMark).includes('diffseq_work_words'));
+  const patchMark = out.length;
+  send('diff -u /tmp/diff-a.txt /tmp/diff-b.txt > /tmp/change.patch');
+  send('patch /tmp/diff-a.txt < /tmp/change.patch');
+  send('cat /tmp/diff-a.txt');
+  check('patch applies diff output',
+    out.slice(patchMark).includes('patching file') &&
+    out.slice(patchMark).includes('BETA'));
+  send('patch -R /tmp/diff-a.txt < /tmp/change.patch');
+  send('cat /tmp/diff-a.txt');
+  check('patch reverse',
+    out.slice(patchMark).includes('beta'));
+  send('man patch');
+  check('man patch page',
+    out.slice(patchMark).includes('patch -'));
+  send('man patchcore');
+  check('man patchcore page',
+    out.slice(patchMark).includes('patch_parse'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
