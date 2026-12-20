@@ -439,7 +439,7 @@ csrr t0, mhartid  ; 自分が何番の hart かを読む (M モード専用 CSR)
 ```
 
 M モード専用の CSR もある。`mhartid` は hart 番号の読み専用
-レジスタで、K210 の入口 (boards/k210/start.S) が hart1 を
+レジスタで、K210 の入口 (kernel/boards/k210/start.S) が hart1 を
 駐車させる判定に使う。`mtvec` は M モードのトラップ先で、
 同じく K210 の入口が事故止めに設定する (stvec の M 版)。
 
@@ -499,13 +499,13 @@ trap.S の最後で、退避したレジスタを全部復元してから使う�
 
 sret の M モード版。飛び先は mepc の住所で、状態は
 mstatus の MPIE/MIE などが元に戻る。K210 の M シム
-(boards/k210/mshim.S) が M モードのトラップから戻るのと、
+(kernel/boards/k210/mshim.S) が M モードのトラップから戻るのと、
 起動時に S モードの kmain へ降りるのに使う。
 
 ## K210 の M シムで使う CSR (step 4 で追加)
 
 K210 にはファームウェアがいないので、M モードに薄いシムを
-置いて S モードカーネルを支える (boards/k210/mshim.c)。
+置いて S モードカーネルを支える (kernel/boards/k210/mshim.c)。
 そのために使う M 側の仕掛け。
 
 ### medeleg / mideleg — トラップの委譲

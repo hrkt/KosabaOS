@@ -91,7 +91,7 @@ doc/sd-design.md、全体の段取りは doc/sd-roadmap.md。
   RAM 写し (8MiB) に対して読み書き、K210 は CMD24 +
   busy 待ち。FAT キャッシュは dirty 管理と全 FAT 面への
   書き戻し、起動時に FSInfo を読む。イメージ検査用に独立
-  チェッカ arch/riscv64/check_sd_image.py を追加
+  チェッカ tools/image/check_sd_image.py を追加
   (fsck.fat がこの環境では使えなかったため)。
 - 段2 (cd98ef6): fat_create / fat_write_data (末尾追記) /
   fat_close_write (FAT → 目録 → FSInfo の順に書き戻し) /
@@ -106,7 +106,7 @@ doc/sd-design.md、全体の段取りは doc/sd-roadmap.md。
   全22シナリオ ALL PASS。途中、ramdisk の写し 16MiB で
   カーネル BSS がページプールに食い込み ikesu (シナリオ U)
   が静かに壊れる回帰を踏み、写しを 8MiB に縮小 +
-  boards/virt/kernel.ld に ASSERT を追加して直した。
+  kernel/boards/virt/kernel.ld に ASSERT を追加して直した。
 - 段4: test-k210.py にシナリオ K15 を追加し、基板1の
   カメラカード (中身退避済み) で SRAM ブート確認。
   K1〜K15 ALL PASS。書き込み後に既存の BOOT.PY が無傷に

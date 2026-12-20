@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """テスト用の FAT32 イメージ (sd.img) を作る。
 
-virt の RAM ブロックデバイス (boards/virt/ramdisk.c) が
+virt の RAM ブロックデバイス (kernel/boards/virt/ramdisk.c) が
 埋め込む相手。MBR + パーティション + FAT32 の実物の形で
 作り、FAT ドライバ (fat.c) の MBR 読み・BPB 読み・
 クラスタ鎖・サブディレクトリを test.sh で確認できる

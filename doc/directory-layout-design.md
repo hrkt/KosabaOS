@@ -1,7 +1,8 @@
 # ディレクトリ整理 設計メモ
 
-状態: 構想のみ (2026-12-20)。実際のファイル移動は
-まだしない。棚卸しの前提は origin/main `fbc2a94`
+状態: 実施済み (2026-12-20)。段1〜5を実装し、
+段6 (別リポジトリ化) は行っていない。棚卸しの前提は
+origin/main `fbc2a94`
 (圧縮・伸長段1、gzip 同梱) で、追跡ファイルは
 268 件である。
 
@@ -324,6 +325,48 @@ docker/Dockerfile (カーネルと rootfs の取得)、
 7. versioning.md の書き直し: 分類が決まったら
    該当例のパスとアプリの扱いを合わせる。
 
+## 実施記録 (2026-12-20)
+
+段1〜5を 1 つの branch で段ごとに commit を分けて
+実施した。ゲスト側の配置 (/bin・/usr/bin・/usr/share 等)
+と振る舞いは変えていない。ビルド成果物の置き場所は
+`build/riscv64/` に寄せた (従来は `arch/riscv64/` 直下)。
+rootfs の中身 (kfs の一覧) は整理前後で一致を確認した。
+
+要判断 13 項目の決め方は次のとおり。
+
+- clock / saverprog: 常駐・起動系として
+  `userland/system/`。
+- top / vol / wm / oled: システムユーティリティ寄りだが
+  個別の道具として `userland/apps/`。
+- ed / ima / uux / paint / copy: アプリとして
+  `userland/apps/`。copy は実機確認用だが普段使いの
+  コマンドとして残す。
+- fnv / recv: 小さい自作コマンドとして
+  `userland/apps/fnv/`・`userland/apps/recv/`。
+  別リポジトリ化はしない。
+- uprog / uptime / perf / ptr: 検証用として
+  `tests/guest/`。ただしゲスト内の配置 (/usr/sbin/uprog、
+  /usr/bin/uptime 等) は従来どおり。
+- screen 共有部: `userland/system/screen.c`・`screen.h`
+  として vtcon / oledcon が共有する形を維持。
+- man ページ: 所有者ごとに分けず `share/man/` に集める。
+  ゲスト内の /usr/share/man/ と姿が対応する。
+- rootfs-manifest: 配置の正本として
+  `tools/image/rootfs-manifest.txt`。成果物欄は
+  `build/riscv64/` からの相対で書く。
+- instructions.md: `kernel/arch/riscv64/` に置く。
+- assets の PNG: 生成物だが配布物として現状維持。
+- nami の生成表: 生成手順と一緒に `userland/nami/`。
+
+共有定義の `kernel/include/` は、現時点で共有ヘッダが
+無いため作らなかった。syscall 番号の共有ヘッダを作る
+ときに置き場所として使う。
+
+Qiita 記事のリンク貼り直しはこの整理の範囲外で、
+アドベントカレンダー側で扱う。貼り直しに使えるよう、
+移動前後のパスの対応表を末尾の付録に置く。
+
 ## 付録: ファイル単位の分類一覧
 
 前提コミット `fbc2a94` の追跡ファイル 268 件を
@@ -632,3 +675,192 @@ web-demo/riscv-rust-fork.patch
 web-demo/xtermjs/xterm.css
 web-demo/xtermjs/xterm.js
 ```
+
+## 付録: 移動前後のパスの対応表
+
+整理前 (`fbc2a94`) から整理後への対応。Qiita 記事の
+リンク貼り直しに使う。
+
+| 移動前 | 移動後 |
+|---|---|
+| `arch/arm64/README.md` | `kernel/arch/arm64/README.md` |
+| `arch/riscv64/atest.c` | `tests/guest/atest.c` |
+| `arch/riscv64/audio.h` | `kernel/common/audio.h` |
+| `arch/riscv64/badinsn.c` | `tests/guest/badinsn.c` |
+| `arch/riscv64/blkdev.h` | `kernel/common/blkdev.h` |
+| `arch/riscv64/boards/k210/blkdev.c` | `kernel/boards/k210/blkdev.c` |
+| `arch/riscv64/boards/k210/board.h` | `kernel/boards/k210/board.h` |
+| `arch/riscv64/boards/k210/i2c.c` | `kernel/boards/k210/i2c.c` |
+| `arch/riscv64/boards/k210/i2s.c` | `kernel/boards/k210/i2s.c` |
+| `arch/riscv64/boards/k210/kernel.ld` | `kernel/boards/k210/kernel.ld` |
+| `arch/riscv64/boards/k210/lcd.c` | `kernel/boards/k210/lcd.c` |
+| `arch/riscv64/boards/k210/lcd.h` | `kernel/boards/k210/lcd.h` |
+| `arch/riscv64/boards/k210/mshim.S` | `kernel/boards/k210/mshim.S` |
+| `arch/riscv64/boards/k210/mshim.c` | `kernel/boards/k210/mshim.c` |
+| `arch/riscv64/boards/k210/rtc.c` | `kernel/boards/k210/rtc.c` |
+| `arch/riscv64/boards/k210/sd.c` | `kernel/boards/k210/sd.c` |
+| `arch/riscv64/boards/k210/sd.h` | `kernel/boards/k210/sd.h` |
+| `arch/riscv64/boards/k210/sd_hw.c` | `kernel/boards/k210/sd_hw.c` |
+| `arch/riscv64/boards/k210/sd_hw.h` | `kernel/boards/k210/sd_hw.h` |
+| `arch/riscv64/boards/k210/smp.c` | `kernel/boards/k210/smp.c` |
+| `arch/riscv64/boards/k210/splash_logo.h` | `kernel/boards/k210/splash_logo.h` |
+| `arch/riscv64/boards/k210/start.S` | `kernel/boards/k210/start.S` |
+| `arch/riscv64/boards/k210/uart.c` | `kernel/boards/k210/uart.c` |
+| `arch/riscv64/boards/k210/vmhook.c` | `kernel/boards/k210/vmhook.c` |
+| `arch/riscv64/boards/k210/wdt.c` | `kernel/boards/k210/wdt.c` |
+| `arch/riscv64/boards/virt/board.h` | `kernel/boards/virt/board.h` |
+| `arch/riscv64/boards/virt/i2c.c` | `kernel/boards/virt/i2c.c` |
+| `arch/riscv64/boards/virt/kernel.ld` | `kernel/boards/virt/kernel.ld` |
+| `arch/riscv64/boards/virt/ramdisk.c` | `kernel/boards/virt/ramdisk.c` |
+| `arch/riscv64/boards/virt/rtc.c` | `kernel/boards/virt/rtc.c` |
+| `arch/riscv64/boards/virt/smp.c` | `kernel/boards/virt/smp.c` |
+| `arch/riscv64/boards/virt/start.S` | `kernel/boards/virt/start.S` |
+| `arch/riscv64/boards/virt/traplog.c` | `kernel/boards/virt/traplog.c` |
+| `arch/riscv64/boards/virt/uart.c` | `kernel/boards/virt/uart.c` |
+| `arch/riscv64/boards/virt/virtio_blk.c` | `kernel/boards/virt/virtio_blk.c` |
+| `arch/riscv64/boards/virt/wdt.c` | `kernel/boards/virt/wdt.c` |
+| `arch/riscv64/bridge.c` | `kernel/common/bridge.c` |
+| `arch/riscv64/bridge.h` | `kernel/common/bridge.h` |
+| `arch/riscv64/build-iwac-materials.sh` | `tools/build/build-iwac-materials.sh` |
+| `arch/riscv64/build-tako-materials.sh` | `tools/build/build-tako-materials.sh` |
+| `arch/riscv64/build.sh` | `tools/build/build-riscv64.sh` |
+| `arch/riscv64/chain.c` | `tests/guest/chain.c` |
+| `arch/riscv64/check_sd_image.py` | `tools/image/check_sd_image.py` |
+| `arch/riscv64/clock.c` | `userland/system/clock.c` |
+| `arch/riscv64/copy.c` | `userland/apps/copy.c` |
+| `arch/riscv64/crash.c` | `tests/guest/crash.c` |
+| `arch/riscv64/devtest.c` | `tests/guest/devtest.c` |
+| `arch/riscv64/display.c` | `kernel/common/display.c` |
+| `arch/riscv64/display.h` | `kernel/common/display.h` |
+| `arch/riscv64/eat.c` | `tests/guest/eat.c` |
+| `arch/riscv64/ed.c` | `userland/apps/ed.c` |
+| `arch/riscv64/elf.c` | `kernel/common/elf.c` |
+| `arch/riscv64/elf.h` | `kernel/common/elf.h` |
+| `arch/riscv64/embed.S` | `kernel/arch/riscv64/embed.S` |
+| `arch/riscv64/fat.c` | `kernel/common/fat.c` |
+| `arch/riscv64/fat.h` | `kernel/common/fat.h` |
+| `arch/riscv64/fattest.c` | `tests/guest/fattest.c` |
+| `arch/riscv64/fdtest.c` | `tests/guest/fdtest.c` |
+| `arch/riscv64/fnv/build-fnv.sh` | `userland/apps/fnv/build-fnv.sh` |
+| `arch/riscv64/fnv/fnv.c` | `userland/apps/fnv/fnv.c` |
+| `arch/riscv64/font5x7.h` | `kernel/common/font5x7.h` |
+| `arch/riscv64/fptest.c` | `tests/guest/fptest.c` |
+| `arch/riscv64/fs.c` | `kernel/common/fs.c` |
+| `arch/riscv64/fs.h` | `kernel/common/fs.h` |
+| `arch/riscv64/gdemo.c` | `tests/guest/gdemo.c` |
+| `arch/riscv64/gen_splash_logo.py` | `tools/image/gen_splash_logo.py` |
+| `arch/riscv64/getty.c` | `userland/system/getty.c` |
+| `arch/riscv64/gfx.c` | `kernel/common/gfx.c` |
+| `arch/riscv64/gfx.h` | `kernel/common/gfx.h` |
+| `arch/riscv64/gjob.c` | `tests/guest/gjob.c` |
+| `arch/riscv64/i2c.h` | `kernel/common/i2c.h` |
+| `arch/riscv64/ima.c` | `userland/apps/ima.c` |
+| `arch/riscv64/input.c` | `kernel/common/input.c` |
+| `arch/riscv64/input.h` | `kernel/common/input.h` |
+| `arch/riscv64/instructions.md` | `kernel/arch/riscv64/instructions.md` |
+| `arch/riscv64/karei/build-karei.sh` | `userland/karei/build-karei.sh` |
+| `arch/riscv64/karei/karei.c` | `userland/karei/karei.c` |
+| `arch/riscv64/karei/make_test_mid.py` | `userland/karei/make_test_mid.py` |
+| `arch/riscv64/karei/make_waves.py` | `userland/karei/make_waves.py` |
+| `arch/riscv64/karei/music/README.md` | `userland/karei/music/README.md` |
+| `arch/riscv64/karei/music/make_repertoire.py` | `userland/karei/music/make_repertoire.py` |
+| `arch/riscv64/karei/smfplay.c` | `userland/karei/smfplay.c` |
+| `arch/riscv64/kernel.c` | `kernel/common/kernel.c` |
+| `arch/riscv64/keywait.c` | `tests/guest/keywait.c` |
+| `arch/riscv64/kfs.c` | `kernel/common/kfs.c` |
+| `arch/riscv64/kfs.h` | `kernel/common/kfs.h` |
+| `arch/riscv64/klog.c` | `kernel/common/klog.c` |
+| `arch/riscv64/klog.h` | `kernel/common/klog.h` |
+| `arch/riscv64/make_kfs.py` | `tools/image/make_kfs.py` |
+| `arch/riscv64/make_rootfs.py` | `tools/image/make_rootfs.py` |
+| `arch/riscv64/make_sd_image.py` | `tools/image/make_sd_image.py` |
+| `arch/riscv64/make_test_wav.py` | `tests/host/make_test_wav.py` |
+| `arch/riscv64/man.c` | `userland/system/man.c` |
+| `arch/riscv64/man/fnv.md` | `share/man/fnv.md` |
+| `arch/riscv64/man/iwac.md` | `share/man/iwac.md` |
+| `arch/riscv64/man/kfs.md` | `share/man/kfs.md` |
+| `arch/riscv64/man/man.md` | `share/man/man.md` |
+| `arch/riscv64/man/nish.md` | `share/man/nish.md` |
+| `arch/riscv64/man/paint.md` | `share/man/paint.md` |
+| `arch/riscv64/man/pipe.md` | `share/man/pipe.md` |
+| `arch/riscv64/man/ps.md` | `share/man/ps.md` |
+| `arch/riscv64/man/signal.md` | `share/man/signal.md` |
+| `arch/riscv64/man/tako.md` | `share/man/tako.md` |
+| `arch/riscv64/man/uname.md` | `share/man/uname.md` |
+| `arch/riscv64/man/wm.md` | `share/man/wm.md` |
+| `arch/riscv64/mem.c` | `kernel/common/mem.c` |
+| `arch/riscv64/mem.h` | `kernel/common/mem.h` |
+| `arch/riscv64/misalign.c` | `tests/guest/misalign.c` |
+| `arch/riscv64/mmaptest.c` | `tests/guest/mmaptest.c` |
+| `arch/riscv64/nami/build-nami.sh` | `userland/nami/build-nami.sh` |
+| `arch/riscv64/nami/check-align.py` | `userland/nami/check-align.py` |
+| `arch/riscv64/nami/dcttab.c` | `userland/nami/dcttab.c` |
+| `arch/riscv64/nami/hufftab.c` | `userland/nami/hufftab.c` |
+| `arch/riscv64/nami/imdcttab.c` | `userland/nami/imdcttab.c` |
+| `arch/riscv64/nami/mp3dec.c` | `userland/nami/mp3dec.c` |
+| `arch/riscv64/nami/nami.c` | `userland/nami/nami.c` |
+| `arch/riscv64/nami/powtab.c` | `userland/nami/powtab.c` |
+| `arch/riscv64/nami/sfbtab.c` | `userland/nami/sfbtab.c` |
+| `arch/riscv64/nami/wavgen.c` | `tests/guest/wavgen.c` |
+| `arch/riscv64/nap.c` | `tests/guest/nap.c` |
+| `arch/riscv64/nish.c` | `userland/system/nish.c` |
+| `arch/riscv64/oled.c` | `userland/apps/oled.c` |
+| `arch/riscv64/oledcon.c` | `userland/system/oledcon.c` |
+| `arch/riscv64/page.c` | `kernel/common/page.c` |
+| `arch/riscv64/page.h` | `kernel/common/page.h` |
+| `arch/riscv64/paint.c` | `userland/apps/paint.c` |
+| `arch/riscv64/panic.h` | `kernel/common/panic.h` |
+| `arch/riscv64/perf.c` | `tests/guest/perf.c` |
+| `arch/riscv64/pipetest.c` | `tests/guest/pipetest.c` |
+| `arch/riscv64/proc.c` | `kernel/common/proc.c` |
+| `arch/riscv64/proc.h` | `kernel/common/proc.h` |
+| `arch/riscv64/ptr.c` | `tests/guest/ptr.c` |
+| `arch/riscv64/qemu-net.sh` | `tests/host/qemu-net.sh` |
+| `arch/riscv64/recv/build-recv.sh` | `userland/apps/recv/build-recv.sh` |
+| `arch/riscv64/recv/mkstream.py` | `userland/apps/recv/mkstream.py` |
+| `arch/riscv64/recv/recv.c` | `userland/apps/recv/recv.c` |
+| `arch/riscv64/redirtest.c` | `tests/guest/redirtest.c` |
+| `arch/riscv64/rootfs-manifest.txt` | `tools/image/rootfs-manifest.txt` |
+| `arch/riscv64/saver.c` | `kernel/common/saver.c` |
+| `arch/riscv64/saver.h` | `kernel/common/saver.h` |
+| `arch/riscv64/saverprog.c` | `userland/system/saverprog.c` |
+| `arch/riscv64/screen.c` | `userland/system/screen.c` |
+| `arch/riscv64/screen.h` | `userland/system/screen.h` |
+| `arch/riscv64/seek.c` | `tests/guest/seek.c` |
+| `arch/riscv64/sigtest.c` | `tests/guest/sigtest.c` |
+| `arch/riscv64/slow.c` | `tests/guest/slow.c` |
+| `arch/riscv64/smp.c` | `kernel/arch/riscv64/smp.c` |
+| `arch/riscv64/smp.h` | `kernel/arch/riscv64/smp.h` |
+| `arch/riscv64/ssd1315.c` | `kernel/common/ssd1315.c` |
+| `arch/riscv64/ssd1315.h` | `kernel/common/ssd1315.h` |
+| `arch/riscv64/stattest.c` | `tests/guest/stattest.c` |
+| `arch/riscv64/switch.S` | `kernel/arch/riscv64/switch.S` |
+| `arch/riscv64/test-drive.py` | `tests/host/test-drive.py` |
+| `arch/riscv64/test-k210.py` | `tests/host/test-k210.py` |
+| `arch/riscv64/test-select.py` | `tests/host/test-select.py` |
+| `arch/riscv64/test.sh` | `tests/host/test.sh` |
+| `arch/riscv64/time.c` | `kernel/common/time.c` |
+| `arch/riscv64/time.h` | `kernel/common/time.h` |
+| `arch/riscv64/tone.c` | `tests/guest/tone.c` |
+| `arch/riscv64/top.c` | `userland/apps/top.c` |
+| `arch/riscv64/trap.S` | `kernel/arch/riscv64/trap.S` |
+| `arch/riscv64/trap.c` | `kernel/arch/riscv64/trap.c` |
+| `arch/riscv64/trap.h` | `kernel/arch/riscv64/trap.h` |
+| `arch/riscv64/traplog.h` | `kernel/common/traplog.h` |
+| `arch/riscv64/uart.h` | `kernel/common/uart.h` |
+| `arch/riscv64/uname.c` | `userland/system/uname.c` |
+| `arch/riscv64/uprog.c` | `tests/guest/uprog.c` |
+| `arch/riscv64/uptime.c` | `tests/guest/uptime.c` |
+| `arch/riscv64/user.S` | `kernel/arch/riscv64/user.S` |
+| `arch/riscv64/user.ld` | `tools/build/user.ld` |
+| `arch/riscv64/uux.c` | `userland/apps/uux.c` |
+| `arch/riscv64/version.h` | `kernel/common/version.h` |
+| `arch/riscv64/vfs.c` | `kernel/common/vfs.c` |
+| `arch/riscv64/vfs.h` | `kernel/common/vfs.h` |
+| `arch/riscv64/vm.c` | `kernel/arch/riscv64/vm.c` |
+| `arch/riscv64/vm.h` | `kernel/arch/riscv64/vm.h` |
+| `arch/riscv64/vol.c` | `userland/apps/vol.c` |
+| `arch/riscv64/vtcon.c` | `userland/system/vtcon.c` |
+| `arch/riscv64/wdt.h` | `kernel/common/wdt.h` |
+| `arch/riscv64/wm.c` | `userland/apps/wm.c` |
+| `arch/x86_64/README.md` | `kernel/arch/x86_64/README.md` |

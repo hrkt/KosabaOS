@@ -22,7 +22,7 @@ struct blkdev {
 
 /* ボードが持つブロックデバイスを返す (無ければ 0)。
  * virt: virtio-blk があればそちら、無ければ RAM イメージ
- * (boards/virt/virtio_blk.c が選択)、k210: SD */
+ * (kernel/boards/virt/virtio_blk.c が選択)、k210: SD */
 struct blkdev *board_blkdev(void);
 
 #endif

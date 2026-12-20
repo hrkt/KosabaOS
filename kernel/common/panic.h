@@ -1,9 +1,9 @@
 /* panic.h -- カーネルが例外で止まるときの画面表示の口
  * (共通インタフェース)
  *
- * 実体はボード層: k210 は boards/k210/lcd.c (LCD に最小
+ * 実体はボード層: k210 は kernel/boards/k210/lcd.c (LCD に最小
  * フォントで PANIC と scause / sepc / stval を描く)、
- * virt は boards/virt/traplog.c (画面が無いので何もしない)。
+ * virt は kernel/boards/virt/traplog.c (画面が無いので何もしない)。
  * 設計は doc/userland-design.md 決定 3 の例外 (クラッシュ
  * 表示専用の小さなフォントを 1 つだけカーネルに残す)。
  * traplog.h と同じ受け方。

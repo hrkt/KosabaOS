@@ -65,7 +65,7 @@ satp (Sv39) で自分で有効にしている。
 ```
 
 ファームウェアがいないので、カーネルが M で起きている。
-入口 (boards/k210/start.S) が M 専用 CSR の `mhartid` で
+入口 (kernel/boards/k210/start.S) が M 専用 CSR の `mhartid` で
 hart を振り分け、`mtvec` を事故止めに設定するのはこのため。
 タイマも SBI を介さず CLINT を直接叩ける (step 3 の予定)。
 
@@ -79,7 +79,7 @@ hart を振り分け、`mtvec` を事故止めに設定するのはこのため�
 
 ## 関連
 
-- 命令単位の早見表: `arch/riscv64/instructions.md` (CSR の節)
+- 命令単位の早見表: `kernel/instructions.md` (CSR の節)
 - システムコールの仕様: `doc/syscalls.md` (こちらは仕様書)
 - K210 のドラフト Sv39 の検証結果: ゴール文書
   `k210-nommu-design-and-checklist.md` の §1 追記

@@ -3,12 +3,12 @@
 状態: 段1 実装 (2026-11-25、branch `synth-app`)。
 コマンド名は **karei**。nami と同じく IwaC の C サブセットで
 書き、iwac --kosaba --elf → nori でビルドする
-(`arch/riscv64/karei/build-karei.sh`)。OS 側 build.sh は
+(`userland/karei/build-karei.sh`)。OS 側 build.sh は
 成果物があるときだけ -DKAREI_EMBED で取り込み、拡張子なしの
 "karei" で登録する (nami と同じ流儀)。
 
 改名 (2026-11-28): アプリ名を synth から **karei** (カレイ)
-へ改めた。コマンド名・ディレクトリ (`arch/riscv64/karei/`)・
+へ改めた。コマンド名・ディレクトリ (`userland/karei/`)・
 ファイル名 (karei.c / build-karei.sh / karei.elf)・本書の
 ファイル名が対象。本文の過去の記録で旧名 synth が出る箇所
 (branch 名や変更前との比較) は当時の名前のまま残してある。
@@ -76,7 +76,7 @@
 ## SMF プレーヤー (smfplay)
 
 Standard MIDI File を再生する別プログラム `smfplay`
-(`arch/riscv64/karei/smfplay.c`、karei と同じく IwaC 製、
+(`userland/karei/smfplay.c`、karei と同じく IwaC 製、
 build-karei.sh が一緒にビルドし、OS 側は素材があるときだけ
 拡張子なしの "smfplay" で取り込む)。
 
@@ -809,7 +809,7 @@ karei.elf は 91,944 → 75,560 バイト (生成命令数の
 
 実演・負荷テスト用の本物の曲素材として、モーツァルトの
 ピアノ曲 2 曲を SMF 化して用意した。正本は生成スクリプト
-と出典メモ (`arch/riscv64/karei/music/make_repertoire.py` と
+と出典メモ (`userland/karei/music/make_repertoire.py` と
 同ディレクトリの README.md) で、生成した .mid は
 コミットしない (スクリプトが Mutopia Project の素材を
 取得して変換する)。
@@ -986,7 +986,7 @@ test.sh は ALL PASS (43 件)。
 
 ## 実機での確認手順 (次の手順)
 
-1. `karei/build-karei.sh` で karei.elf を作り、OS を BOARD=k210 でビルド
+1. `userland/karei/build-karei.sh` で karei.elf を作り、OS を BOARD=k210 でビルド
 2. Hatoba の file_push + RECV.ELF で karei.elf を SD へ送るか、
    埋め込みビルドのカーネルを SRAM ブートする
 3. Nish から `run karei fm` / `run karei psg` を実行し、

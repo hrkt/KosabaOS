@@ -1,9 +1,9 @@
 /* traplog.h -- M シムが検出したトラップの記録を
  * カーネルログへ移す口 (共通インタフェース)
  *
- * 実体はボード層: k210 は boards/k210/mshim.c (シムが
+ * 実体はボード層: k210 は kernel/boards/k210/mshim.c (シムが
  * 記録し、この関数が drain する)、virt は
- * boards/virt/traplog.c (何もしない)。設計は
+ * kernel/boards/virt/traplog.c (何もしない)。設計は
  * doc/trap-recovery-design.md。i2c.h と同じ受け方。
  */
 #ifndef KOSABAOS_TRAPLOG_H

@@ -66,7 +66,7 @@ Unix 的に整理し、物理トップの入口は `/sd` から
 ### RAM FS と埋め込み
 
 - RAM FS のファイル表は `FS_MAX_FILES = 64` 件
-  (`arch/riscv64/fs.c`)。ディレクトリも 1 件を
+  (`kernel/common/fs.c`)。ディレクトリも 1 件を
   使う。データは 4KiB ブロックの鎖で arena に
   置く。arena は virt 8MiB、K210 512KiB
   (`boards/*/board.h`)。
@@ -92,7 +92,7 @@ Unix 的に整理し、物理トップの入口は `/sd` から
 - 名前空間は単一の木で、FAT32 ボリュームは
   `/sd` に固定マウントされる。パス解決後の
   接頭辞で RAM FS / `/dev` / FAT へ振り分ける
-  (`arch/riscv64/trap.c`)。マウントは最初の
+  (`kernel/trap.c`)。マウントは最初の
   `/sd` アクセス時の遅延マウントで、カードが
   無くても起動は続く。
 - FAT は読み書き、サブディレクトリ、作成・削除・
@@ -113,7 +113,7 @@ Unix 的に整理し、物理トップの入口は `/sd` から
   - virt / QEMU: SD の役は FAT イメージファイル。
     virtio-blk があればそのイメージ、無ければ
     カーネル埋め込みの FAT32 ramdisk
-    (`boards/virt/ramdisk.c`)。qemu-net の
+    (`kernel/boards/virt/ramdisk.c`)。qemu-net の
     常駐環境ではホスト側 sd.img が永続する。
   - Wasm デモ: SD の役は FAT イメージファイル。
     現在は 8MiB の sd.img がカーネルイメージの
@@ -898,13 +898,13 @@ arena の問題は解けない。逆に rootfs 化だけでも
 
 ## 段0の実装記録 (2026-12-15)
 
-- 配置の正本は `arch/riscv64/rootfs-manifest.txt`。
+- 配置の正本は `tools/image/rootfs-manifest.txt`。
   論理配置・成果物・種別 (exec/file)・必須か素材依存か・
   対象ボードの 5 列で、現行埋め込みの複製を並べた。
   素材の組 (nami と wavgen、ikesu の 3 点等) は全部
   そろうか全部無いかのどちらかとし、一部だけある形は
   生成を止める。
-- `arch/riscv64/make_rootfs.py` が、ビルド済み成果物から
+- `tools/image/make_rootfs.py` が、ビルド済み成果物から
   `rootfs/KOSABA/...` ツリー (論理名のまま。実機カードへの
   ファイル同期の元) と `rootfs.img` (FAT32、既定 8MiB) を
   作る。両方に `VERSION.TXT` (形式版・カーネル版・
@@ -959,8 +959,8 @@ arena の問題は解けない。逆に rootfs 化だけでも
 - Nish の検索は `cwd → /bin → /usr/bin → /sd` にした。
   同名では RAM FS の `/bin` が勝つ。埋め込みはまだ残して
   いるので、段1の時点ではディスク側は複製の姿である。
-- man の試行として、`man` コマンド (`arch/riscv64/man.c`)
-  とページ 4 件 (wm / fnv / uname / man、`arch/riscv64/man/`)
+- man の試行として、`man` コマンド (`userland/system/man.c`)
+  とページ 4 件 (wm / fnv / uname / man、`share/man/`)
   をマニフェストへ足し、ディスク側 (`/usr/bin/man`、
   `/usr/share/man/*.txt`) にだけ置いた。man 自体は
   埋め込みに入れていないので、KOSABA/ が無い環境では

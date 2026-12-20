@@ -70,10 +70,10 @@ docker run --rm -it kosabaos
 終了は Ctrl-A x。永続化やディスク無し起動などの詳しい
 手順は [`docker/README.md`](docker/README.md) にある。
 
-## 現状: arch/riscv64 の最小カーネル
+## 現状: RISC-V64 の最小カーネル
 
 - 起動: QEMU virt + デフォルト BIOS (OpenSBI) の下で S-mode に入る
-- 構成: `arch/riscv64/start.S` がスタックと .bss の準備をして
+- 構成: `kernel/boards/virt/start.S` がスタックと .bss の準備をして
   C の `kmain` (`kernel.c`) を呼ぶ。UART ドライバ (`uart.c`) 越しに
   1 行出した後は echo を続け、トラップ処理 (`trap.S` / `trap.c`) が
   タイマ割り込みで 1 秒ごとに `tick N` を割り込ませる。
@@ -95,14 +95,15 @@ docker run --rm -it kosabaos
 - 実行: `./build.sh` または `./build.sh riscv64`
   （ビルドして QEMU で5秒だけ起動）
 - 確認済み出力: `hello from KosabaOS (S-mode)` の後に echo が続く
-- ファイル: `arch/riscv64/` に start.S、kernel.c、uart.c / uart.h、
-  trap.S、trap.c / trap.h、vm.c / vm.h、user.S (U モードへの出入り)、
-  uprog.c / user.ld (ユーザープログラム)、nish.c (シェル Nish)、
-  embed.S (ELF 埋め込み)、
-  elf.c / elf.h (ELF ローダ)、fs.c / fs.h (RAM ファイルシステム)、
-  proc.c / proc.h / switch.S (タスクとコンテキストスイッチ)、
-  kernel.ld (0x80200000)、build.sh、test.sh (自動検証)、run.log、
-  instructions.md (命令・レジスタ・メモリの早見表)
+- 置き場所: カーネルは `kernel/common/` (共通コード)、
+  `kernel/arch/riscv64/` (trap、vm、switch、embed 等)、
+  `kernel/boards/` (virt / k210 のボード層)。OS ユーザーランドは
+  `userland/system/` (Nish、getty、man 等)、アプリは
+  `userland/apps/` と `userland/karei/`・`userland/nami/`、
+  テスト用プログラムは `tests/guest/`、テスト駆動は `tests/host/`、
+  ビルドとイメージ生成の道具は `tools/`、man ページは `share/man/`。
+  成果物は `build/riscv64/` に出る。整理の経緯は
+  `doc/directory-layout-design.md`
 - ドキュメント: `doc/roadmap-multitasking.md` (計画と決定事項)、
   `doc/steps-1-3.html` (初心者向けまとめ)、`doc/syscalls.md`
   (システムコール仕様)
@@ -172,7 +173,7 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   ゲスト上で `iwac` として動き、libc (ヘッダは
   `/usr/include/`、ソースは `/usr/lib/`) と合わせて
   KosabaOS 上でコンパイルできる。取得と版の固定は
-  `arch/riscv64/build-iwac-materials.sh`、出所と版は
+  `tools/build/build-iwac-materials.sh`、出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` に記録される
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
   `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill` /
@@ -211,7 +212,7 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   TERMINAL WIDTH? はそのまま Enter、キーワードと変数名は
   大文字、INPUT の区切りはセミコロン、終了は ESC で
   Nish へ戻る。取得と版の固定は
-  `arch/riscv64/build-tako-materials.sh`、出所と版は
+  `tools/build/build-tako-materials.sh`、出所と版は
   ゲスト内の `/usr/share/doc/tako/NOTICE.md`、ライセンス
   表記の全文 (mist64/msbasic の 2-clause BSD と
   Microsoft BASIC-M6502 の MIT) は

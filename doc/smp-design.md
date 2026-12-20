@@ -22,7 +22,7 @@ I2S FIFO が 8 フレーム (約 0.18ms) しかなく、hart0 側の
   start.S は hart 番号を見ていない。QEMU は -smp の
   指定なし = 1 ハート
 - K210: ROM の ISP スタブが両ハートを M モードで
-  boards/k210/start.S の _start へ入れる。hart1 は
+  kernel/boards/k210/start.S の _start へ入れる。hart1 は
   その場で park (wfi ループ) に落ち、二度と起きない。
   mtvec は hart0 が park へ向ける (hart1 側は未設定)
 - カーネルのページ表は 1 枚 (メモの前提どおり共有する)
@@ -149,7 +149,7 @@ hart1_main はメールボックスのハートビートワードを
 
 virt の audio はダミー (FNV を取るだけ) なので再生係
 は要らない。hart1 の常駐ループと起こしの骨格は共通
-コードに置き、再生係の実体は boards/k210 側に置く。
+コードに置き、再生係の実体は kernel/boards/k210 側に置く。
 virt では hart1 はハートビートだけを回し、スイートは
 「2 ハートで起動しても従来どおり」を保証する。
 

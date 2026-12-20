@@ -2449,7 +2449,7 @@ static int do_kill_pid(uint64_t *frame)
  *
  * 実体はボードで違う (doc/audio-driver-design.md):
  *   - virt: ダミー。audio_write は待たずに全部受け付ける
- *   - K210: boards/k210/i2s.c の I2S ドライバが実デバイス
+ *   - K210: kernel/boards/k210/i2s.c の I2S ドライバが実デバイス
  *     へ送る (再生のペーシングで待つ)
  * どちらのボードでも、受けたバイト列の FNV-1a 64bit
  * ハッシュと総サンプル数をここで貯めておき、audio_close

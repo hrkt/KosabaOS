@@ -3,7 +3,7 @@
 
 /* font5x7.h -- 5x7 フォント表の共通置き場
  *
- * もともと boards/k210/lcd.c の中にあった表を、仮想
+ * もともと kernel/boards/k210/lcd.c の中にあった表を、仮想
  * ディスプレイ (display.c、doc/wasm-display-design.md)
  * と共有するために切り出したもの。字形データ自体は
  * ssd1315.c と libdashi の dsfont.c とバイト同一に保つ

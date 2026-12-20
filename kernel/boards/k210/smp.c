@@ -1,9 +1,9 @@
-/* boards/k210/smp.c -- hart1 の起こし (K210)
+/* kernel/boards/k210/smp.c -- hart1 の起こし (K210)
  * (doc/smp-design.md 段1)
  *
  * K210 には SBI がいないので、起こす合図は共有メモリの
  * 解放ワードにする。hart1 は起動直後から M モードで
- * k210_hart1_release を回して見ている (boards/k210/
+ * k210_hart1_release を回して見ている (kernel/boards/k210/
  * start.S の park)。hart0 のカーネル (S) が、まず
  * k210_hart1_satp に自分の sptbr を書き、次に解放
  * ワードを立てると、hart1 は k210_hart1_m_entry (M)

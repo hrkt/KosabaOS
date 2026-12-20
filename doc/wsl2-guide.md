@@ -58,13 +58,13 @@ tick 2
 
 ### まとめて動作確認する
 
-`arch/riscv64/test.sh` を実行すると、ビルドから 3 つのシナリオ
+`tests/host/test.sh` を実行すると、ビルドから 3 つのシナリオ
 (起動と tick、カーネルの echo とページフォルトデモ、
 ユーザープログラムの往復) までを自動で検証し、`ALL PASS` か
 どうかを表示します:
 
 ```sh
-cd ~/KosabaOS/arch/riscv64
+cd ~/KosabaOS/tests/host
 ./test.sh
 ```
 
@@ -73,7 +73,7 @@ cd ~/KosabaOS/arch/riscv64
 自分でキーを打って試すときは、QEMU を直接起動します:
 
 ```sh
-cd ~/KosabaOS/arch/riscv64
+cd ~/KosabaOS/tests/host
 qemu-system-riscv64 -machine virt -bios default -kernel kernel.bin -m 128M -nographic
 ```
 

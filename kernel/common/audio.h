@@ -8,7 +8,7 @@
  * 仕様は doc/syscalls.md (Ikesu 側 doc/audio-syscall.md が
  * 原案)。共通コード (trap.c) は「サンプルの流れをデバイスへ
  * 渡す」ことだけを知り、実デバイスの都合はボード層が受ける。
- * BOARD_FEATURE_AUDIO が 1 のボード (K210) は boards/k210/
+ * BOARD_FEATURE_AUDIO が 1 のボード (K210) は kernel/boards/k210/
  * i2s.c がこの 3 つを実装し、0 のボード (virt) では呼ばれ
  * ない (trap.c のダミー実装だけが動く)。設計は
  * doc/audio-driver-design.md */

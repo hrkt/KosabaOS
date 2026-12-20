@@ -1,4 +1,4 @@
-/* boards/virt/smp.c -- SBI HSM で hart1 を起こす
+/* kernel/boards/virt/smp.c -- SBI HSM で hart1 を起こす
  * (doc/smp-design.md 段1)
  *
  * OpenSBI は boot hart だけを S モードで渡し、他の

@@ -13,13 +13,13 @@ RISC-V エミュレータの上で無改造で動かす）を検討した記録�
 origin/main `3b3c68f` のソースで裏を取った。
 
 - 入口: カーネルは `0x80200000` にロードされ S モードで `_start`
-  から開始（`boards/virt/start.S`、`kernel.ld`）。RAM は
+  から開始（`kernel/boards/virt/start.S`、`kernel.ld`）。RAM は
   `0x80000000` 始まり 128MB 想定（`-m 128M`）。
 - OpenSBI 必須: QEMU 起動は全箇所 `-bios default`。ただし
   カーネルが SBI に求めるのは実質2つだけ。
   - TIME 拡張の set_timer（`trap.c` の `sbi_set_timer`）。
     タイマ割り込み周期 100ms、STIP（scause 5）のみ処理。
-  - HSM 拡張での hart1 起動試行（`boards/virt/smp.c`）。
+  - HSM 拡張での hart1 起動試行（`kernel/boards/virt/smp.c`）。
     失敗してもログを出して続行するので、エラー返しでよい。
   - 時刻読みは `time` CSR、周波数は 10MHz 前提
     （`BOARD_TIMER_HZ 10000000`）。
@@ -27,7 +27,7 @@ origin/main `3b3c68f` のソースで裏を取った。
   4KB 葉、`sfence.vma` 使用）。ユーザ領域 VA はコード
   `0x40000000`、データ `0x40200000`、スタック〜`0x40800000`。
 - UART: NS16550A 互換 `0x10000000`、割り込み不使用で
-  LSR ポーリング（`boards/virt/uart.c`）。初期化は IER=0、
+  LSR ポーリング（`kernel/boards/virt/uart.c`）。初期化は IER=0、
   DLAB 経由の分周設定、8N1、FIFO 有効化。
 - 割り込みコントローラ: PLIC は使っていない。CLINT も直接
   叩かない。外部割り込みを使うデバイスは virt 版に無い。

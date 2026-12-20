@@ -1809,7 +1809,7 @@ check_order "$out" "Nish, the KosabaOS shell" \
 report "AW oled_line syscall (oled via dmesg)" $rc
 
 echo "== scenario AY: virtio-blk persistence =="
-# virtio-blk (boards/virt/virtio_blk.c): ホスト側のイメージ
+# virtio-blk (kernel/boards/virt/virtio_blk.c): ホスト側のイメージ
 # ファイルを /mnt/sd として見せ、書いたファイルが再起動を
 # またいで残ることを見る。ドライブを付けない他のシナリオ
 # では ramdisk に落ちる (従来どおり)。イメージはビルドが

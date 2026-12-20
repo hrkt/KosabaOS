@@ -50,7 +50,7 @@
 
 K210 でも同じ `vm.c` が動く。ただし MMU はドラフト版
 Sv39 (特権仕様 v1.9 系) で、ページングの点火は M シム
-(boards/k210/mshim.c) が担い、TLB の flush は
+(kernel/boards/k210/mshim.c) が担い、TLB の flush は
 `sfence.vma` ではなく `sfence.vm`、ページフォルトは
 専用の番号ではなく一般のアクセスフォルトとして届く。
 こうした癖はボード層 (`boards/*/board.h` の

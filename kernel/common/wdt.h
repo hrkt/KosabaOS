@@ -1,7 +1,7 @@
 /* wdt.h -- ウォッチドッグの共通インタフェース
  *
- * 実体はボード層: k210 は boards/k210/wdt.c (WDT0)、
- * virt は boards/virt/wdt.c (何もしない)。設計は
+ * 実体はボード層: k210 は kernel/boards/k210/wdt.c (WDT0)、
+ * virt は kernel/boards/virt/wdt.c (何もしない)。設計は
  * doc/trap-recovery-design.md の段3。i2c.h / traplog.h
  * と同じ受け方。
  */

@@ -51,8 +51,8 @@ q で終了)、`man wm` でマニュアル、`uux wiki 富士山` で
   fgrep/kod/ktime (time は ktime の別名) と gzip/gunzip/zcat、
   libc）と tako + Microsoft BASIC は常に入る。手元に無ければ
   公開リポジトリから固定コミットを取得してビルドする
-  （取得と固定は `arch/riscv64/build-iwac-materials.sh` と
-  `arch/riscv64/build-tako-materials.sh`）。tako の起動は
+  （取得と固定は `tools/build/build-iwac-materials.sh` と
+  `tools/build/build-tako-materials.sh`）。tako の起動は
   `tako /usr/share/tako/basic.bin`。ライセンス文は rootfs 内の
   `/usr/share/licenses/` と `/usr/share/doc/iwac/NOTICE.md`、
   `/usr/share/doc/tako/NOTICE.md` にある。basic.bin の

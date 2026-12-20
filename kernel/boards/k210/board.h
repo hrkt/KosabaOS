@@ -2,7 +2,7 @@
 #define KOSABAOS_BOARD_H
 
 /* board.h (k210) -- Sipeed Maix Dock (Kendryte K210) の特性。
- * 約束事は boards/virt/board.h の冒頭コメントを見よ。
+ * 約束事は kernel/boards/virt/board.h の冒頭コメントを見よ。
  *
  * K210 の事情:
  *   - kflash -s で SRAM 0x80000000 に生バイナリが置かれ、M モードで
@@ -24,12 +24,12 @@
 #define BOARD_FEATURE_MMODE_TRAP 0
 
 /* 付属 LCD (ST7789) へ起動の進み具合を表示するか。
- * ドライバは boards/k210/lcd.c、公開部分は lcd.h。
+ * ドライバは kernel/boards/k210/lcd.c、公開部分は lcd.h。
  * 経緯は doc/k210-lcd-driver.md。 */
 #define BOARD_FEATURE_LCD 1
 
 /* オーディオ (I2S0 + TM8211 DAC) の実体があるか。
- * ドライバは boards/k210/i2s.c、設計は
+ * ドライバは kernel/boards/k210/i2s.c、設計は
  * doc/audio-driver-design.md。 */
 #define BOARD_FEATURE_AUDIO 1
 

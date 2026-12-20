@@ -25,7 +25,7 @@
  *   - ディスクリプタに渡すアドレスは物理アドレス。
  *     virt は identity map で動くので、カーネル内の
  *     バッファは仮想アドレス = 物理アドレスで渡せる
- *     (boards/virt の前提。利用者は FAT の静的バッファ)
+ *     (kernel/boards/virt の前提。利用者は FAT の静的バッファ)
  */
 
 #include <stdint.h>

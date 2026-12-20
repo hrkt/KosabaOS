@@ -194,7 +194,7 @@ vmhook の既存の割り当てで届く。
 ## 消費者: LCD の時計表示 (2026-11-07)
 
 カーネルコンソールの 't' に続く 2 人目の消費者として、
-LCD の tick 表示 (boards/k210/lcd.c の lcd_tick_draw) が
+LCD の tick 表示 (kernel/boards/k210/lcd.c の lcd_tick_draw) が
 壁時計を使うようになった。新しいタスクやスケジューラは
 作らず、既存の約 1 秒周期の描画に乗せている。
 

@@ -8,7 +8,7 @@
 #   3. スタックと .bss を用意して M シム (mshim_boot) を呼ぶ。
 #      シムがページングを点火し、S モードの kmain へ mret で
 #      降りる (step 4 でこの形に。経緯は mshim.c の冒頭)
-# スタックと .bss の用意の仕方は boards/virt/start.S と同じ。
+# スタックと .bss の用意の仕方は kernel/boards/virt/start.S と同じ。
 #
 # mhartid は「自分が何番の hart か」を読む CSR (M モード専用)。
 # 命令の意味を忘れたら instructions.md の早見表を見よ。
@@ -49,7 +49,7 @@ park0:
     j park0
 
 # --- hart1 の駐車 = 解放ワード待ち (SMP 段1、doc/smp-design.md) --------
-# hart1 はここで k210_hart1_release (boards/k210/smp.c) が
+# hart1 はここで k210_hart1_release (kernel/boards/k210/smp.c) が
 # 立つのを回して待つ。割り込みは使わない (起こす合図は
 # メモリだけ)。M 用スタックを用意してから待つのは、解放
 # 後に C の入口 (k210_hart1_m_entry) を呼ぶため。待って

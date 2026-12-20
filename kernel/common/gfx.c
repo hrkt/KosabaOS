@@ -5,7 +5,7 @@
  *   - ここ: 窓の geometry (走者番号 → 矩形)、内容領域への
  *     原点加算とクリップ、klog への要約、実描画の呼び出し
  *   - trap.c: ユーザーポインタの検証と syscall の振り分け
- *   - boards/k210/lcd.c: 実機 LCD への実描画の部品
+ *   - kernel/boards/k210/lcd.c: 実機 LCD への実描画の部品
  *   - display.c: Wasm デモの仮想ディスプレイへの実描画
  *     (doc/wasm-display-design.md)。どちらも無い環境では
  *     実描画をせず klog 要約だけが残る

@@ -13,7 +13,7 @@
 - LCD は今はカーネルだけのもの: 起動画面（kernel.c）と
   時計タスク（proc.c の clock task が lcd_tick_draw）だけが
   描く。ユーザープログラムから画面に触る口は無い。
-- 土台は boards/k210/lcd.c にある（init / fill_rect /
+- 土台は kernel/boards/k210/lcd.c にある（init / fill_rect /
   draw_text（scale 付き）/ draw_u32 / tick 描画。経緯は
   doc/k210-lcd-driver.md、仕組みは doc/lcd-basics.md）。
 - ジョブ制御で「走者（runner）」と「コンソールの持ち主
@@ -125,7 +125,7 @@ gfx: close r=1
 - 共通: `gfx.c` / `gfx.h`（窓の表、geometry、クリップ、
   syscall の実体、klog 要約）。syscall の振り分けは
   trap.c の do_syscall に 43〜47 を足す。
-- ボード層: LCD のある環境では boards/k210/lcd.c の
+- ボード層: LCD のある環境では kernel/boards/k210/lcd.c の
   既存部品を使う。文字のクリップ描画だけ lcd 側に
   `lcd_draw_text_clip` を足す（字形表は lcd.c の持ち物
   なので、クリップもそこで閉じる）。LCD の無い環境では
