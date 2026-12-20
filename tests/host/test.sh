@@ -3399,6 +3399,87 @@ fi
 fi
 report "BW gzip / gunzip / zcat (deflate stage 1)" $rc
 
+echo "== scenario BX: diff (diffseq stage 0) =="
+# diff 段0。主成果物は libc の核 (diffseq.c、
+# Myers の線形空間版) で、diff コマンドは
+# 副産物として薄い。normal / unified 形式、
+# 同一で終了ステータス0、差異で1、パイプ経由の
+# stdin、man を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/diff.elf ]; then
+    echo "  (iwac materials absent: diff skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bx-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bx-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bx1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo alpha > /tmp/diff-a.txt\n
+wait nish>
+send echo beta >> /tmp/diff-a.txt\n
+wait nish>
+send echo gamma >> /tmp/diff-a.txt\n
+wait nish>
+send echo alpha > /tmp/diff-b.txt\n
+wait nish>
+send echo BETA >> /tmp/diff-b.txt\n
+wait nish>
+send echo gamma >> /tmp/diff-b.txt\n
+wait nish>
+send diff /tmp/diff-a.txt /tmp/diff-b.txt\n
+wait 2c2
+wait < beta
+wait > BETA
+wait nish>
+send diff -u /tmp/diff-a.txt /tmp/diff-b.txt\n
+wait @@ -1,3 +1,3 @@
+wait -beta
+wait +BETA
+wait nish>
+send set -v\n
+wait verbose jobs on
+wait nish>
+send diff /tmp/diff-a.txt /tmp/diff-a.txt\n
+wait status=0
+wait nish>
+send diff -q /tmp/diff-a.txt /tmp/diff-b.txt\n
+wait differ
+wait status=1
+wait nish>
+send set +v\n
+wait verbose jobs off
+wait nish>
+send echo alpha | diff - /tmp/diff-a.txt\n
+wait 1a2,3
+wait > beta
+wait > gamma
+wait nish>
+send man diff\n
+wait diff -
+wait nish>
+send man diffseq\n
+wait diffseq_work_words
+wait nish>
+send niecho bx-done\n
+wait bx-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bx1.log)
+check_order "$out" "2c2" "< beta" "> BETA" \
+    "@@ -1,3 +1,3 @@" "-beta" "+BETA" \
+    "status=0" "differ" "status=1" \
+    "1a2,3" "> beta" "> gamma" \
+    "diff -" "diffseq_work_words" "bx-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "BX diff (diffseq stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

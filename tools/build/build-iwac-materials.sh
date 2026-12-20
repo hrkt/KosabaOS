@@ -24,6 +24,8 @@
 #                             mkdir/rmdir)
 #   iwac-materials/gunzip.elf gzip 圧縮・伸長 (自前実装、核は
 #                             libc/deflate.c。gzip/zcat も同じ実体)
+#   iwac-materials/diff.elf   差分表示 (自前実装、核は
+#                             libc/diffseq.c)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -50,7 +52,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-615ec1c608c649192fcb513264497e5ecdd61934}
+IWAC_REV=${IWAC_REV:-c244afc10260ac9fd100f79126925c62ae024d04}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -99,6 +101,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/ports/rmdir" \
     "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
     "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
+    "$OUT/userland/own/diff" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -203,7 +206,13 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
 # ため。実測)
 (cd "$SRC" && "$IWAC" --caps big -I libc userland/own/gunzip/gunzip.c \
     libc/deflate.c $LIBC_FILE > "$OUT/gunzip.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip built"
+# diff は自前実装。主成果物は libc の核
+# (diffseq.c、Myers の線形空間版) で、コマンドは
+# 副産物として薄い。レシピは
+# userland/own/diff/README.md の形
+(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/diff/diff.c \
+    libc/diffseq.c $LIBC_FILE > "$OUT/diff.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -242,6 +251,9 @@ cp "$SRC/userland/own/ktime/ktime.c" "$SRC/userland/own/ktime/README.md" \
 cp "$SRC/userland/own/gunzip/gunzip.c" \
    "$SRC/userland/own/gunzip/README.md" \
    "$OUT/userland/own/gunzip/"
+cp "$SRC/userland/own/diff/diff.c" \
+   "$SRC/userland/own/diff/README.md" \
+   "$OUT/userland/own/diff/"
 cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
@@ -259,7 +271,8 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/rm.md" "$SRC/man/mkdir.md" "$SRC/man/rmdir.md" \
    "$SRC/man/fileops.md" "$SRC/man/deflate.md" \
    "$SRC/man/gzip.md" "$SRC/man/gunzip.md" \
-   "$SRC/man/zcat.md" \
+   "$SRC/man/zcat.md" "$SRC/man/diffseq.md" \
+   "$SRC/man/diff.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -401,7 +414,29 @@ IwaC リポジトリ (https://github.com/hrkt/IwaC) として
 RFC 1952 (gzip) の公開仕様を基準にクリーンルームで
 作っており、既存の実装のコードは使っていません。
 /usr/bin/gzip と /usr/bin/gzip と zcat は同じ実体を生成時に複製した別名です。
+
+/usr/bin/diff は2ファイルの差分表示の自前実装です。
+段0は2ファイル比較、normal 形式と unified 形式、
+-q、-a、-L、標準入力、片方ディレクトリまでで、
+再帰や context 形式はまだありません。主成果物は
+libc の核 (/usr/lib/diffseq.c、/usr/include/diffseq.h)
+で、コマンドは副産物として薄く置いています。
+元ソースは /usr/share/userland/own/diff/、表記は
+/usr/share/licenses/diff.txt にあります。
 GUNZIPEOF
+
+# diff も自前実装なので、ライセンス文は
+# その旨を書く。核 (libc/diffseq.c) も同じ扱い。
+cat > "$OUT/licenses/diff.txt" <<'DIFFEOF'
+diff (file comparison)
+
+diff と、核である libc/diffseq.c は
+IwaC リポジトリ (https://github.com/hrkt/IwaC) として
+書かれた自前実装です。POSIX の diff ユーティリティ
+仕様と Myers (1986) の公開情報を基準に
+クリーンルームで作っており、既存の実装の
+コードは使っていません。
+DIFFEOF
 
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
@@ -452,7 +487,7 @@ true と false は public domain です。
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
-## fgrep と kod と ktime と gzip
+## fgrep と kod と ktime と gzip と diff
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/userland/own/fgrep/、
@@ -476,12 +511,21 @@ gzip 形式の圧縮・伸長の自前実装です。圧縮は
 /usr/share/licenses/gunzip.txt にあります。
 gzip と zcat は同じ実体を生成時に複製した別名です。
 
+/usr/bin/diff は2ファイルの差分表示の自前実装です。
+段0は2ファイル比較、normal 形式と unified 形式、
+-q、-a、-L、標準入力、片方ディレクトリまでで、
+再帰や context 形式はまだありません。主成果物は
+libc の核 (/usr/lib/diffseq.c、/usr/include/diffseq.h)
+で、コマンドは副産物として薄く置いています。
+元ソースは /usr/share/userland/own/diff/、表記は
+/usr/share/licenses/diff.txt にあります。
+
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
 (nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
 time は例外で、
-ktime の別名として同じ実体を置いています。gzip / gunzip / zcat も
-例外で、gzip 形式互換で相互運用できる自作として
+ktime の別名として同じ実体を置いています。gzip / gunzip / zcat と
+diff も例外で、形式互換で相互運用できる自作として
 素の名前を使っています。
 EOF
 echo "iwac-materials: done -> $OUT"

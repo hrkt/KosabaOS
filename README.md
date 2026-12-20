@@ -197,12 +197,17 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   コマンドは副産物として薄い。元ソースはゲスト内の
   `/usr/share/userland/own/gunzip/`、表記は
   `/usr/share/licenses/gunzip.txt`
+- `diff` — 2ファイルの差分表示の自前実装。主成果物は
+  libc の核 (`/usr/lib/diffseq.c`、Myers の線形空間版) で、
+  コマンドは副産物として薄い。元ソースはゲスト内の
+  `/usr/share/userland/own/diff/`、表記は
+  `/usr/share/licenses/diff.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gzip` / `gunzip` / `zcat` も例外で、gzip 形式互換で
+  `gzip` / `gunzip` / `zcat` と `diff` も例外で、形式互換で
   相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
