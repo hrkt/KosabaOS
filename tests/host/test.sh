@@ -50,26 +50,26 @@ for f in build/ikesu build/player.wasm testdata/test.mp3; do
     fi
 done
 
-# nami (シナリオ AC) の素材。nami/build-nami.sh の成果物が
+# nami (シナリオ AC) の素材。userland/nami/build-nami.sh の成果物が
 # そろっているときだけ AC が有効になる (U と同じ扱い)
 nami_have=1
-for f in "$REPO/arch/riscv64/nami/nami" "$REPO/arch/riscv64/nami/wavgen"; do
+for f in "$REPO/userland/nami/nami" "$REPO/userland/nami/wavgen"; do
     if [ ! -f "$f" ]; then
         nami_have=0
     fi
 done
 
-# recv (シナリオ AL) の素材。recv/build-recv.sh の成果物が
+# recv (シナリオ AL) の素材。userland/apps/recv/build-recv.sh の成果物が
 # あるときだけ AL が有効になる (AC と同じ扱い)
 recv_have=1
-if [ ! -f "$REPO/arch/riscv64/recv/recv" ]; then
+if [ ! -f "$REPO/userland/apps/recv/recv" ]; then
     recv_have=0
 fi
 
-# fnv (シナリオ BG) の素材。fnv/build-fnv.sh の成果物が
+# fnv (シナリオ BG) の素材。userland/apps/fnv/build-fnv.sh の成果物が
 # あるときだけ BG が有効になる (AL と同じ扱い)
 fnv_have=1
-if [ ! -f "$REPO/arch/riscv64/fnv/fnv" ]; then
+if [ ! -f "$REPO/userland/apps/fnv/fnv" ]; then
     fnv_have=0
 fi
 
@@ -1054,7 +1054,7 @@ report "Z gfx windows (open/draw/focus/done/close via dmesg)" $?
 
 echo "== scenario AC: nami player (optional) =="
 # nami (音声ファイル再生プレーヤー、doc/nami-design.md) の
-# 検証。素材 (nami/build-nami.sh の成果物) があるときだけ
+# 検証。素材 (userland/nami/build-nami.sh の成果物) があるときだけ
 # 有効で、無いときは SKIP (U と同じ扱い)。virt の SD
 # イメージに入れた TEST.WAV を `run nami` で再生し、
 # dmesg の "audio: close" 行の samples / fnv が、test.wav
@@ -1414,7 +1414,7 @@ echo "== scenario AL: serial file receive (recv) =="
 # することと、最初の ACK (0x06 0x00) が生ログに出る
 # ことを見る (doc/recv-design.md)
 if [ "$recv_have" -eq 1 ]; then
-    python3 "$REPO/arch/riscv64/recv/mkstream.py" > test-al-stream.bin 2> test-al-expect.txt
+    python3 "$REPO/userland/apps/recv/mkstream.py" > test-al-stream.bin 2> test-al-expect.txt
     exp_size=$(sed -n 's/.*size=\([0-9]*\).*/\1/p' test-al-expect.txt)
     exp_fnv=$(sed -n 's/.*fnv=\([0-9a-f]*\).*/\1/p' test-al-expect.txt)
     # このシナリオだけ -nographic を使わない: -nographic の

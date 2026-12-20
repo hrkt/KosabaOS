@@ -110,8 +110,8 @@ if [ -z "${IWAC_DIR:-}" ] && [ ! -d "$REPO/../../iwac/iwac" ]; then
     IWAC_DIR="$ARCH/.iwac-src"
     export IWAC_DIR
 fi
-if [ -f "$REPO/arch/riscv64/fnv/build-fnv.sh" ]; then
-    sh "$REPO/arch/riscv64/fnv/build-fnv.sh" >/dev/null
+if [ -f "$REPO/userland/apps/fnv/build-fnv.sh" ]; then
+    sh "$REPO/userland/apps/fnv/build-fnv.sh" >/dev/null
     echo "build-demo: fnv material built"
     MATERIALS="$MATERIALS,fnv"
 fi

@@ -31,7 +31,7 @@
 set -e
 cd "$(dirname "$0")"
 
-IWAC_DIR=${IWAC_DIR:-../../../../../iwac/iwac}
+IWAC_DIR=${IWAC_DIR:-../../../../iwac/iwac}
 if [ ! -x "$IWAC_DIR/iwac" ]; then
     (cd "$IWAC_DIR" && ./build.sh)
 fi
