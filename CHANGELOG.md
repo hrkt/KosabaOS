@@ -65,6 +65,24 @@
 
 ### 追加
 
+- IwaC を 7a4a87d (libc 0.13.0 据え置き) へ追随。
+  多倍長計算の段1として、`bc` を Web デモと
+  Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
+  man、ライセンス文)。dc と同じ libc の核
+  (`/usr/lib/bignum.c` の多倍長整数と
+  `/usr/lib/decnum.c` の10進小数層) の利用者で、
+  コマンドは副産物として薄い (C 風の文法、
+  関数定義・再帰・配列・制御文、任意精度の
+  10進小数と POSIX bc の scale 規則、
+  ibase/obase)。`-l` 数学ライブラリ
+  (s/c/a/l/e、j は無し) は bc 言語で書いた
+  `bc.library` が正本で、コマンドは同じ本文を
+  埋め込んで読むためファイル無しでも使える。
+  正本は `/usr/share/bc.library` にも置いた。
+  名前は言語互換で相互運用できる自作として
+  素の名前を使う (名前の約束の例外、
+  fgrep・gzip・diff・patch・tar・dc と同じ)。
+  QEMU シナリオ CB を追加
 - IwaC を d6fbf4c (libc 0.13.0) へ追随。多倍長計算の
   段0として、多倍長整数の核 (`/usr/lib/bignum.c`、
   `/usr/include/bignum.h`、基数 10^9 のリム) と
@@ -75,8 +93,7 @@
   man、ライセンス文)。主成果物は libc 相当で OS 層でも
   使える核であり、コマンドは副産物として薄い
   (逆ポーランド式、四則・剰余・べき乗・平方根、
-  レジスタと配列、マクロ、ibase/obase/scale。
-  bc は段1で同じ10進小数層の利用者として足す)。
+  レジスタと配列、マクロ、ibase/obase/scale)。
   名前は言語互換で相互運用できる自作として素の名前を使う
   (名前の約束の例外、fgrep・gzip・diff・patch・tar と同じ)。
   QEMU シナリオ CA を追加
