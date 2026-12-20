@@ -3938,6 +3938,201 @@ fi
 fi
 report "CD cat / head latest" $rc
 
+echo "== scenario CE: environment variables (env stage 0-1) =="
+# 環境変数段0・段1 (doc/env-design.md)。getty の初期環境、
+# Nish の変数・export・unset・展開・前置き代入、前面・背景・
+# パイプライン両段への継承、空白を含む値、cd の PWD /
+# OLDPWD / HOME、envtest spawn による上限・不正入力の
+# 起動失敗、古い入口 (envold / uprog) の互換を見る。
+# IwaC 側 env コマンドは未同梱でも envtest で確認する
+drive test-ce.log 90 <<'EOF'
+wait nish>
+send /test/envtest initial\n
+wait envtest initial ok
+wait nish>
+send export\n
+wait PATH=.:/bin:/usr/bin:/mnt/sd
+wait TERM=vt100
+wait PWD=/
+wait nish>
+send MARKER=front\n
+wait nish>
+send export MARKER\n
+wait nish>
+send /test/envtest get MARKER\n
+wait envget MARKER=front
+wait nish>
+send LOCAL=secret\n
+wait nish>
+send /test/envtest get LOCAL MARKER\n
+wait envget LOCAL=<unset>
+wait envget MARKER=front
+wait nish>
+send niecho $MARKER-${LOCAL}-$UNDEF-end\n
+wait front-secret--end
+wait nish>
+send MARKER=prefix /test/envtest get MARKER\n
+wait envget MARKER=prefix
+wait nish>
+send /test/envtest get MARKER\n
+wait envget MARKER=front
+wait nish>
+send /test/envtest get MARKER &\n
+wait started
+wait envget MARKER=front
+send niecho ce-bg-done\n
+wait ce-bg-done
+wait nish>
+send fg 3\n
+wait nish>
+send MARKER=stage1 /test/envtest get MARKER | /test/pipetest copy\n
+wait envget MARKER=stage1
+wait nish>
+send /test/pipetest gen 5 | MARKER=stage2 /test/envtest get MARKER\n
+wait envget MARKER=stage2
+wait nish>
+send CMD=/test/envtest\n
+wait nish>
+send $CMD get MARKER\n
+wait envget MARKER=front
+wait nish>
+send OUT=ce-out.txt\n
+wait nish>
+send /test/envtest get MARKER > $OUT\n
+wait nish>
+send nicat ce-out.txt\n
+wait envget MARKER=front
+wait nish>
+send nimkdir sp dir\n
+wait created sp dir
+wait nish>
+send cd sp dir\n
+wait nish>
+send pwd\n
+wait /sp dir
+wait nish>
+send /test/envtest show $PWD\n
+wait envtest argc=3
+wait argv[2] len=7 </sp dir>
+wait nish>
+send /test/envtest get PWD OLDPWD\n
+wait envget PWD=/sp dir
+wait envget OLDPWD=/
+wait nish>
+send FOO=$PWD /test/envtest get FOO\n
+wait envget FOO=/sp dir
+wait nish>
+send cd\n
+wait nish>
+send pwd\n
+wait nish>
+send niecho $OLDPWD\n
+wait /sp dir
+wait nish>
+send nirmdir sp dir\n
+wait removed sp dir
+wait nish>
+send unset MARKER\n
+wait nish>
+send /test/envtest get MARKER\n
+wait envget MARKER=<unset>
+wait nish>
+send export MARKER=again\n
+wait nish>
+send MARKER=changed\n
+wait nish>
+send /test/envtest get MARKER\n
+wait envget MARKER=changed
+wait nish>
+send export LATER\n
+wait nish>
+send /test/envtest get LATER\n
+wait envget LATER=<unset>
+wait nish>
+send LATER=now\n
+wait nish>
+send /test/envtest get LATER\n
+wait envget LATER=now
+wait nish>
+send HOME=/test\n
+wait nish>
+send cd\n
+wait nish>
+send pwd\n
+wait /test
+wait nish>
+send cd /\n
+wait nish>
+send HOME=/\n
+wait nish>
+send MARKER=spawnmark\n
+wait nish>
+send /test/envtest spawn\n
+wait envtest spawn ok
+wait nish>
+send MARKER=oldmark\n
+wait nish>
+send /test/envold\n
+wait envget MARKER=oldmark
+wait envold ok
+wait nish>
+send run /sbin/uprog aa bb\n
+wait args: aa bb
+send q
+wait nish>
+send help\n
+wait export [NAME[=value] ...]
+wait nish>
+send set\n
+wait verbose jobs off
+wait nish>
+send niecho ce-done\n
+wait ce-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-ce.log)
+rc=0
+case "$out" in *"envtest FAIL"*) echo "  unexpected: envtest FAIL"; rc=1 ;; esac
+case "$out" in *"envget MARKER=bad"*) echo "  unexpected: rejected env ran"; rc=1 ;; esac
+case "$out" in *"envget LOCAL=secret"*) echo "  unexpected: unexported var leaked"; rc=1 ;; esac
+check_order "$out" \
+    "envtest initial ok" \
+    "PATH=.:/bin:/usr/bin:/mnt/sd" \
+    "TERM=vt100" \
+    "envget MARKER=front" \
+    "envget LOCAL=<unset>" \
+    "front-secret--end" \
+    "envget MARKER=prefix" \
+    "envget MARKER=stage1" \
+    "envget MARKER=stage2" \
+    "argv[2] len=7 </sp dir>" \
+    "envget PWD=/sp dir" \
+    "envget FOO=/sp dir" \
+    "envget MARKER=<unset>" \
+    "envget MARKER=changed" \
+    "envget LATER=now" \
+    "envget MARKER=spawnmark" \
+    "envget MARKER=explicit" \
+    "envget MARKER=argvform" \
+    "argv[2] len=11 <hello world>" \
+    "envget MARKER=jobargv" \
+    "envc=64 envtotal=4096" \
+    "envc=1 envtotal=1024" \
+    "envtest argc=32" \
+    "argvlen=7,3,1023,1023,1023,11" \
+    "envtest reject env duplicate ok" \
+    "envtest reject argv bad array ptr ok" \
+    "envtest reject job env duplicate ok" \
+    "envtest spawn ok" \
+    "envget MARKER=oldmark" \
+    "envold ok" \
+    "args: aa bb" \
+    "ce-done" \
+    "[kernel] back from user program" || rc=1
+report "CE environment variables (env stage 0-1)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

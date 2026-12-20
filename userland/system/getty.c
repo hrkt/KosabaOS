@@ -23,6 +23,19 @@
  *     コンソールへ落ちる
  * 将来、必要が出てきたら「正常終了でも起こし直す」形
  * (Unix の getty) へ変える余地を残す。
+ *
+ * 初期環境 (環境変数段0、doc/env-design.md): カーネルから
+ * 受け取った固定の初期環境を、出力先に合わせて TERM だけ
+ * 分けて常駐と Nish へ明示的に渡す。シリアルと LCD は
+ * ANSI 前提で vt100、OLED は 21 桁 x 8 行で vt100 の
+ * 全画面前提が合わないため dumb とする (ESC の解釈自体は
+ * screen.c が行うが、大きさを名乗らない側に倒す)。
+ * PATH は Nish の固定検索順 (cwd → /bin → /usr/bin →
+ * /mnt/sd) をそのまま写した値で、検索の環境化は段2。
+ * SHELL は実在する /bin/nish。COLUMNS / TZ / USER /
+ * LOGNAME は置かない (理由は env-design.md 2.6)。
+ * Nish がフォルトで起こし直されると、変更分は消えて
+ * この初期環境に戻る。
  */
 
 #define SYS_PUTC 1
@@ -78,11 +91,34 @@ static void exit_(long status)
     }
 }
 
+/* 固定の初期環境。TERM だけ出力先で分ける (上の説明) */
+static const char *const env_vt100[] = {
+    "PATH=.:/bin:/usr/bin:/mnt/sd",
+    "HOME=/",
+    "SHELL=/bin/nish",
+    "TERM=vt100",
+    "LANG=C.UTF-8",
+    "TMPDIR=/tmp",
+    "PWD=/",
+    0,
+};
+static const char *const env_oled[] = {
+    "PATH=.:/bin:/usr/bin:/mnt/sd",
+    "HOME=/",
+    "SHELL=/bin/nish",
+    "TERM=dumb",
+    "LANG=C.UTF-8",
+    "TMPDIR=/tmp",
+    "PWD=/",
+    0,
+};
+
 __attribute__((section(".text.start")))
 void _start(void)
 {
     int faults = 0;
     int oled_front = 0;
+    const char *const *env = env_vt100;
 
     log_("getty: start\n");
     /* コンソールのキューを drain する常駐は 1 つだけ。
@@ -93,18 +129,20 @@ void _start(void)
         if (fd >= 0) {
             syscall3(SYS_CLOSE, fd, 0, 0);
             oled_front = 1;
+            env = env_oled;
         }
     }
     /* スタートアップ (決定 5)。時計とコンソールクライアント */
-    syscall3(SYS_JOB_RUN, (long)"/sbin/clock", (long)"clock", 0);
+    syscall3(SYS_JOB_RUN, (long)"/sbin/clock", (long)"clock",
+             (long)env);
     if (oled_front) {
         syscall3(SYS_JOB_RUN, (long)"/sbin/oledcon",
-                 (long)"oledcon", 0);
+                 (long)"oledcon", (long)env);
         syscall3(SYS_CONSOLE_SET_OUT, 2, 0, 0);
         log_("getty: oled front (/etc/OLEDCON)\n");
     } else {
         syscall3(SYS_JOB_RUN, (long)"/sbin/vtcon",
-                 (long)"vtcon", 0);
+                 (long)"vtcon", (long)env);
         /* W3: マーカーがあれば液晶を前面にしてから
          * Nish を起こす */
         long fd = syscall3(SYS_OPEN, (long)"/etc/VTFRONT", 0, 0);
@@ -122,7 +160,7 @@ void _start(void)
     syscall3(SYS_SLEEP_MS, 50, 0, 0);
     for (;;) {
         long r = syscall3(SYS_EXEC, (long)"/bin/nish",
-                          (long)"nish", 0);
+                          (long)"nish", (long)env);
         if (r == -2) {
             /* Nish がフォルトで落ちた: 起こし直す */
             faults++;

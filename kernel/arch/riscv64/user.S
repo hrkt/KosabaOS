@@ -1,9 +1,10 @@
 # user.S -- ユーザーモードへの出入り (riscv64)
 # ======================================================
-# user_launch(entry, user_stack_top, argc, argv)
+# user_launch(entry, user_stack_top, argc, argv, envp)
 #   カーネルの文脈 (戻り先やレジスタ) を kernel_context に保存して
 #   から、ユーザーモードへ sret で降りる。降りる直前に a0 = argc、
-#   a1 = argv に差し替える (プログラムの入口の約束)。
+#   a1 = argv、a2 = envp に差し替える (プログラムの入口の約束。
+#   環境変数段0、doc/env-design.md)。
 #   ユーザープログラムが
 #   exit システムコールを呼ぶと、user_exit_jump が保存した文脈を
 #   復元して、user_launch の呼び出し元に「戻って」くる。
@@ -74,7 +75,9 @@ user_launch:
 
     csrw sepc, a0           # 降り先はプログラムの入口
     mv sp, a1               # スタックはユーザー側のものに
-    mv a0, a2               # 入口の約束: a0 = argc
+    mv t1, a2               # argc を退避 (a2 は envp に使う)
+    mv a2, a4               # 入口の約束: a2 = envp
+    mv a0, t1               #             a0 = argc
     mv a1, a3               #             a1 = argv
     sret                    # ユーザーモードへ
 

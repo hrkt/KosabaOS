@@ -23,6 +23,21 @@
 
 ## Unreleased
 
+### 追加
+
+- 環境変数の段0・段1 (KosabaOS 側、doc/env-design.md)。
+  入口 ABI に a2 = envp を足し、exec (8) / job_run (20) の
+  a2 を envp 配列として定義 (NULL は起動時環境の引き継ぎ、
+  空配列は空の環境)、exec_argv (26) / job_run_argv (27) を
+  開いた。getty が固定の初期環境 (PATH / HOME / SHELL /
+  TERM / LANG / TMPDIR / PWD。TERM はシリアル・LCD が
+  vt100、OLED が dumb) を常駐と Nish へ渡す。Nish は
+  シェル変数と export 済み環境を分けて持ち、代入・
+  export・unset・$NAME / ${NAME} 展開・コマンド前置き
+  代入を受け付け、cd で PWD / OLDPWD を更新する。
+  PATH による検索と locale 接続は段2。IwaC 側
+  (libc の environ 一族と外部 env コマンド) は並行実装中
+
 ### 変更
 
 - cat と head を OpenBSD 最新版の移植へ差し替えた

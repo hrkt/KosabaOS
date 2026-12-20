@@ -501,25 +501,59 @@ void vm_fault_demo(void)
 
 /* --- exec のためのアドレス変換と引数の配置 ------------------------- */
 
-/* スタック末尾への引数の配置 (vm.h の説明参照)。置き先は台帳の
- * ページで、書き込みは台帳経由の物理アドレスで行う */
-#define ARGV_MAX_TOKENS 16
+/* スタック末尾への引数と環境の配置 (vm.h の説明参照)。
+ * 置き先は台帳のページで、書き込みは台帳経由の物理
+ * アドレスで行う。配置は下から argv 配列、envp 配列、
+ * 文字列群の順で、sp は従来どおり argv 配列の先頭
+ * (16 バイト境界) である。古いバイナリは a2 を読まない
+ * ので壊れない (doc/env-design.md 2.1) */
+#define ARGV_MAX_TOKENS 32
+#define ENV_MAX_TOKENS 64
 
-uint64_t user_stack_setup_argv(struct user_pages *up, int argc,
-                               const char *const *tokens,
-                               uint64_t *argv_va)
+/* 文字列 1 本を cursor の下へ置き、新しい cursor を返す。
+ * 置いた場所の VA が *va に返る。置けなければ 0 */
+static uint64_t stack_place_string(struct user_pages *up,
+                                   uint64_t cursor, const char *s,
+                                   uint64_t *va)
+{
+    uint64_t len = 0, j;
+
+    while (s[len] != '\0') {
+        len++;
+    }
+    len++;  /* NUL の分 */
+    cursor -= len;
+    for (j = 0; j < len; j++) {
+        uint64_t pa = vm_pages_va_to_pa(up, cursor + j);
+        if (pa == 0) {
+            return 0;
+        }
+        *(char *)pa = s[j];
+    }
+    *va = cursor;
+    return cursor;
+}
+
+uint64_t user_stack_setup_argv_env(struct user_pages *up, int argc,
+                                   const char *const *tokens,
+                                   int envc,
+                                   const char *const *env_tokens,
+                                   uint64_t *argv_va,
+                                   uint64_t *envp_va)
 {
     uint64_t str_va[ARGV_MAX_TOKENS];
+    uint64_t env_va[ENV_MAX_TOKENS];
     uint64_t cursor = USER_STACK_TOP_VA;  /* 末尾 (排他的) */
     int i;
 
-    if (argc > ARGV_MAX_TOKENS) {
-        argc = ARGV_MAX_TOKENS;
+    if (argc < 0 || argc > ARGV_MAX_TOKENS ||
+        envc < 0 || envc > ENV_MAX_TOKENS) {
+        return 0;  /* 呼び出し側で検証済みのはずの上限 */
     }
-    /* 文字列と argv 配列と整列の余りが収まる分だけ、末尾側の
+    /* 文字列と両配列と整列の余りが収まる分だけ、末尾側の
      * スタックページを用意しておく */
     {
-        uint64_t need = (uint64_t)(argc + 1) * 8 + 16;
+        uint64_t need = (uint64_t)(argc + 1 + envc + 1) * 8 + 16;
         int j;
         for (j = 0; j < argc; j++) {
             uint64_t len = 0;
@@ -528,29 +562,36 @@ uint64_t user_stack_setup_argv(struct user_pages *up, int argc,
             }
             need += len + 1;
         }
+        for (j = 0; j < envc; j++) {
+            uint64_t len = 0;
+            while (env_tokens[j][len] != '\0') {
+                len++;
+            }
+            need += len + 1;
+        }
         if (vm_stack_prepare(up, need) != 0) {
             return 0;
         }
     }
-    /* 文字列を末尾から積む (最後の引数から置く) */
-    for (i = argc - 1; i >= 0; i--) {
-        uint64_t len = 0, j;
-        while (tokens[i][len] != '\0') {
-            len++;
+    /* 文字列を末尾から積む (環境、引数の順に下へ) */
+    for (i = envc - 1; i >= 0; i--) {
+        cursor = stack_place_string(up, cursor, env_tokens[i],
+                                    &env_va[i]);
+        if (cursor == 0) {
+            return 0;
         }
-        len++;  /* NUL の分 */
-        cursor -= len;
-        for (j = 0; j < len; j++) {
-            uint64_t pa = vm_pages_va_to_pa(up, cursor + j);
-            if (pa == 0) {
-                return 0;
-            }
-            *(char *)pa = tokens[i][j];
-        }
-        str_va[i] = cursor;
     }
-    /* その下に argv 配列。16 バイト境界に揃え、そこが新しい sp */
-    cursor -= (uint64_t)(argc + 1) * 8;
+    for (i = argc - 1; i >= 0; i--) {
+        cursor = stack_place_string(up, cursor, tokens[i],
+                                    &str_va[i]);
+        if (cursor == 0) {
+            return 0;
+        }
+    }
+    /* その下に argv 配列と envp 配列を並べる。argv 配列の
+     * 先頭を 16 バイト境界に揃え、そこが新しい sp。
+     * envp 配列は argv[argc] = NULL の直後に続く */
+    cursor -= (uint64_t)(argc + 1 + envc + 1) * 8;
     cursor &= ~15ULL;
     for (i = 0; i <= argc; i++) {
         uint64_t pa = vm_pages_va_to_pa(up, cursor + (uint64_t)i * 8);
@@ -560,7 +601,16 @@ uint64_t user_stack_setup_argv(struct user_pages *up, int argc,
         *(uint64_t *)pa = i < argc ? str_va[i] : 0;
     }
     *argv_va = cursor;
-    return cursor;
+    cursor += (uint64_t)(argc + 1) * 8;
+    for (i = 0; i <= envc; i++) {
+        uint64_t pa = vm_pages_va_to_pa(up, cursor + (uint64_t)i * 8);
+        if (pa == 0) {
+            return 0;
+        }
+        *(uint64_t *)pa = i < envc ? env_va[i] : 0;
+    }
+    *envp_va = cursor;
+    return *argv_va;
 }
 
 /* 現在の段の台帳で訳す (trap.c のユーザーメモリコピー用) */

@@ -82,6 +82,10 @@ extern unsigned char pipetest_prog_start[];
 extern unsigned char pipetest_prog_end[];
 extern unsigned char sigtest_prog_start[];
 extern unsigned char sigtest_prog_end[];
+extern unsigned char envtest_prog_start[];
+extern unsigned char envtest_prog_end[];
+extern unsigned char envold_prog_start[];
+extern unsigned char envold_prog_end[];
 extern unsigned char devtest_prog_start[];
 extern unsigned char devtest_prog_end[];
 extern unsigned char mmaptest_prog_start[];
@@ -722,6 +726,10 @@ void fs_init(void)
            (uint64_t)(pipetest_prog_end - pipetest_prog_start), FS_MODE_EXEC);
     fs_add("test/sigtest", sigtest_prog_start,
            (uint64_t)(sigtest_prog_end - sigtest_prog_start), FS_MODE_EXEC);
+    fs_add("test/envtest", envtest_prog_start,
+           (uint64_t)(envtest_prog_end - envtest_prog_start), FS_MODE_EXEC);
+    fs_add("test/envold", envold_prog_start,
+           (uint64_t)(envold_prog_end - envold_prog_start), FS_MODE_EXEC);
     fs_add("test/devtest", devtest_prog_start,
            (uint64_t)(devtest_prog_end - devtest_prog_start), FS_MODE_EXEC);
     fs_add("test/mmaptest", mmaptest_prog_start,

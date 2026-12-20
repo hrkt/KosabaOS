@@ -274,8 +274,8 @@ void trap_init(void)
 #define SYS_JOB_KILL 23
 #define SYS_MMAP 24
 #define SYS_MUNMAP 25
-/* 26 / 27 は Nish 言語設計メモの exec_argv / job_run_argv
- * 候補に予約 (doc/syscalls.md) */
+#define SYS_EXEC_ARGV 26
+#define SYS_JOB_RUN_ARGV 27
 #define SYS_SIG_DISPOSITION 28
 #define SYS_CONSOLE_MODE 29
 #define SYS_KLOG_READ 30
@@ -987,6 +987,7 @@ static void sig_level_cleanup(int level, int runner);
 static void audio_force_close_level(int level);
 static void bridge_reset_owner(int runner);
 static void sig_inherit(int dst_level, int src_level);
+static void env_record_clear(int level);  /* 実体は環境の節 */
 
 static void resume_parent(uint64_t *frame, uint64_t result)
 {
@@ -1001,6 +1002,7 @@ static void resume_parent(uint64_t *frame, uint64_t result)
      * 届く必要がある) */
     clear_fds(fd_tables[exec_depth]);
     vm_pages_release(exec_depth);  /* 子のページをプールへ返す */
+    env_record_clear(exec_depth);  /* 子の envp 台帳も消す */
     exec_depth--;
     for (i = 0; i < 32; i++) {
         frame[i] = exec_stack[exec_depth].frame[i];
@@ -1016,6 +1018,333 @@ static void resume_parent(uint64_t *frame, uint64_t result)
 /* exec の引数 (a1 で渡される空白区切りの文字列) の上限 */
 #define EXEC_ARGS_MAX 512
 #define EXEC_ARGC_MAX 16
+
+/* --- 環境変数と argv 配列 (段0・段1、doc/env-design.md) -------
+ * 入口 ABI は a0 = argc、a1 = argv、a2 = envp。起動 syscall
+ * exec (8) / job_run (20) の a2 と、新設 exec_argv (26) /
+ * job_run_argv (27) の a2 は envp 配列 (呼び出し元のメモリに
+ * ある NULL 終端の char * 配列) で、意味は 3 通り:
+ *   a2 = NULL     呼び出し元の起動時環境を引き継ぐ
+ *   a2 = 空配列   空の環境で起動する
+ *   a2 = 配列     その環境で起動する (明示渡しが正)
+ * 引き継ぎのために各実行単位の envp の所在 (VA・要素数・
+ * 合計バイト数) だけを台帳に記録し、文字列そのものの写しは
+ * カーネルに持たない。NULL のときは台帳から読み直して子へ
+ * 写す。setenv 等でプログラム側の表を変えた分は含まれない
+ * (libc / Nish が現在の環境を明示的に渡す)。
+ * 検証は厳しくし、重複名・不正な要素・上限超過・読めない
+ * ポインタは黙って切り捨てず起動を -1 で失敗させる。
+ * 上限は doc/syscalls.md が正本: 環境は要素 64、合計 4096
+ * バイト (NUL 込み)、1 要素 1024 バイト (NUL 込み)、名前は
+ * [A-Za-z_][A-Za-z0-9_]*。argv 配列は要素 32、合計 4096
+ * バイト (NUL 込み)、1 要素 1024 バイト (NUL 込み)。
+ * 初期スタック 16KiB に対して argv + envp の文字列と両配列で
+ * 最大約 8.8KiB で、残りがプログラムの初期スタックになる
+ * (不足分は従来どおり fault で伸びる)。
+ * 読み取り先の作業領域は静的確保にする。起動 syscall の
+ * 処理中に別の起動が割り込むことは無く (子が走る前に子の
+ * スタックへ写し終える)、入れ子の exec では親の分は既に
+ * 子のスタックと台帳へ移っているので、使い回してよい。
+ * 大きな局所変数でカーネルスタックを踏まないためでもある */
+#define ENV_MAX_COUNT 64
+#define ENV_MAX_TOTAL 4096
+#define ENV_MAX_ELEM 1024
+#define ARGV_ARRAY_MAX_COUNT 32
+#define ARGV_ARRAY_MAX_TOTAL 4096
+#define ARGV_ARRAY_MAX_ELEM 1024
+
+static char env_scratch[ENV_MAX_TOTAL];
+static const char *env_scratch_tokens[ENV_MAX_COUNT];
+static int env_scratch_count;
+static int env_scratch_total;
+static char argv_scratch[ARGV_ARRAY_MAX_TOTAL];
+static const char *argv_scratch_tokens[ARGV_ARRAY_MAX_COUNT];
+
+/* 実行単位ごとの envp 所在の台帳 (段番号で引く。前面は
+ * exec の段、ジョブはジョブの段) */
+static struct {
+    uint64_t va;   /* envp 配列の仮想アドレス (0 = 記録なし) */
+    int count;     /* 要素数 */
+    int total;     /* 文字列の合計バイト数 (NUL 込み) */
+} env_records[VM_LEVELS];
+
+static void env_record_set(int level, uint64_t va)
+{
+    env_records[level].va = va;
+    env_records[level].count = env_scratch_count;
+    env_records[level].total = env_scratch_total;
+}
+
+static void env_record_clear(int level)
+{
+    env_records[level].va = 0;
+    env_records[level].count = 0;
+    env_records[level].total = 0;
+}
+
+/* 根のプログラムの envp 所在を記録する。kernel.c の
+ * start_user_named が user_launch の直前に呼ぶ */
+void trap_fg_root_env(uint64_t envp_va, int count, int total)
+{
+    env_records[0].va = envp_va;
+    env_records[0].count = count;
+    env_records[0].total = total;
+}
+
+/* ユーザーメモリのポインタ 1 本を読む (整列は問わない) */
+static int copy_user_ptr(uint64_t va, uint64_t *out)
+{
+    return copy_from_user((unsigned char *)out, va, 8);
+}
+
+/* ユーザー文字列を上限付きで厳密に読む。max は NUL 込みの
+ * 上限で、超えたら切り捨てず -1。読めた長さ (NUL 込み) が
+ * *len_out に返る */
+static int copy_user_string_strict(uint64_t va, char *dst, int max,
+                                   int *len_out)
+{
+    int i;
+    for (i = 0; i < max; i++) {
+        uint64_t pa = user_pa(va + (uint64_t)i);
+        char c;
+        if (pa == 0) {
+            return -1;
+        }
+        c = *(char *)pa;
+        dst[i] = c;
+        if (c == '\0') {
+            *len_out = i + 1;
+            return 0;
+        }
+    }
+    return -1;  /* 上限以内に NUL が無い */
+}
+
+static int env_name_start(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           c == '_';
+}
+
+static int env_name_char(char c)
+{
+    return env_name_start(c) || (c >= '0' && c <= '9');
+}
+
+/* NAME=value の名前部分の長さを返す。形が不正なら -1 */
+static int env_name_len(const char *s)
+{
+    int i;
+    if (!env_name_start(s[0])) {
+        return -1;
+    }
+    for (i = 1; env_name_char(s[i]); i++) {
+    }
+    if (s[i] != '=') {
+        return -1;
+    }
+    return i;
+}
+
+/* envp 配列 (va) を検証しながら env_scratch へ読み込む。
+ * expected >= 0 なら要素数は台帳の記録どおり expected 個
+ * (NULL 引き継ぎで、自分のスタック上の配列を読み直す形)、
+ * expected < 0 なら NULL 終端まで数える (明示渡し)。
+ * 成功 0、不正・上限超過・読めないポインタは -1 */
+static int parse_env_array(uint64_t va, int expected)
+{
+    int count = 0;
+    int total = 0;
+
+    for (;;) {
+        uint64_t ptr;
+        int len, nlen, limit, i;
+
+        if (expected >= 0 && count >= expected) {
+            break;
+        }
+        if (copy_user_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
+            return -1;
+        }
+        if (ptr == 0) {
+            if (expected >= 0) {
+                return -1;  /* 台帳の要素数より先に NULL */
+            }
+            break;
+        }
+        if (count >= ENV_MAX_COUNT) {
+            return -1;
+        }
+        limit = ENV_MAX_TOTAL - total;
+        if (limit > ENV_MAX_ELEM) {
+            limit = ENV_MAX_ELEM;
+        }
+        if (limit <= 0 ||
+            copy_user_string_strict(ptr, env_scratch + total,
+                                    limit, &len) != 0) {
+            return -1;
+        }
+        nlen = env_name_len(env_scratch + total);
+        if (nlen < 0) {
+            return -1;
+        }
+        /* 重複名は後勝ちで畳まず失敗させる (半分だけ渡る
+         * 形が一番分かりにくいため。Nish / libc 側では
+         * 常に重複なしに保つ) */
+        for (i = 0; i < count; i++) {
+            const char *prev = env_scratch_tokens[i];
+            int plen = env_name_len(prev);
+            int j;
+            if (plen != nlen) {
+                continue;
+            }
+            for (j = 0; j < nlen; j++) {
+                if (prev[j] != env_scratch[total + j]) {
+                    break;
+                }
+            }
+            if (j == nlen) {
+                return -1;
+            }
+        }
+        env_scratch_tokens[count] = env_scratch + total;
+        count++;
+        total += len;
+    }
+    env_scratch_count = count;
+    env_scratch_total = total;
+    return 0;
+}
+
+/* 起動 syscall の a2 (envp) を解釈して env_scratch へ。
+ * 呼び出し元は前面プログラムだけ (exec / job_run とも
+ * cur_runner == 0 のときだけ通る) なので、引き継ぎ元は
+ * 前面の今の段 exec_depth の台帳である */
+static int parse_env_arg(uint64_t a2)
+{
+    if (a2 != 0) {
+        return parse_env_array(a2, -1);
+    }
+    if (env_records[exec_depth].va == 0) {
+        env_scratch_count = 0;  /* 記録が無ければ空の環境 */
+        env_scratch_total = 0;
+        return 0;
+    }
+    return parse_env_array(env_records[exec_depth].va,
+                           env_records[exec_depth].count);
+}
+
+/* argv 配列 (exec_argv / job_run_argv の a1) を検証しながら
+ * argv_scratch へ読み込む。a1 = NULL と空配列は、従来の
+ * 文字列形式で引数が無い場合と同じく argv[0] = プログラム名
+ * に落とす。空文字列の要素はそのまま 1 要素として渡す
+ * (Nish の展開結果を再分割しないため)。成功 0、失敗 -1 */
+static int parse_argv_array(uint64_t va, const char *name,
+                            const char **tokens, int *argc_out)
+{
+    int count = 0;
+    int total = 0;
+
+    if (va == 0) {
+        tokens[0] = name;
+        *argc_out = 1;
+        return 0;
+    }
+    for (;;) {
+        uint64_t ptr;
+        int len, limit;
+
+        if (copy_user_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
+            return -1;
+        }
+        if (ptr == 0) {
+            break;
+        }
+        if (count >= ARGV_ARRAY_MAX_COUNT) {
+            return -1;
+        }
+        limit = ARGV_ARRAY_MAX_TOTAL - total;
+        if (limit > ARGV_ARRAY_MAX_ELEM) {
+            limit = ARGV_ARRAY_MAX_ELEM;
+        }
+        if (limit <= 0 ||
+            copy_user_string_strict(ptr, argv_scratch + total,
+                                    limit, &len) != 0) {
+            return -1;
+        }
+        argv_scratch_tokens[count] = argv_scratch + total;
+        tokens[count] = argv_scratch_tokens[count];
+        count++;
+        total += len;
+    }
+    if (count == 0) {
+        tokens[0] = name;
+        count = 1;
+    }
+    *argc_out = count;
+    return 0;
+}
+
+/* 従来の空白区切り引数文字列 (exec / job_run の a1) を割る。
+ * 上限 (511 バイト、16 要素) と切り捨ての振る舞いは従来
+ * どおりで、互換のため変えない。厳密な検証が要る経路は
+ * argv 配列形式 (26 / 27) を使う */
+static void parse_args_string(uint64_t a1, const char *name,
+                              char *argsbuf, const char **tokens,
+                              int *argc_out)
+{
+    int argc = 0;
+    char *p;
+
+    argsbuf[0] = '\0';
+    if (a1 != 0 &&
+        copy_user_string(a1, argsbuf, EXEC_ARGS_MAX) != 0) {
+        argsbuf[0] = '\0';
+    }
+    p = argsbuf;
+    while (*p != '\0' && argc < EXEC_ARGC_MAX) {
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        tokens[argc++] = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') {
+            p++;
+        }
+        if (*p != '\0') {
+            *p = '\0';
+            p++;
+        }
+    }
+    if (argc == 0) {
+        tokens[0] = name;  /* 引数が無ければ argv[0] = 名前 */
+        argc = 1;
+    }
+    *argc_out = argc;
+}
+
+/* 起動 syscall の引数 (argv と envp) をまとめて検証し、
+ * カーネル側の作業領域へ読み込む。argv_form = 1 なら
+ * a1 は argv 配列、0 なら空白区切り文字列。envp は
+ * env_scratch へ入る。成功 0、失敗 -1 (起動しない) */
+static int prepare_launch_args(uint64_t *frame, int argv_form,
+                               const char *name, char *argsbuf,
+                               const char **tokens, int *argc_out)
+{
+    if (argv_form) {
+        if (parse_argv_array(frame[FRAME_A1], name, tokens,
+                             argc_out) != 0) {
+            return -1;
+        }
+    } else {
+        parse_args_string(frame[FRAME_A1], name, argsbuf, tokens,
+                          argc_out);
+    }
+    return parse_env_arg(frame[FRAME_A2]);
+}
+
 
 /* elf_load_src へ渡す読み口。相手によらず vnode の
  * 操作表の read を呼ぶ (VFS 骨格) */
@@ -1036,12 +1365,15 @@ static int file_is_open(const struct vfs_vnode *target,
                         int writable_only);
 
 /* 戻り値: 1 = sepc は処理済みなので進めない、0 = 通常どおり進める */
-static int do_exec(uint64_t *frame)
+/* exec (8) と exec_argv (26) の共通本体。argv_form = 1 なら
+ * a1 は argv 配列、0 なら従来の空白区切り文字列。どちらも
+ * a2 は envp 配列 (NULL = 起動時環境の引き継ぎ) */
+static int do_exec(uint64_t *frame, int argv_form)
 {
     char name[PATH_MAX];
     char abs[PATH_MAX];
     char argsbuf[EXEC_ARGS_MAX];
-    const char *tokens[EXEC_ARGC_MAX];
+    const char *tokens[ARGV_ARRAY_MAX_COUNT];
     int argc = 0;
     struct vfs_vnode vn;
     struct user_pages *up;
@@ -1066,35 +1398,16 @@ static int do_exec(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
-    /* 引数文字列 (任意、a1) を親のメモリから読み、空白で割る。
-     * 引用符やエスケープは v1 では扱わない (割り切り) */
-    argsbuf[0] = '\0';
-    if (frame[FRAME_A1] != 0 &&
-        copy_user_string(frame[FRAME_A1], argsbuf, sizeof(argsbuf)) != 0) {
-        argsbuf[0] = '\0';
-    }
-    {
-        char *p = argsbuf;
-        while (*p != '\0' && argc < EXEC_ARGC_MAX) {
-            while (*p == ' ' || *p == '\t') {
-                p++;
-            }
-            if (*p == '\0') {
-                break;
-            }
-            tokens[argc++] = p;
-            while (*p != '\0' && *p != ' ' && *p != '\t') {
-                p++;
-            }
-            if (*p != '\0') {
-                *p = '\0';
-                p++;
-            }
-        }
-    }
-    if (argc == 0) {
-        tokens[0] = name;  /* 引数が無ければ argv[0] = プログラム名 */
-        argc = 1;
+    /* 引数 (a1) と環境 (a2) を親のメモリから検証して読む。
+     * 不正な envp / argv 配列は、ファイルを引く前に -1 で
+     * 弾く (半分だけ渡して起動しない) */
+    if (prepare_launch_args(frame, argv_form, name, argsbuf,
+                            tokens, &argc) != 0) {
+        kputs("exec: bad argv/env: ");
+        kputs(name);
+        kputc('\n');
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
     }
     /* 相手によらず vnode で引く。実行ビットはモードの実物
      * (FAT は別名 .ELF から合成、kfs は inode の値)。
@@ -1164,27 +1477,33 @@ static int do_exec(uint64_t *frame)
     fd_inherit_std(fd_table, fd_tables[exec_depth - 1]);
     vm_apply_pages(exec_depth);  /* 子の台帳をページ表へ反映 */
 
-    /* 引数は子のスタック末尾に置く (台帳経由の書き込みなので
-     * ページ表の切り替え前後どちらでもよい)。置けなければ
-     * 積んだものを巻き戻して起動失敗にする */
+    /* 引数と環境は子のスタック末尾に置く (台帳経由の書き込み
+     * なのでページ表の切り替え前後どちらでもよい)。置けな
+     * ければ積んだものを巻き戻して起動失敗にする */
     {
-        uint64_t argv_va;
-        uint64_t sp = user_stack_setup_argv(up, argc, tokens, &argv_va);
+        uint64_t argv_va, envp_va;
+        uint64_t sp = user_stack_setup_argv_env(
+            up, argc, tokens, env_scratch_count,
+            env_scratch_tokens, &argv_va, &envp_va);
         if (sp == 0) {
             /* 実質プール枯渇のときだけ到達する経路 */
-            kputs("exec: cannot place argv: ");
+            kputs("exec: cannot place argv/env: ");
             kputs(name);
             kputc('\n');
             resume_parent(frame, (uint64_t)-1);
             return 1;  /* sepc は resume_parent が親側に設定済み */
         }
         /* レジスタは汚れたまま渡さないようゼロにしておく。
-         * 入口の約束どおり a0 = argc、a1 = argv で渡す */
+         * 入口の約束どおり a0 = argc、a1 = argv、a2 = envp
+         * で渡す。envp の所在は台帳へ記録し、子が a2 = NULL
+         * で孫を起動したときの引き継ぎ元にする */
         for (i = 0; i < 32; i++) {
             frame[i] = 0;
         }
         frame[FRAME_A0] = (uint64_t)argc;
         frame[FRAME_A1] = argv_va;
+        frame[FRAME_A2] = envp_va;
+        env_record_set(exec_depth, envp_va);
         user_fp_init();  /* 子も FPU が使える状態で始める */
         w_sepc(entry);
         w_sscratch(sp);
@@ -1873,6 +2192,7 @@ static int terminate_job(uint64_t *frame, int jobno,
 
     clear_fds(fd_tables[level]);  /* SD 書き込みの締めも含む */
     vm_pages_release(level);
+    env_record_clear(level);
     lkputs("job: done ");
     lkputs(j->name);
     lkputs(" status=");
@@ -1935,6 +2255,7 @@ static void jobs_kill_all(void)
             gfx_fb_release_level(level);  /* 表示の持ち主なら返す */
             clear_fds(fd_tables[level]);
             vm_pages_release(level);
+            env_record_clear(level);
             jobs[i].state = JOB_FREE;
             gfx_window_close(i + 1);  /* ジョブの窓も消す (段B) */
         }
@@ -2001,16 +2322,17 @@ static int file_is_open(const struct vfs_vnode *target,
     return 0;
 }
 
-/* job_run (20): プログラムをジョブとして起動する。
- * do_exec と同じ約束 (名前 + 引数文字列) で、違うのは
- * 親を凍らせるのではなく、文脈を用意して RUNNING に
- * するだけなこと。実際の開始は次の切り替えのタイミング */
-static void do_job_run(uint64_t *frame)
+/* job_run (20) と job_run_argv (27): プログラムをジョブ
+ * として起動する。do_exec と同じ約束 (argv_form で a1 の
+ * 形が変わり、a2 は envp) で、違うのは親を凍らせるのでは
+ * なく、文脈を用意して RUNNING にするだけなこと。
+ * 実際の開始は次の切り替えのタイミング */
+static void do_job_run(uint64_t *frame, int argv_form)
 {
     char name[PATH_MAX];
     char abs[PATH_MAX];
     char argsbuf[EXEC_ARGS_MAX];
-    const char *tokens[EXEC_ARGC_MAX];
+    const char *tokens[ARGV_ARRAY_MAX_COUNT];
     int argc = 0;
     struct vfs_vnode vn;
     int i, slot = -1;
@@ -2020,33 +2342,14 @@ static void do_job_run(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)-1;
         return;
     }
-    argsbuf[0] = '\0';
-    if (frame[FRAME_A1] != 0 &&
-        copy_user_string(frame[FRAME_A1], argsbuf, sizeof(argsbuf)) != 0) {
-        argsbuf[0] = '\0';
-    }
-    {
-        char *p = argsbuf;
-        while (*p != '\0' && argc < EXEC_ARGC_MAX) {
-            while (*p == ' ' || *p == '\t') {
-                p++;
-            }
-            if (*p == '\0') {
-                break;
-            }
-            tokens[argc++] = p;
-            while (*p != '\0' && *p != ' ' && *p != '\t') {
-                p++;
-            }
-            if (*p != '\0') {
-                *p = '\0';
-                p++;
-            }
-        }
-    }
-    if (argc == 0) {
-        tokens[0] = name;
-        argc = 1;
+    /* 引数 (a1) と環境 (a2) の検証は do_exec と同じ */
+    if (prepare_launch_args(frame, argv_form, name, argsbuf,
+                            tokens, &argc) != 0) {
+        kputs("job: bad argv/env: ");
+        kputs(name);
+        kputc('\n');
+        frame[FRAME_A0] = (uint64_t)-1;
+        return;
     }
     if (vfs_lookup_abs(abs, &vn) != 0 || vn.type != VFS_TYPE_REG ||
         !(vn.mode & FS_MODE_X) || file_is_open(&vn, 1)) {
@@ -2070,7 +2373,7 @@ static void do_job_run(uint64_t *frame)
         int level = JOB_LEVEL_BASE + slot;
         struct user_pages *up = vm_pages(level);
         struct job_slot *j = &jobs[slot];
-        uint64_t entry, argv_va, sp;
+        uint64_t entry, argv_va, envp_va, sp;
 
         vm_pages_release(level);  /* 前の残りがあれば返す */
         entry = elf_load_src(&vn, vnode_read_adapter, up);
@@ -2082,7 +2385,10 @@ static void do_job_run(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             return;
         }
-        sp = user_stack_setup_argv(up, argc, tokens, &argv_va);
+        sp = user_stack_setup_argv_env(up, argc, tokens,
+                                       env_scratch_count,
+                                       env_scratch_tokens,
+                                       &argv_va, &envp_va);
         if (sp == 0) {
             vm_pages_release(level);
             frame[FRAME_A0] = (uint64_t)-1;
@@ -2096,6 +2402,8 @@ static void do_job_run(uint64_t *frame)
         }
         j->frame[FRAME_A0] = (uint64_t)argc;
         j->frame[FRAME_A1] = argv_va;
+        j->frame[FRAME_A2] = envp_va;
+        env_record_set(level, envp_va);  /* envp 所在の台帳 */
         j->sepc = entry;
         j->sp = sp;
         j->status = 0;
@@ -4150,13 +4458,14 @@ static int do_syscall(uint64_t *frame)
         break;
     }
     case SYS_EXEC:
+    case SYS_EXEC_ARGV:
         if (cur_runner != 0) {
             /* bg ジョブからの exec は作らない (入れ子に
              * しない、doc/jobs-design.md の割り切り) */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (do_exec(frame)) {
+        if (do_exec(frame, num == SYS_EXEC_ARGV)) {
             return 1;  /* sepc は do_exec が子の入口に設定済み */
         }
         break;  /* 失敗時は通常どおり sepc を進めて戻る */
@@ -4177,6 +4486,7 @@ static int do_syscall(uint64_t *frame)
         break;
     }
     case SYS_JOB_RUN:
+    case SYS_JOB_RUN_ARGV:
     case SYS_JOB_LIST:
     case SYS_JOB_WAIT:
     case SYS_JOB_KILL:
@@ -4188,8 +4498,8 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (num == SYS_JOB_RUN) {
-            do_job_run(frame);
+        if (num == SYS_JOB_RUN || num == SYS_JOB_RUN_ARGV) {
+            do_job_run(frame, num == SYS_JOB_RUN_ARGV);
         } else if (num == SYS_JOB_LIST) {
             do_job_list(frame);
         } else if (num == SYS_JOB_KILL) {
