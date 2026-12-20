@@ -5,6 +5,7 @@
 *.elf
 *.bin
 *.o
+build/
 build/riscv64/rootfs/
 build/riscv64/rootfs.img
 build/riscv64/sd.img
