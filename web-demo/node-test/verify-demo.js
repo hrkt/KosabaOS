@@ -33,13 +33,20 @@ if (fs.existsSync(rootfsPath)) {
 }
 
 let out = '';
+// 出力はバイト列で来る。man ページの日本語を照合できるよう
+// UTF-8 として復号する (バイトごとに String.fromCharCode すると
+// 日本語が化けて includes が一致しない。dc 同梱時の Pages
+// デプロイ失敗の原因)。マルチバイト文字が drain の境界で
+// 割れる場合に備え、stream 復号で途中状態を持ち越す
+const decoder = new TextDecoder('utf-8');
 function drain() {
-  let s = '';
+  const bytes = [];
   for (;;) {
     const b = riscv.get_output();
     if (b === 0) break;
-    s += String.fromCharCode(b);
+    bytes.push(b);
   }
+  const s = decoder.decode(new Uint8Array(bytes), { stream: true });
   out += s;
   return s;
 }
