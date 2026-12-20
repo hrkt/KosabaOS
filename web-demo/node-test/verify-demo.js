@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch') &&
+  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -148,7 +148,7 @@ if (materials.includes('iwac')) {
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
     'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
-    'diff*', 'patch*');
+    'diff*', 'patch*', 'tar*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -281,6 +281,28 @@ if (materials.includes('iwac')) {
   send('man patchcore');
   check('man patchcore page',
     out.slice(patchMark).includes('patch_parse'));
+  const tarMark = out.length;
+  send('mkdir /tmp/tarsrc');
+  send('echo tar-alpha > /tmp/tarsrc/a.txt');
+  send('echo tar-beta > /tmp/tarsrc/b.txt');
+  send('tar czf /tmp/backup.tgz -C /tmp tarsrc');
+  send('tar tzf /tmp/backup.tgz');
+  check('tar czf then tzf',
+    out.slice(tarMark).includes('tarsrc/a.txt') &&
+    out.slice(tarMark).includes('tarsrc/b.txt'));
+  send('mkdir /tmp/tarout');
+  send('tar xzf /tmp/backup.tgz -C /tmp/tarout');
+  send('cat /tmp/tarout/tarsrc/a.txt');
+  send('cat /tmp/tarout/tarsrc/b.txt');
+  check('tar xzf round trip',
+    out.slice(tarMark).includes('tar-alpha') &&
+    out.slice(tarMark).includes('tar-beta'));
+  send('man tar');
+  check('man tar page',
+    out.slice(tarMark).includes('tar -'));
+  send('man tarcore');
+  check('man tarcore page',
+    out.slice(tarMark).includes('tar_read'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
