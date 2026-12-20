@@ -69,7 +69,7 @@ def main():
     out.append("#endif")
     repo = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
-    path = os.path.join(repo, "arch", "riscv64", "boards", "k210",
+    path = os.path.join(repo, "kernel", "boards", "k210",
                         "splash_logo.h")
     with open(path, "w") as f:
         f.write("\n".join(out) + "\n")

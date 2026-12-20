@@ -15,7 +15,9 @@ set -e
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 OUT="$REPO/build/riscv64"
-SRC="$REPO/arch/riscv64"
+KCOMMON="$REPO/kernel/common"
+KARCH="$REPO/kernel/arch/riscv64"
+KBOARDS="$REPO/kernel/boards"
 mkdir -p "$OUT"
 cd "$OUT"
 TOOLS_DIR=$(CDPATH= cd -- "$REPO/../tools" 2>/dev/null && pwd || true)
@@ -31,7 +33,7 @@ CC=${CC:-riscv64-linux-gnu-gcc}
 OBJCOPY=${OBJCOPY:-riscv64-linux-gnu-objcopy}
 QEMU=${QEMU:-qemu-system-riscv64}
 BOARD=${BOARD:-virt}
-if [ ! -d "$SRC/boards/$BOARD" ]; then
+if [ ! -d "$KBOARDS/$BOARD" ]; then
     echo "build: unknown BOARD=$BOARD (no kernel/boards/$BOARD/)" >&2
     exit 1
 fi
@@ -239,7 +241,7 @@ if [ -n "${WDT_TEST:-}" ]; then
 fi
 
 if [ "$BOARD" = virt ]; then
-    # FAT ドライバのテスト相手 (boards/virt/ramdisk.c が埋め込む)。
+    # FAT ドライバのテスト相手 (kernel/boards/virt/ramdisk.c が埋め込む)。
     # SD exec の検証用に user.elf を UPROG.ELF として取り込む
     # (doc/sd-exec-design.md 決め事6)。TEST.WAV は nami の
     # 検証用 (doc/nami-design.md) に生成して取り込む
@@ -353,7 +355,7 @@ if [ "$KOSABA_PID_MAX" -lt 32 ]; then
 fi
 echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I"$SRC" -I"$SRC/boards/$BOARD" -I"$OUT" -T "$SRC/boards/$BOARD/kernel.ld" -o kernel.elf "$SRC/boards/$BOARD"/*.S "$SRC/kernel.c" "$SRC/boards/$BOARD"/*.c "$SRC/trap.S" "$SRC/trap.c" "$SRC/vm.c" "$SRC/page.c" "$SRC/mem.c" "$SRC/klog.c" "$SRC/time.c" "$SRC/user.S" "$SRC/embed.S" "$SRC/proc.c" "$SRC/switch.S" "$SRC/elf.c" "$SRC/fs.c" "$SRC/fat.c" "$SRC/vfs.c" "$SRC/kfs.c" "$SRC/gfx.c" "$SRC/saver.c" "$SRC/ssd1315.c" "$SRC/smp.c" "$SRC/input.c" "$SRC/bridge.c" "$SRC/display.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I"$KCOMMON" -I"$KARCH" -I"$KBOARDS/$BOARD" -I"$OUT" -T "$KBOARDS/$BOARD/kernel.ld" -o kernel.elf "$KBOARDS/$BOARD"/*.S "$KCOMMON/kernel.c" "$KBOARDS/$BOARD"/*.c "$KARCH/trap.S" "$KARCH/trap.c" "$KARCH/vm.c" "$KCOMMON/page.c" "$KCOMMON/mem.c" "$KCOMMON/klog.c" "$KCOMMON/time.c" "$KARCH/user.S" "$KARCH/embed.S" "$KCOMMON/proc.c" "$KARCH/switch.S" "$KCOMMON/elf.c" "$KCOMMON/fs.c" "$KCOMMON/fat.c" "$KCOMMON/vfs.c" "$KCOMMON/kfs.c" "$KCOMMON/gfx.c" "$KCOMMON/saver.c" "$KCOMMON/ssd1315.c" "$KARCH/smp.c" "$KCOMMON/input.c" "$KCOMMON/bridge.c" "$KCOMMON/display.c"
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
