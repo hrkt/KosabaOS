@@ -3563,6 +3563,89 @@ fi
 fi
 report "BY patch (patchcore stage 0)" $rc
 
+echo "== scenario BZ: tar (tarcore stage 0) =="
+# tar 段0。主成果物は libc の核 (tarcore.c、
+# tar 形式の読み書き) で、tar コマンドは副産物
+# として薄い。gzip 連携は外部プロセス+パイプ
+# ではなく tar 核と gzip 核を直接つなぐ BSD 系
+# の形。czf で固めて tzf 一覧、xzf 展開して
+# diff で中身一致、.. 指定の拒否と絶対パスの
+# 先頭 / 落とし (作成側の安全規則。展開側の
+# 拒否は IwaC 側のホスト相互運用で確認済み)、
+# man を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/tar.elf ]; then
+    echo "  (iwac materials absent: tar skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bz-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-bz-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-bz1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send mkdir /tmp/tarsrc\n
+wait nish>
+send echo alpha > /tmp/tarsrc/a.txt\n
+wait nish>
+send echo beta > /tmp/tarsrc/b.txt\n
+wait nish>
+send tar czf /tmp/backup.tgz -C /tmp tarsrc\n
+wait nish>
+send tar tzf /tmp/backup.tgz\n
+wait tarsrc/a.txt
+wait tarsrc/b.txt
+wait nish>
+send mkdir /tmp/tarout\n
+wait nish>
+send tar xzf /tmp/backup.tgz -C /tmp/tarout\n
+wait nish>
+send set -v\n
+wait verbose jobs on
+wait nish>
+send diff /tmp/tarsrc/a.txt /tmp/tarout/tarsrc/a.txt\n
+wait status=0
+wait nish>
+send diff /tmp/tarsrc/b.txt /tmp/tarout/tarsrc/b.txt\n
+wait status=0
+wait nish>
+send tar cf /tmp/evil.tar ../hello.txt\n
+wait invalid name
+wait status=1
+wait nish>
+send set +v\n
+wait verbose jobs off
+wait nish>
+send tar cf /tmp/abs.tar /hello.txt\n
+wait removing leading '/'
+wait nish>
+send tar tf /tmp/abs.tar\n
+wait hello.txt
+wait nish>
+send man tar\n
+wait tar -
+wait nish>
+send man tarcore\n
+wait tar_read
+wait nish>
+send niecho bz-done\n
+wait bz-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-bz1.log)
+check_order "$out" "tarsrc/a.txt" "tarsrc/b.txt" \
+    "status=0" "status=0" \
+    "invalid name" "status=1" \
+    "removing leading '/'" "hello.txt" \
+    "tar -" "tar_read" "bz-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "BZ tar (tarcore stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

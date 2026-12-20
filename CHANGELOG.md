@@ -65,6 +65,23 @@
 
 ### 追加
 
+- IwaC を 70837b5 (libc 0.12.0) へ追随。tar の段0として、
+  tar 形式の読み書きの核 (`/usr/lib/tarcore.c`、
+  `/usr/include/tarcore.h`、512 バイトブロック単位の
+  ストリーミングで全体をメモリに載せない) と `tar` を
+  Web デモと Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
+  man、ライセンス文)。主成果物は libc 相当で OS 層でも
+  使える核であり、コマンドは副産物として薄い (書きは
+  ustar のみ、読みは ustar と pax 拡張ヘッダ・GNU 形式の
+  長い名前・base-256 まで。c/t/x、-f、-z、-v、-C、
+  stdin/stdout、メンバー指定、モード文字/ハイフン両形式、
+  -z 無指定でも gzip 自動判定、展開の安全規則。
+  pax 書き出しや --exclude 等は段1以降・移植側)。
+  gzip 連携は外部プロセス+パイプではなく、tar 核と
+  gzip 核をライブラリの中で直接つなぐ BSD 系の形。
+  名前は形式互換で相互運用できる自作として素の名前を使う
+  (名前の約束の例外、fgrep・gzip・diff・patch と同じ)。
+  QEMU シナリオ BZ を追加
 - IwaC を 411e0ac (libc 0.11.0) へ追随。patch の段0として、
   パッチの解析と適用の核 (`/usr/lib/patchcore.c`、
   `/usr/include/patchcore.h`、ゼロコピー参照で返し

@@ -28,6 +28,8 @@
 #                             libc/diffseq.c)
 #   iwac-materials/patch.elf  パッチ適用 (自前実装、核は
 #                             libc/patchcore.c)
+#   iwac-materials/tar.elf    tar アーカイブ (自前実装、核は
+#                             libc/tarcore.c。gzip 核と直接つなぐ)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -54,7 +56,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-411e0ac426de48d7fd59ac2eb9e869996c7ac845}
+IWAC_REV=${IWAC_REV:-70837b56be00164a513a2ca9b1397254b451078d}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -104,6 +106,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
     "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
     "$OUT/userland/own/diff" "$OUT/userland/own/patch" \
+    "$OUT/userland/own/tar" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -220,7 +223,21 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
 # userland/own/patch/README.md の形
 (cd "$SRC" && "$IWAC" --caps big -I libc userland/own/patch/patch.c \
     libc/patchcore.c $LIBC_FILE > "$OUT/patch.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch built"
+# tar は自前実装。主成果物は libc の核
+# (tarcore.c、tar 形式の読み書き) で、コマンドは
+# 副産物として薄い。gzip 連携は外部プロセス+
+# パイプではなく、tar 核と gzip 核 (deflate.c) を
+# ライブラリの中で直接つなぐ BSD 系の形。レシピは
+# userland/own/tar/README.md の形 (libc の並びは
+# 構造体メンバ合計上限のため必要なものだけに絞る。
+# err/getopt/locale/stat 等を足すと上限を超える)
+(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/tar/tar.c \
+    libc/tarcore.c libc/deflate.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c \
+    libc/stdlib.c libc/ctype.c libc/malloc.c \
+    libc/file.c libc/kosaba_io.c libc/dirent.c \
+    > "$OUT/tar.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -265,6 +282,9 @@ cp "$SRC/userland/own/diff/diff.c" \
 cp "$SRC/userland/own/patch/patch.c" \
    "$SRC/userland/own/patch/README.md" \
    "$OUT/userland/own/patch/"
+cp "$SRC/userland/own/tar/tar.c" \
+   "$SRC/userland/own/tar/README.md" \
+   "$OUT/userland/own/tar/"
 cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
@@ -284,7 +304,8 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/gzip.md" "$SRC/man/gunzip.md" \
    "$SRC/man/zcat.md" "$SRC/man/diffseq.md" \
    "$SRC/man/diff.md" "$SRC/man/patchcore.md" \
-   "$SRC/man/patch.md" \
+   "$SRC/man/patch.md" "$SRC/man/tarcore.md" \
+   "$SRC/man/tar.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -473,6 +494,21 @@ IwaC リポジトリ (https://github.com/hrkt/IwaC) として
 作っており、既存の実装のコードは使っていません。
 PATCHEOF
 
+# tar も自前実装なので、ライセンス文は
+# その旨を書く。核 (libc/tarcore.c) も同じ扱い。
+cat > "$OUT/licenses/tar.txt" <<'TAREOF'
+tar (archive files)
+
+tar と、核である libc/tarcore.c は
+IwaC リポジトリ (https://github.com/hrkt/IwaC) として
+書かれた自前実装です。POSIX の tar ユーティリティ
+仕様と ustar 形式、pax 拡張ヘッダの公開記述を
+基準にクリーンルームで作っており、既存の実装の
+コードは使っていません。gzip 連携は外部プロセス
+ではなく、tar 核と gzip 核をライブラリの中で
+直接つなぐ形です。
+TAREOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -522,7 +558,7 @@ true と false は public domain です。
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
-## fgrep と kod と ktime と gzip と diff と patch
+## fgrep と kod と ktime と gzip と diff と patch と tar
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/userland/own/fgrep/、
@@ -565,12 +601,26 @@ ed 形式や git rename 等はまだありません。
 /usr/share/userland/own/patch/、表記は
 /usr/share/licenses/patch.txt にあります。
 
+/usr/bin/tar は tar アーカイブの作成・一覧・
+展開の自前実装です。段0は書きが ustar のみ、
+読みは ustar と pax 拡張ヘッダ・GNU 形式の
+長い名前までで、c/t/x、-f、-z、-v、-C、
+stdin/stdout、メンバー指定を持ちます。
+gzip 連携は外部 gzip プロセスをパイプで呼ぶ
+形ではなく、tar 核と gzip 核をライブラリの
+中で直接つなぐ BSD 系の形です。主成果物は
+libc の核 (/usr/lib/tarcore.c、
+/usr/include/tarcore.h) で、コマンドは副産物
+として薄く置いています。元ソースは
+/usr/share/userland/own/tar/、表記は
+/usr/share/licenses/tar.txt にあります。
+
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
 (nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
 time は例外で、
 ktime の別名として同じ実体を置いています。gzip / gunzip / zcat と
-diff と patch も例外で、形式互換で相互運用できる自作として
+diff と patch と tar も例外で、形式互換で相互運用できる自作として
 素の名前を使っています。
 EOF
 echo "iwac-materials: done -> $OUT"
