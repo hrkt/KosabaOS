@@ -3793,6 +3793,64 @@ fi
 fi
 report "CB bc (bignum/decnum stage 1)" $rc
 
+echo "== scenario CC: locale / wc -m =="
+# ロケール実体化 (libc 0.14.0)。日本語ファイルで
+# wc -m (文字数) と wc -c (バイト数) が分かれる
+# こと、全角空白が単語区切りになること、man を
+# 見る。IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/wc.elf ]; then
+    echo "  (iwac materials absent: locale skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cc-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-cc-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-cc1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo あいうえお > /tmp/jp.txt\n
+wait nish>
+send wc -m /tmp/jp.txt\n
+wait        6 /tmp/jp.txt
+wait nish>
+send wc -c /tmp/jp.txt\n
+wait       16 /tmp/jp.txt
+wait nish>
+send wc -mlw /tmp/jp.txt\n
+wait        1       1       6 /tmp/jp.txt
+wait nish>
+send echo あ　い > /tmp/jp2.txt\n
+wait nish>
+send wc -mw /tmp/jp2.txt\n
+wait        2       4 /tmp/jp2.txt
+wait nish>
+send man wc\n
+wait 文字数
+wait nish>
+send man setlocale\n
+wait C.UTF-8
+wait nish>
+send niecho cc-done\n
+wait cc-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-cc1.log)
+check_order "$out" \
+    "6 /tmp/jp.txt" \
+    "16 /tmp/jp.txt" \
+    "1       1       6 /tmp/jp.txt" \
+    "2       4 /tmp/jp2.txt" \
+    "文字数" \
+    "C.UTF-8" \
+    "cc-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "CC locale / wc -m" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

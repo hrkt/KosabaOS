@@ -61,7 +61,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-7a4a87dd2582807064aea8d8d18912c90b8fb199}
+IWAC_REV=${IWAC_REV:-7238b3f69dcaff19dc9257fa5a9363ea9c23adc9}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -120,7 +120,7 @@ cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 # レシピは各ソース冒頭のビルド例と IwaC test.sh の
 # KosabaOS 向け ELF 生成に合わせる
 LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
-(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON libc/wchar.c \
     > "$OUT/wc.elf")
 (cd "$SRC" && "$IWAC" -I libc userland/ports/cat/cat.c $LIBC_COMMON \
     > "$OUT/cat.elf")
@@ -135,19 +135,21 @@ LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctyp
     userland/ports/tail/read.c userland/ports/tail/misc.c \
     $LIBC_COMMON > "$OUT/tail.elf")
 # ls は userland/ports/ls/README.md のレシピどおり
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/ls \
+(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/ls \
     userland/ports/ls/ls.c userland/ports/ls/print.c \
     userland/ports/ls/cmp.c userland/ports/ls/util.c \
     $LIBC_COMMON libc/dirent.c libc/fts.c \
     libc/util.c libc/time.c > "$OUT/ls.elf")
 # 小物 (echo/tee/tr/cut/uniq/true/false) は各 README の
 # レシピどおり。libc の顔ぶれは共通で getline を含む
-LIBC_KOMONO="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
+LIBC_KOMONO="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/getline.c libc/kosaba_io.c"
 for tool in echo tee cut uniq true false; do
     # tee は SIGINT を無視するため signal.c が要る
     # (libc 0.5.0 で signal が本物になった)
     extra=""
     if [ "$tool" = "tee" ]; then extra="libc/signal.c"; fi
+    # cut / uniq は mblen / mbtowc を使う
+    if [ "$tool" = "cut" ] || [ "$tool" = "uniq" ]; then extra="libc/locale.c libc/wchar.c"; fi
     (cd "$SRC" && "$IWAC" -I libc -I "userland/ports/$tool" \
         "userland/ports/$tool/$tool.c" $extra $LIBC_KOMONO > "$OUT/$tool.elf")
 done
@@ -175,7 +177,7 @@ done
     userland/ports/kill/kill.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c \
-    libc/getopt.c libc/locale.c libc/stat.c \
+    libc/getopt.c libc/stat.c \
     libc/malloc.c libc/signal.c \
     libc/kosaba_io.c > "$OUT/kill.elf")
 # ktime は自前実装の time 相当。time の別名は生成時に
@@ -184,7 +186,7 @@ done
 (cd "$SRC" && "$IWAC" -I libc userland/own/ktime/ktime.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
-    libc/err.c libc/getopt.c libc/locale.c \
+    libc/err.c libc/getopt.c \
     libc/stat.c libc/malloc.c libc/time.c \
     libc/kosaba_io.c > "$OUT/ktime.elf")
 # cp/mv/rm/mkdir/rmdir は OpenBSD bin/ の移植。素の名前は
@@ -192,7 +194,7 @@ done
 # レシピは各 README の形 (libc/file.c を含む)。rename は
 # libc 側でコピー+unlink、ディレクトリは EXDEV 経由で
 # mv 内蔵の cp+rm 経路へ落ちる割り切り (libc 0.7.0)
-LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c"
+LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c"
 (cd "$SRC" && "$IWAC" -I libc -I userland/ports/cp \
     userland/ports/cp/cp.c userland/ports/cp/utils.c \
     $LIBC_FILE libc/dirent.c libc/fts.c > "$OUT/cp.elf")
@@ -346,7 +348,9 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/patch.md" "$SRC/man/tarcore.md" \
    "$SRC/man/tar.md" "$SRC/man/bignum.md" \
    "$SRC/man/decnum.md" "$SRC/man/dc.md" \
-   "$SRC/man/bc.md" \
+   "$SRC/man/bc.md" "$SRC/man/wc.md" \
+   "$SRC/man/setlocale.md" "$SRC/man/mbrtowc.md" \
+   "$SRC/man/iswspace.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'

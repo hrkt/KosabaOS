@@ -178,6 +178,10 @@ share/man/bignum.md iwac-materials/man/bignum.md file optional:iwac virt
 share/man/decnum.md iwac-materials/man/decnum.md file optional:iwac virt
 share/man/dc.md iwac-materials/man/dc.md file optional:iwac virt
 share/man/bc.md iwac-materials/man/bc.md file optional:iwac virt
+share/man/wc.md iwac-materials/man/wc.md file optional:iwac virt
+share/man/setlocale.md iwac-materials/man/setlocale.md file optional:iwac virt
+share/man/mbrtowc.md iwac-materials/man/mbrtowc.md file optional:iwac virt
+share/man/iswspace.md iwac-materials/man/iswspace.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
@@ -295,6 +299,8 @@ lib/kosaba_io.c iwac-materials/libc/kosaba_io.c file optional:iwac virt
 include/limits.h iwac-materials/libc/limits.h file optional:iwac virt
 lib/locale.c iwac-materials/libc/locale.c file optional:iwac virt
 include/locale.h iwac-materials/libc/locale.h file optional:iwac virt
+include/langinfo.h iwac-materials/libc/langinfo.h file optional:iwac virt
+lib/wchar.c iwac-materials/libc/wchar.c file optional:iwac virt
 lib/malloc.c iwac-materials/libc/malloc.c file optional:iwac virt
 lib/stat.c iwac-materials/libc/stat.c file optional:iwac virt
 include/pwd.h iwac-materials/libc/pwd.h file optional:iwac virt
