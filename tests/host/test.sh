@@ -3480,6 +3480,89 @@ fi
 fi
 report "BX diff (diffseq stage 0)" $rc
 
+echo "== scenario BY: patch (patchcore stage 0) =="
+# patch 段0。主成果物は libc の核 (patchcore.c、
+# 解析と適用の2段) で、patch コマンドは副産物
+# として薄い。diff で作ったパッチの往復、逆適用、
+# 失敗時に元が残ること、man を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/patch.elf ]; then
+    echo "  (iwac materials absent: patch skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-by-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-by-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-by1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo alpha > /tmp/patch-a.txt\n
+wait nish>
+send echo beta >> /tmp/patch-a.txt\n
+wait nish>
+send echo gamma >> /tmp/patch-a.txt\n
+wait nish>
+send echo alpha > /tmp/patch-b.txt\n
+wait nish>
+send echo BETA >> /tmp/patch-b.txt\n
+wait nish>
+send echo gamma >> /tmp/patch-b.txt\n
+wait nish>
+send diff -u /tmp/patch-a.txt /tmp/patch-b.txt > /tmp/change.patch\n
+wait nish>
+send patch /tmp/patch-a.txt < /tmp/change.patch\n
+wait patching file /tmp/patch-a.txt
+wait nish>
+send cat /tmp/patch-a.txt\n
+wait BETA
+wait nish>
+send patch -R /tmp/patch-a.txt < /tmp/change.patch\n
+wait patching file /tmp/patch-a.txt
+wait nish>
+send cat /tmp/patch-a.txt\n
+wait beta
+wait nish>
+send echo WRONG > /tmp/patch-c.txt\n
+wait nish>
+send set -v\n
+wait verbose jobs on
+wait nish>
+send patch /tmp/patch-c.txt < /tmp/change.patch\n
+wait FAILED
+wait status=1
+wait nish>
+send set +v\n
+wait verbose jobs off
+wait nish>
+send cat /tmp/patch-c.txt\n
+wait WRONG
+wait nish>
+send ls /tmp\n
+wait patch-c.txt.rej
+wait nish>
+send man patch\n
+wait patch -
+wait nish>
+send man patchcore\n
+wait patch_parse
+wait nish>
+send niecho by-done\n
+wait by-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-by1.log)
+check_order "$out" "patching file /tmp/patch-a.txt" "BETA" \
+    "patching file /tmp/patch-a.txt" "beta" \
+    "FAILED" "status=1" "WRONG" "patch-c.txt.rej" \
+    "patch -" "patch_parse" "by-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "BY patch (patchcore stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

@@ -65,6 +65,20 @@
 
 ### 追加
 
+- IwaC を 411e0ac (libc 0.11.0) へ追随。patch の段0として、
+  パッチの解析と適用の核 (`/usr/lib/patchcore.c`、
+  `/usr/include/patchcore.h`、ゼロコピー参照で返し
+  ファイルシステムを知らない2段) と `patch` を
+  Web デモと Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
+  man、ライセンス文)。主成果物は libc 相当で OS 層でも
+  使える核であり、コマンドは副産物として薄い (unified /
+  normal / git ヘッダの読み飛ばしと作成・削除判定 /
+  offset 走査と fuzz / 逆適用 / パスの安全 / 失敗時に
+  元を壊さない書き換え、終了ステータス 0・1・2。
+  context / ed 形式や git rename 等は段1以降・移植側)。
+  名前は形式互換で相互運用できる自作として素の名前を使う
+  (名前の約束の例外、fgrep・gzip・diff と同じ)。QEMU
+  シナリオ BY を追加
 - IwaC を c244afc (libc 0.10.0) へ追随。diff の段0として、
   編集列を求める核 (`/usr/lib/diffseq.c`、
   `/usr/include/diffseq.h`、Myers の線形空間版で、intern
