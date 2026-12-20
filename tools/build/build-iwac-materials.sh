@@ -61,7 +61,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-7238b3f69dcaff19dc9257fa5a9363ea9c23adc9}
+IWAC_REV=${IWAC_REV:-1cd74046eac5c7b1b3d0c10264179c028989d07d}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -120,7 +120,7 @@ cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 # レシピは各ソース冒頭のビルド例と IwaC test.sh の
 # KosabaOS 向け ELF 生成に合わせる
 LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
-(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON libc/wchar.c \
+(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON libc/wchar.c libc/getline.c \
     > "$OUT/wc.elf")
 (cd "$SRC" && "$IWAC" -I libc userland/ports/cat/cat.c $LIBC_COMMON \
     > "$OUT/cat.elf")
