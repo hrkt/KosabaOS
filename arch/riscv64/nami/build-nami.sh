@@ -46,7 +46,7 @@ cat nami_tpad.c hufftab.c sfbtab.c powtab.c imdcttab.c \
 python3 check-align.py nami.eo
 "$IWAC_DIR/nori/nori" nami.eo > nami.elf
 rm -f nami_tpad.c nami_all.c nami.eo
-"$IWAC_DIR/iwac" --kosaba --elf wavgen.c > wavgen.eo
+"$IWAC_DIR/iwac" --kosaba --elf ../../tests/guest/wavgen.c > wavgen.eo
 "$IWAC_DIR/nori/nori" wavgen.eo > wavgen.elf
 rm -f wavgen.eo
 ls -l nami.elf wavgen.elf
