@@ -3646,6 +3646,76 @@ fi
 fi
 report "BZ tar (tarcore stage 0)" $rc
 
+echo "== scenario CA: dc (bignum/decnum stage 0) =="
+# 多倍長計算 段0。主成果物は libc の核
+# (bignum.c の多倍長整数と decnum.c の10進
+# 小数層) で、dc コマンドは副産物として薄い。
+# 2の1000乗と50の階乗 (大きな数の正確さ)、
+# scale を使った除算 (POSIX bc の scale 規則、
+# 先頭ゼロ無しの表示)、16進入力、man を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/dc.elf ]; then
+    echo "  (iwac materials absent: dc skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-ca-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-ca-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-ca1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo 2 1000 ^ p | dc\n
+wait 1071508607186267320948425049060001810561404811705533607443750388370351051
+wait 54182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837205668069376
+wait nish>
+send echo 1 2*3*4*5*6*7*8*9*10* > /tmp/fact.dc\n
+wait nish>
+send echo 11*12*13*14*15*16*17*18*19*20* >> /tmp/fact.dc\n
+wait nish>
+send echo 21*22*23*24*25*26*27*28*29*30* >> /tmp/fact.dc\n
+wait nish>
+send echo 31*32*33*34*35*36*37*38*39*40* >> /tmp/fact.dc\n
+wait nish>
+send echo 41*42*43*44*45*46*47*48*49*50* p >> /tmp/fact.dc\n
+wait nish>
+send cat /tmp/fact.dc | dc\n
+wait 30414093201713378043612608166064768844377641568960512000000000000
+wait nish>
+send echo 10k 1 3 / p | dc\n
+wait .3333333333
+wait nish>
+send echo 16i FF p | dc\n
+wait 255
+wait nish>
+send man dc\n
+wait 逆ポーランド式の多倍長電卓
+wait nish>
+send man bignum\n
+wait bn_add
+wait nish>
+send man decnum\n
+wait dec_add
+wait nish>
+send niecho ca-done\n
+wait ca-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-ca1.log)
+check_order "$out" \
+    "1071508607186267320948425049060001810561404811705533607443750388370351051" \
+    "54182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837205668069376" \
+    "30414093201713378043612608166064768844377641568960512000000000000" \
+    ".3333333333" "255" \
+    "逆ポーランド式の多倍長電卓" "bn_add" "dec_add" \
+    "ca-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "CA dc (bignum/decnum stage 0)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

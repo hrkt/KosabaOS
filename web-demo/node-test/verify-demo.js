@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar') &&
+  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -148,7 +148,7 @@ if (materials.includes('iwac')) {
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
     'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
-    'diff*', 'patch*', 'tar*');
+    'diff*', 'patch*', 'tar*', 'dc*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -303,6 +303,23 @@ if (materials.includes('iwac')) {
   send('man tarcore');
   check('man tarcore page',
     out.slice(tarMark).includes('tar_read'));
+  const dcMark = out.length;
+  send('echo 2 100 ^ p | dc');
+  check('dc 2^100',
+    out.slice(dcMark).includes(
+      '1267650600228229401496703205376'));
+  send('echo 10k 1 3 / p | dc');
+  check('dc scale division',
+    out.slice(dcMark).includes('.3333333333'));
+  send('man dc');
+  check('man dc page',
+    out.slice(dcMark).includes('逆ポーランド式の多倍長電卓'));
+  send('man bignum');
+  check('man bignum page',
+    out.slice(dcMark).includes('bn_add'));
+  send('man decnum');
+  check('man decnum page',
+    out.slice(dcMark).includes('dec_add'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');

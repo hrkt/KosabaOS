@@ -129,13 +129,21 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   BSD 系の形。元ソースはゲスト内の
   `/usr/share/userland/own/tar/`、表記は
   `/usr/share/licenses/tar.txt`
+- `dc` — 逆ポーランド式の多倍長電卓の自前実装。
+  主成果物は libc の核 (`/usr/lib/bignum.c` の
+  多倍長整数と `/usr/lib/decnum.c` の10進小数層) で、
+  コマンドは副産物として薄い。数は任意精度の
+  10進小数で scale を保持し、演算の scale 規則は
+  POSIX bc の Operations に従う。元ソースは
+  ゲスト内の `/usr/share/userland/own/dc/`、表記は
+  `/usr/share/licenses/dc.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` も例外で、形式互換で
-  相互運用できる自作として素の名前を使う
+  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` も例外で、
+  形式・言語互換で相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

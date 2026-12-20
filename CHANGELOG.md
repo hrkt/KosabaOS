@@ -65,6 +65,21 @@
 
 ### 追加
 
+- IwaC を d6fbf4c (libc 0.13.0) へ追随。多倍長計算の
+  段0として、多倍長整数の核 (`/usr/lib/bignum.c`、
+  `/usr/include/bignum.h`、基数 10^9 のリム) と
+  10進小数の層 (`/usr/lib/decnum.c`、
+  `/usr/include/decnum.h`、scale を保持し演算の
+  scale 規則は POSIX bc の Operations) と `dc` を
+  Web デモと Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
+  man、ライセンス文)。主成果物は libc 相当で OS 層でも
+  使える核であり、コマンドは副産物として薄い
+  (逆ポーランド式、四則・剰余・べき乗・平方根、
+  レジスタと配列、マクロ、ibase/obase/scale。
+  bc は段1で同じ10進小数層の利用者として足す)。
+  名前は言語互換で相互運用できる自作として素の名前を使う
+  (名前の約束の例外、fgrep・gzip・diff・patch・tar と同じ)。
+  QEMU シナリオ CA を追加
 - IwaC を 5315129 へ追随。decls.c の #include 化
   (src/decls.c を廃止し、src/iwac.h の extern 宣言を
   各断片が include する形。共有名前の定義から static
