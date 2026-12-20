@@ -1,8 +1,8 @@
 # パイプの設計メモ
 
 状態: 段0 実装済み (2026-12-17)。前提は main `f69f030`、
-`arch/riscv64/trap.c`、`arch/riscv64/nish.c`、
-`arch/riscv64/vm.h`、`doc/syscalls.md`。
+`kernel/trap.c`、`userland/system/nish.c`、
+`kernel/vm.h`、`doc/syscalls.md`。
 段0 の判断点は本メモの提案どおりに採用した
 (容量 4096・上限 16 本・ページプール借用・部分書き込み・
 読み手不在は -1・番号 67・MAX_FD 8 のまま・ジョブ枠で

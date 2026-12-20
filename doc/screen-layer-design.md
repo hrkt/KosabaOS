@@ -24,7 +24,7 @@
 
 ## 置き場所
 
-- まず OS リポジトリ内の共有ソース (arch/riscv64、名前は
+- まず OS リポジトリ内の共有ソース (userland/system、名前は
   未決) を vtcon とエディタで一緒にコンパイルする
 - IwaC 側は libdashi のヘッダ (宣言) が契約になる。
   実装の IwaC 移植は必要になった段で、フォント表の前例
@@ -72,7 +72,7 @@ SSD1315 + RP2040 キーボードの構成で、ユーザープログラム
 
 ## 段2 の設計 (2026-12-03)
 
-- **核は screen.h / screen.c** (arch/riscv64)。ユーザープログラム
+- **核は screen.h / screen.c** (userland/system)。ユーザープログラム
   から一緒にコンパイルする共有ソースで、カーネルには入れない。
   持ち物は `scr_t` (グリッド・dirty・カーソル・ESC 状態) と操作
   だけ: `scr_init` / `scr_mark_all` / `scr_putc` (ストリーム解釈)

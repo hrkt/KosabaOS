@@ -14,7 +14,7 @@
   int64 グローバルが奇数アドレスに乗り、misaligned store
   (mcause=6) で M シムが停止した。QEMU は misaligned を
   許容するので virt では再現しない。実機だけの落とし穴。
-- 現状の M シム (boards/k210/mshim.c) の分岐:
+- 現状の M シム (kernel/boards/k210/mshim.c) の分岐:
   違法命令 (cause 2) のうち time / cycle / instret の
   csrr だけエミュレーションし、それ以外と misaligned
   (cause 4 / 6) はすべて「印字して停止 (wfi ループ)」。
@@ -127,7 +127,7 @@ trap 入口のついでに drain して klog へ移す
 
 - 段1 → 段2 → 段3 の順を推奨 (段1 が段4 実機ブロッカーの
   直接の解消、段2 は段1 の残り、段3 は独立)。
-- 触る場所: 段1・段2 は boards/k210/mshim.c (+ 検証用
+- 触る場所: 段1・段2 は kernel/boards/k210/mshim.c (+ 検証用
   misalign.c と登録)、段2 は trap.c の fault 経路にも
   触れる可能性がある。oled-ssd1306 ブランチも trap.c を
   触っているので、マージ順で小さな競合がありうる

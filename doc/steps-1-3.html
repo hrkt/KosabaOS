@@ -149,12 +149,12 @@
      <strong>ページング</strong>（Sv39。すべてのメモリアクセスがアドレス変換を通る）です。</p>
   <table>
     <tr><th>ファイル</th><th>役割</th></tr>
-    <tr><td><code>arch/riscv64/start.S</code></td><td>ブート処理（アセンブラ）。スタック用意、.bss ゼロ埋め、C の入口を呼ぶ</td></tr>
-    <tr><td><code>arch/riscv64/kernel.c</code></td><td>カーネル本体（C）。初期化の順番と echo ループ</td></tr>
-    <tr><td><code>arch/riscv64/uart.c</code></td><td>UART ドライバ（C）。文字の送受信</td></tr>
-    <tr><td><code>arch/riscv64/trap.S / trap.c</code></td><td>例外・割り込みの受け口。レジスタ退避とタイマ処理</td></tr>
-    <tr><td><code>arch/riscv64/vm.c</code></td><td>Sv39 ページング。対応表の作成と有効化</td></tr>
-    <tr><td><code>arch/riscv64/kernel.ld</code></td><td>リンカへの配置指示書（0x80200000 に置く約束）</td></tr>
+    <tr><td><code>kernel/boards/virt/start.S</code></td><td>ブート処理（アセンブラ）。スタック用意、.bss ゼロ埋め、C の入口を呼ぶ</td></tr>
+    <tr><td><code>kernel/common/kernel.c</code></td><td>カーネル本体（C）。初期化の順番と echo ループ</td></tr>
+    <tr><td><code>kernel/boards/virt/uart.c</code></td><td>UART ドライバ（C）。文字の送受信</td></tr>
+    <tr><td><code>kernel/trap.S / trap.c</code></td><td>例外・割り込みの受け口。レジスタ退避とタイマ処理</td></tr>
+    <tr><td><code>kernel/vm.c</code></td><td>Sv39 ページング。対応表の作成と有効化</td></tr>
+    <tr><td><code>kernel/boards/virt/kernel.ld</code></td><td>リンカへの配置指示書（0x80200000 に置く約束）</td></tr>
   </table>
 </section>
 
@@ -260,7 +260,7 @@ trap: page fault (code=13) trap: exception scause=0x000000000000000d sepc=0x0000
         将来ここに乗るのが、自作 C コンパイラ <strong>IwaC</strong> です</li>
   </ul>
   <p>詳しい計画は <code>doc/roadmap-multitasking.md</code>、命令やレジスタの早見表は
-     <code>arch/riscv64/instructions.md</code> にあります。</p>
+     <code>kernel/instructions.md</code> にあります。</p>
 </section>
 
 <footer>

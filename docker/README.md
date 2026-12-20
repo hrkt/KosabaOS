@@ -89,7 +89,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   `/usr/include/`、ソースは `/usr/lib/`) と合わせて
   KosabaOS 上でコンパイルできる。ビルド時に公開
   リポジトリから固定コミットを取得する
-  (`arch/riscv64/build-iwac-materials.sh`)。出所と版は
+  (`tools/build/build-iwac-materials.sh`)。出所と版は
   ゲスト内の `/usr/share/doc/iwac/NOTICE.md` にある
 - OpenBSD ユーティリティの移植 `wc` / `cat` / `head` / `tail` / `ls` / `echo` / `tee` /
   `tr` / `cut` / `uniq` / `true` / `false` / `od` / `kill` /
@@ -127,7 +127,7 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   TERMINAL WIDTH? はそのまま Enter、キーワードと変数名は
   大文字、INPUT の区切りはセミコロン、終了は ESC で
   Nish へ戻る。ビルド時に公開リポジトリから固定コミットを
-  取得する (`arch/riscv64/build-tako-materials.sh`)。
+  取得する (`tools/build/build-tako-materials.sh`)。
   出所と版はゲスト内の `/usr/share/doc/tako/NOTICE.md`、
   ライセンス表記の全文は `/usr/share/licenses/tako.txt`
   に置いてある

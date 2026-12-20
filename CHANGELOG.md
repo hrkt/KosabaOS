@@ -25,6 +25,16 @@
 
 ### 変更
 
+- リポジトリのディレクトリを役割で整理した
+  (`doc/directory-layout-design.md`)。カーネルは
+  `kernel/common/`・`kernel/arch/`・`kernel/boards/`、
+  OS ユーザーランドは `userland/system/`、アプリは
+  `userland/apps/` と `userland/karei/`・`userland/nami/`、
+  テストは `tests/`、ビルドとイメージ生成の道具は
+  `tools/`、man ページは `share/man/`。ビルド成果物は
+  `build/riscv64/` に出る。ゲスト内の配置と振る舞いは
+  変えていない
+
 - 外部コマンドの起動を速くした。kfs の読みキャッシュを
   8 ブロック (32KB) から 32 ブロック (128KB) へ増やし、
   ELF ローダの読み刻みを 512 バイトから 4KB へ広げた

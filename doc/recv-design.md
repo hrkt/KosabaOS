@@ -17,7 +17,7 @@ run recv.elf <NAME>         (OS 同梱の場合)
 へ書く。NAME は裸の名前 (スラッシュ不可、40 文字まで)。
 同名ファイルがあれば create の仕様どおり空にしてから
 書く (上書き)。実装は IwaC 製 (nami と同じ流儀、
-`arch/riscv64/recv/`)。OS 同梱は nami と同じ
+`userland/apps/recv/`)。OS 同梱は nami と同じ
 「素材があれば取り込む」形 (RECV_EMBED)。
 
 ## プロトコル (Hatoba 側と共通)

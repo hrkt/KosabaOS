@@ -50,14 +50,14 @@ LCD (320x240) が「大きく出す画面」なのに対して、こちらは
 
 ## 層分け
 
-- **boards/k210/i2c.c** (ボード層): I2C0 マスタ送信ドライバ。
+- **kernel/boards/k210/i2c.c** (ボード層): I2C0 マスタ送信ドライバ。
   口は `board_i2c_write(addr, buf, len)` の1つに絞る。
   FPIOA 設定 (IO30/31 へ 126/127)、クロック有効化、
   SCL 100kHz (標準速度) の hcnt / lcnt 設定、FIFO ポーリング
   送信。割り込みは使わない (I2S と同じ流儀)。
   クロック有効化ビットと入力クロック周波数の扱いは
   SDK の sysctl 相当をボード層で解く (実装時に実測で確定)。
-- **boards/virt/i2c.c** (ボード層): ダミー。送信バイト数を
+- **kernel/boards/virt/i2c.c** (ボード層): ダミー。送信バイト数を
   klog に出すだけ (gfx / audio の virt ダミーと同じ流儀)。
   virt のビルドと test.sh はこの上で回る。
 - **ssd1315.c** (共通): SSD1315 の初期化シーケンス、
@@ -75,7 +75,7 @@ LCD (320x240) が「大きく出す画面」なのに対して、こちらは
 
 ### 段1: ドライバ + カーネル内表示
 
-- boards/k210/i2c.c、boards/virt/i2c.c、ssd1315.c を新設。
+- kernel/boards/k210/i2c.c、kernel/boards/virt/i2c.c、ssd1315.c を新設。
 - カーネル起動時に OLED を初期化し、「KosabaOS」の1行と
   起動カウンタ等を出す。失敗 (モジュール不在) でも起動は
   続ける: I2C の ACK 不在を検出して klog に1行残すだけにする。

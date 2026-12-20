@@ -4,7 +4,7 @@ virt 版の KosabaOS を QEMU で常駐起動し、シリアル
 コンソールを TCP ポートに出すためのメモ。実機のシ
 リアルにつないでいるのと同じ状態を、クラウド上の
 マシンや手元の環境で作る。道具は
-`arch/riscv64/qemu-net.sh`。
+`tests/host/qemu-net.sh`。
 
 ```
   ssh / TeraTerm / スマホ
@@ -27,7 +27,7 @@ OS は動き続けていて、つなぎ直せば続きから触れる
 
 ## 使い方
 
-リポジトリの `arch/riscv64` で:
+リポジトリの `tests/host` で:
 
 ```
 ./qemu-net.sh start    # 起動。kernel.bin が無ければ

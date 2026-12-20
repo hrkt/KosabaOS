@@ -6,9 +6,9 @@
 仕組みと用語の解説は学習用ドキュメント `lcd-basics.md` に分けた。
 
 - 状態: spike で実機確認 (2026-11-03) の後、OS 本体へ移植済み。
-  `boards/k210/lcd.c` が起動の進み具合 (ステージ) と tick 秒数を
+  `kernel/boards/k210/lcd.c` が起動の進み具合 (ステージ) と tick 秒数を
   LCD に表示する。実機で表示確認済み、virt は test.sh 全 8 件 PASS。
-- コードの置き場: 本体は `os/arch/riscv64/boards/k210/lcd.[ch]`。
+- コードの置き場: 本体は `os/kernel/boards/k210/lcd.[ch]`。
   実験の原形は `~/workspace/kosaba-os/spike-k210/step4-lcd/`
   (リポジトリ外の実験置き場。詳細はそこの README)。
 - spike で確認した表示: 「HELLO WORLD!」+ 起動経過時間の時計
@@ -116,7 +116,7 @@ DIR_YX_RLDU。MaixPy の既定と同じ向き)。
 - このドライバは Maix Dock の配線に依存する部分 (FPIOA の func
   番号、DVP データ線、SPI0 の癖) と、ST7789 一般の部分
   (初期化列、窓設定、RGB565) の混ざり物。移植では丸ごと
-  boards/k210 に置いた (現時点で LCD を持つボードはこれだけ)。
+  kernel/boards/k210 に置いた (現時点で LCD を持つボードはこれだけ)。
   別の ST7789 ボードが来たら、その時点で ST7789 一般の部分を
   共通ドライバへ切り出す。
 - 共通コード (kernel.c) からは BOARD_FEATURE_LCD (k210=1、

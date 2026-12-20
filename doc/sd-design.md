@@ -15,9 +15,9 @@ doc/sd-roadmap.md の段2 (カーネルへ) と段3 (FAT32 読み取り
 
 実装状況 (2026-11-05): virt 側は実装済み。blkdev.h、
 fat.c (ディレクトリたどり・fat_list 含む)、
-boards/virt/ramdisk.c (make_sd_image.py が作る FAT32
+kernel/boards/virt/ramdisk.c (make_sd_image.py が作る FAT32
 イメージを埋め込む)、trap.c の `/sd/` 振り分け (固定
-マウント、SYS_CREATE は -1)、boards/k210/blkdev.c は
+マウント、SYS_CREATE は -1)、kernel/boards/k210/blkdev.c は
 「デバイス無し」の受け口。virt test.sh のシナリオ L
 (root のファイル・サブディレクトリ・無いファイル) で
 確認済み。残りは K210 の SD ドライバ本体 (段1 スパイク
@@ -32,8 +32,8 @@ boards/virt/ramdisk.c (make_sd_image.py が作る FAT32
       └─ FAT32 ドライバ (fat.c、共通コード)
             │ read_block(lba, buf, count)
           ブロックデバイス (blkdev.h、共通の抽象)
-            ├─ SD カード (boards/k210/sd.c: SPI + SD プロトコル)
-            └─ RAM イメージ (boards/virt/ramdisk.c: テスト用)
+            ├─ SD カード (kernel/boards/k210/sd.c: SPI + SD プロトコル)
+            └─ RAM イメージ (kernel/boards/virt/ramdisk.c: テスト用)
 
 - ボード差分は一番下だけ (マルチボード前提どおり)。
   FAT はどちらのボードでも同じコード
@@ -62,7 +62,7 @@ boards/virt/ramdisk.c (make_sd_image.py が作る FAT32
   (board_blkdev())。無い / 初期化できない場合は NULL で、
   「SD は無い」として起動を続ける
 
-## SD ドライバ (boards/k210/sd.c)
+## SD ドライバ (kernel/boards/k210/sd.c)
 
 ### 配線と FPIOA (2026-11-06、本物ドライバとの二分探索で確定)
 
@@ -142,7 +142,7 @@ spike-k210/step5-sd/README.md の 2026-11-06 の記録。)
 
 ### 実装時の確認点
 
-- LCD ドライバ (boards/k210/lcd.c) は SPI0 を使う。SD は
+- LCD ドライバ (kernel/boards/k210/lcd.c) は SPI0 を使う。SD は
   SPI1 なのでコントローラの共有は起きない (2026-11-05 に
   確定)。FPIOA のピンも重ならない (LCD は IO36〜39)
 
@@ -268,7 +268,7 @@ spike-k210/step5-sd/README.md の 2026-11-06 の記録。)
 
 ## テストの設計 (virt)
 
-- boards/virt/ramdisk.c: FAT32 イメージを incbin で
+- kernel/boards/virt/ramdisk.c: FAT32 イメージを incbin で
   埋め込み、blkdev として出す (埋め込みファイルの
   仕組みをそのまま使う)。QEMU の設定変更は要らない
 - イメージの作り方 (ホスト): MBR 付きを正とする。

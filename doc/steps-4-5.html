@@ -143,11 +143,11 @@
   </div>
   <table>
     <tr><th>ファイル</th><th>役割（この 2 ステップで増えた分）</th></tr>
-    <tr><td><code>arch/riscv64/uprog.c</code> / <code>user.ld</code></td><td>ユーザープログラム側。挨拶と echo をシステムコールで書いたもの</td></tr>
-    <tr><td><code>arch/riscv64/user.S</code></td><td>U モードへの出入り。カーネルの文脈を退避して降り、exit で復元して戻る</td></tr>
-    <tr><td><code>arch/riscv64/embed.S</code></td><td>ユーザープログラムのバイナリをカーネルに埋め込む（ファイルシステムがまだ無いため）</td></tr>
-    <tr><td><code>arch/riscv64/proc.c</code> / <code>switch.S</code></td><td>タスク管理とスケジューラ、コンテキストスイッチ</td></tr>
-    <tr><td><code>arch/riscv64/test.sh</code></td><td>自動検証。4 つのシナリオを QEMU で実行して PASS/FAIL を判定</td></tr>
+    <tr><td><code>tests/guest/uprog.c</code> / <code>user.ld</code></td><td>ユーザープログラム側。挨拶と echo をシステムコールで書いたもの</td></tr>
+    <tr><td><code>kernel/user.S</code></td><td>U モードへの出入り。カーネルの文脈を退避して降り、exit で復元して戻る</td></tr>
+    <tr><td><code>kernel/embed.S</code></td><td>ユーザープログラムのバイナリをカーネルに埋め込む（ファイルシステムがまだ無いため）</td></tr>
+    <tr><td><code>kernel/common/proc.c</code> / <code>switch.S</code></td><td>タスク管理とスケジューラ、コンテキストスイッチ</td></tr>
+    <tr><td><code>tests/host/test.sh</code></td><td>自動検証。4 つのシナリオを QEMU で実行して PASS/FAIL を判定</td></tr>
   </table>
 </section>
 

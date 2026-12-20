@@ -4,4 +4,4 @@
 set -e
 cd "$(dirname "$0")"
 ARCH=${1:-riscv64}
-exec "arch/$ARCH/build.sh"
+exec "tools/build/build-$ARCH.sh"

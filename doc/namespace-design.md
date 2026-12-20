@@ -80,13 +80,13 @@ RAM FS の使用は最大で、ファイル 50 件 +
 残り 11 件)。rootfs 設計メモ時点の 51 件から、
 paint と stattest の追加で 2 件増えている。
 `/usr` 配下は rootfs マニフェスト
-(`arch/riscv64/rootfs-manifest.txt`) が正本で、
+(`tools/image/rootfs-manifest.txt`) が正本で、
 `bin` 21 件、`sbin` 6 件、`test` 23 件、
 `share/hello.txt` と `share/man/*.md` 5 件が
 ディスク側にも複製されている (段2・段3で
 埋め込み側が消える)。
 
-マウント表は `arch/riscv64/trap.c` の固定表で、
+マウント表は `kernel/trap.c` の固定表で、
 `/` = RAM、`dev` = DEV、`/sd` = FAT 基点 `""`、
 `/usr` = FAT 基点 `"KOSABA"` の 4 件。
 振り分けは `classify()` の最長一致 (要素境界つき)
@@ -113,7 +113,7 @@ cwd (多くはルート) に作られる。
 | test.sh / test-k210.py | 134 | test.sh 87、test-k210.py 47 |
 | C / H / S | 87 | trap.c 18、stattest.c 12、nish.c 8、fat.c 8、getty.c 7 |
 | スクリプト (sh / py) | 10 | qemu-net.sh 6、build.sh 2 等 |
-| その他の md | 2 | karei/music/README、instructions.md |
+| その他の md | 2 | userland/karei/music/README、instructions.md |
 | web-demo | 0 | `/sd` の文字列は無く、`KOSABA` の言及が README と index.html のコメントに 3 件 |
 
 振る舞いを決めている箇所は少なく、次のとおり。
@@ -124,7 +124,7 @@ cwd (多くはルート) に作られる。
 - getty の目印ファイル確認 `/sd/OLEDCON` と
   `/sd/VTFRONT` (`getty.c` の open 2 件とログ)。
 - recv の書き込み先 `/sd/<NAME>` の組み立て
-  (`recv/recv.c`。Hatoba の file_push の受け口)。
+  (`userland/apps/recv/recv.c`。Hatoba の file_push の受け口)。
 - テスト用プログラムの固定パス
   (fattest、seek、stattest の `/sd/...`)。
 

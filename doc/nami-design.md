@@ -20,9 +20,9 @@ nami は gcc ではなく **IwaC**（自作 C サブセット
 
 ## ビルド経路と OS への取り込み
 
-- ソースは `arch/riscv64/nami/` に置く（nami.c、
+- ソースは `userland/nami/` に置く（nami.c、
   wavgen.c、build-nami.sh）
-- `nami/build-nami.sh` が IwaC のチェーンを回す:
+- `userland/nami/build-nami.sh` が IwaC のチェーンを回す:
   `iwac --kosaba --elf nami.c` で ELF オブジェクト
   (.eo) を出し、リンカ **nori** で nami.elf に組む
   （wavgen.elf も同じ）。ツールチェーンの場所は
@@ -30,7 +30,7 @@ nami は gcc ではなく **IwaC**（自作 C サブセット
   ディレクトリの `~/workspace/iwac/iwac`、IKESU_DIR
   と同じ流儀）。バイナリが無ければ各 build.sh で作る
 - OS 側 (build.sh) は IKESU_EMBED と同じ「素材があれば
-  取り込む」方式: nami/nami.elf と nami/wavgen.elf が
+  取り込む」方式: userland/nami/nami.elf と userland/nami/wavgen.elf が
   そろっていればステージングして -DNAMI_EMBED で
   埋め込み、無ければ取り込まない。その場合 test.sh の
   シナリオ AC は SKIP になる（シナリオ U の扱いに倣う）

@@ -24,7 +24,7 @@ vtcon の LCD 端末画面が見えること。もう1つは、LCD が
 ### 画面と画素形式
 
 - 論理画面は 320x240 固定 (gfx.c の PANEL_W/H、
-  LCD のある環境では boards/k210/lcd.h が正本)。
+  LCD のある環境では kernel/boards/k210/lcd.h が正本)。
   画素は RGB565、行優先、全面で 320*240*2 =
   153,600 バイト (約150KB)
 - 時計帯は下部 24px、タイトルバー 13px、枠 1px。
@@ -189,7 +189,7 @@ cycles/s、ブラウザは数倍) でも全面書き換えが
   表示デバイスは有り得る、という区別)
 - gfx.c: draw_fill と gfx_text の実描画先を、
   LCD / 仮想ディスプレイ / 無し の3択にする。
-  文字描画は今 boards/k210/lcd.c の中にある 5x7
+  文字描画は今 kernel/boards/k210/lcd.c の中にある 5x7
   フォント表が要る。表は ssd1315.c・libdashi
   dsfont.c とバイト同一に保つ約束があるので、
   共通ヘッダ (例: font5x7.h) へ切り出して
