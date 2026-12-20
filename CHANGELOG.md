@@ -25,6 +25,14 @@
 
 ### 変更
 
+- wc を OpenBSD 最新版 (v1.32、2024-09-11) の移植へ
+  差し替えた (IwaC 1cd7404 追随、libc 0.15.0)。
+  以前は OpenBSD 4.6 (v1.12) の移植に -m の文字数化を
+  適応したものだったが、最新版は本体無改変で
+  -m の文字数と iswspace の単語区切りを持つ。
+  libc へ fdopen を追加し、sys/types.h が int64_t を
+  見せるようにした
+
 - リポジトリのディレクトリを役割で整理した
   (`doc/directory-layout-design.md`)。カーネルは
   `kernel/common/`・`kernel/arch/`・`kernel/boards/`、

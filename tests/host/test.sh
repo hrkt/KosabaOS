@@ -3825,6 +3825,15 @@ wait nish>
 send wc -mw /tmp/jp2.txt\n
 wait        2       4 /tmp/jp2.txt
 wait nish>
+send echo hello world | wc -w\n
+wait        2
+wait nish>
+send wc -hc /tmp/jp.txt\n
+wait      16 /tmp/jp.txt
+wait nish>
+send wc /tmp/nope.txt\n
+wait wc: /tmp/nope.txt: No such file or directory
+wait nish>
 send man wc\n
 wait 文字数
 wait nish>
@@ -3843,6 +3852,8 @@ check_order "$out" \
     "16 /tmp/jp.txt" \
     "1       1       6 /tmp/jp.txt" \
     "2       4 /tmp/jp2.txt" \
+    "16 /tmp/jp.txt" \
+    "wc: /tmp/nope.txt: No such file or directory" \
     "文字数" \
     "C.UTF-8" \
     "cc-done" \
