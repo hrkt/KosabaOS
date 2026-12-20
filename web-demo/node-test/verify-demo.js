@@ -351,6 +351,20 @@ if (materials.includes('iwac')) {
   send('man bc');
   check('man bc page',
     out.slice(bcMark).includes('多倍長電卓の言語'));
+  const wcMark = out.length;
+  send('echo あいうえお > /tmp/jp.txt');
+  send('wc -m /tmp/jp.txt');
+  send('wc -c /tmp/jp.txt');
+  check('wc -m counts characters',
+    /\s6 \/tmp\/jp\.txt/.test(out.slice(wcMark)));
+  check('wc -c counts bytes',
+    /\s16 \/tmp\/jp\.txt/.test(out.slice(wcMark)));
+  send('man wc');
+  check('man wc page',
+    out.slice(wcMark).includes('文字数'));
+  send('man setlocale');
+  check('man setlocale page',
+    out.slice(wcMark).includes('C.UTF-8'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');

@@ -65,6 +65,20 @@
 
 ### 追加
 
+- IwaC を 7238b3f (libc 0.14.0) へ追随。
+  ロケールとワイド文字を実体化した。実装は
+  C (US-ASCII) と C.UTF-8 の2つだけで、既定は
+  C.UTF-8。setlocale / localeconv /
+  nl_langinfo(CODESET)、mbrtowc / wcrtomb 等の
+  変換、isw* 分類 (全角空白は iswspace) が
+  本物になった。UTF-8 の復号・符号化は
+  全17面 (絵文字・漢字拡張を含む) をカバーし、
+  文字数は符号位置単位 (書記素クラスタの
+  応用は後回し)。`wc -m` がバイト数でなく
+  文字数を数えるようになった。man wc /
+  setlocale / mbrtowc / iswspace を追加。
+  設計は IwaC 側 doc/locale-design.md
+
 - IwaC を 7a4a87d (libc 0.13.0 据え置き) へ追随。
   多倍長計算の段1として、`bc` を Web デモと
   Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
