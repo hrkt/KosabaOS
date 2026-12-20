@@ -137,12 +137,25 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   POSIX bc の Operations に従う。元ソースは
   ゲスト内の `/usr/share/userland/own/dc/`、表記は
   `/usr/share/licenses/dc.txt`
+- `bc` — 多倍長電卓の言語の自前実装。dc と同じ
+  libc の核 (`/usr/lib/bignum.c` と
+  `/usr/lib/decnum.c`) の利用者で、コマンドは
+  副産物として薄い。C 風の文法 (関数定義・再帰・
+  配列・制御文) と任意精度の10進小数を持ち、
+  scale 規則は POSIX bc の Operations に従う。
+  `-l` 数学ライブラリ (s/c/a/l/e) は bc 言語で
+  書いた `bc.library` が正本で、コマンドは同じ
+  本文を埋め込んで読むためファイル無しでも使える。
+  正本はゲスト内の `/usr/share/bc.library` にも
+  置いてある。元ソースは
+  `/usr/share/userland/own/bc/`、表記は
+  `/usr/share/licenses/bc.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` も例外で、
+  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` と `bc` も例外で、
   形式・言語互換で相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、

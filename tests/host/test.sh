@@ -3716,6 +3716,83 @@ fi
 fi
 report "CA dc (bignum/decnum stage 0)" $rc
 
+echo "== scenario CB: bc (bignum/decnum stage 1) =="
+# 多倍長計算 段1。dc と同じ libc の核
+# (bignum.c / decnum.c) の利用者としての bc。
+# 関数定義と再帰で50の階乗、-l ライブラリで
+# 円周率 (4*a(1)) と s(1)・e(1)、scale 除算、
+# bc.library 正本の配置、man、Bundled 行を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/bc.elf ]; then
+    echo "  (iwac materials absent: bc skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cb-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-cb-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-cb1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo define fact(n) { > /tmp/fact.bc\n
+wait nish>
+send echo if (n == 0) return (1) >> /tmp/fact.bc\n
+wait nish>
+send echo return (n * fact(n - 1)) >> /tmp/fact.bc\n
+wait nish>
+send echo } >> /tmp/fact.bc\n
+wait nish>
+send echo fact(50) >> /tmp/fact.bc\n
+wait nish>
+send echo scale=20 >> /tmp/fact.bc\n
+wait nish>
+send echo 4*a(1) >> /tmp/fact.bc\n
+wait nish>
+send echo s(1) >> /tmp/fact.bc\n
+wait nish>
+send echo e(1) >> /tmp/fact.bc\n
+wait nish>
+send cat /tmp/fact.bc | bc -l\n
+wait 30414093201713378043612608166064768844377641568960512000000000000
+wait 3.14159265358979323844
+wait .84147098480789650665
+wait 2.71828182845904523536
+wait nish>
+send echo scale=2 > /tmp/div.bc\n
+wait nish>
+send echo 1/3 >> /tmp/div.bc\n
+wait nish>
+send cat /tmp/div.bc | bc\n
+wait .33
+wait nish>
+send head -n 1 /usr/share/bc.library\n
+wait bc.library -- bc -l math library
+wait nish>
+send man bc\n
+wait 多倍長電卓の言語
+wait nish>
+send niecho cb-done\n
+wait cb-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-cb1.log)
+check_order "$out" \
+    "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc (own)" \
+    "30414093201713378043612608166064768844377641568960512000000000000" \
+    "3.14159265358979323844" \
+    ".84147098480789650665" \
+    "2.71828182845904523536" \
+    ".33" \
+    "bc.library -- bc -l math library" \
+    "多倍長電卓の言語" \
+    "cb-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "CB bc (bignum/decnum stage 1)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

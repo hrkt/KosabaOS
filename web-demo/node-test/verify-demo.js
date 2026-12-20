@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc') &&
+  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -148,7 +148,7 @@ if (materials.includes('iwac')) {
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
     'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
-    'diff*', 'patch*', 'tar*', 'dc*');
+    'diff*', 'patch*', 'tar*', 'dc*', 'bc*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -320,6 +320,30 @@ if (materials.includes('iwac')) {
   send('man decnum');
   check('man decnum page',
     out.slice(dcMark).includes('dec_add'));
+  const bcMark = out.length;
+  send('echo fact-test > /tmp/bc-prog.txt');
+  send('echo define fact(n) { > /tmp/fact.bc');
+  send('echo if (n == 0) return (1) >> /tmp/fact.bc');
+  send('echo return (n * fact(n - 1)) >> /tmp/fact.bc');
+  send('echo } >> /tmp/fact.bc');
+  send('echo fact(50) >> /tmp/fact.bc');
+  send('echo scale=20 >> /tmp/fact.bc');
+  send('echo 4*a(1) >> /tmp/fact.bc');
+  send('echo s(1) >> /tmp/fact.bc');
+  send('cat /tmp/fact.bc | bc -l');
+  check('bc fact(50)',
+    out.slice(bcMark).includes(
+      '30414093201713378043612608166064768844377641568960512000000000000'));
+  check('bc pi via 4*a(1)',
+    out.slice(bcMark).includes('3.14159265358979323844'));
+  check('bc -l s(1)',
+    out.slice(bcMark).includes('.84147098480789650665'));
+  send('head -n 1 /usr/share/bc.library');
+  check('bc.library installed',
+    out.slice(bcMark).includes('bc.library -- bc -l math library'));
+  send('man bc');
+  check('man bc page',
+    out.slice(bcMark).includes('多倍長電卓の言語'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
