@@ -3862,6 +3862,82 @@ fi
 fi
 report "CC locale / wc -m" $rc
 
+echo "== scenario CD: cat / head latest =="
+# cat v1.34 / head v1.25 (OpenBSD 最新版、本体無改変)。
+# 日本語表示、複数ファイル、stdin (パイプ)、
+# 無いファイルの warn、man を見る。
+# IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/cat.elf ]; then
+    echo "  (iwac materials absent: cat/head skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cd-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-cd-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-cd1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'EOF'
+wait nish>
+send echo あいうえお > /tmp/jp.txt\n
+wait nish>
+send cat -n /tmp/jp.txt\n
+wait あいうえお
+wait nish>
+send echo second > /tmp/second.txt\n
+wait nish>
+send cat /tmp/jp.txt /tmp/second.txt\n
+wait second
+wait nish>
+send echo こんにちは | cat\n
+wait こんにちは
+wait nish>
+send cat /tmp/nope.txt\n
+wait cat: /tmp/nope.txt: No such file or directory
+wait nish>
+send head -c 6 /tmp/jp.txt\n
+wait あい
+wait nish>
+send head -n 1 /tmp/jp.txt /tmp/second.txt\n
+wait ==> /tmp/jp.txt <==
+wait ==> /tmp/second.txt <==
+wait nish>
+send echo こんにちは | head -n 1\n
+wait こんにちは
+wait nish>
+send head /tmp/nope.txt\n
+wait head: /tmp/nope.txt: No such file or directory
+wait nish>
+send man cat\n
+wait ファイルを連結して
+wait nish>
+send man head\n
+wait ファイルの先頭部分を
+wait nish>
+send niecho cd-done\n
+wait cd-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-cd1.log)
+check_order "$out" \
+    "あいうえお" \
+    "second" \
+    "こんにちは" \
+    "cat: /tmp/nope.txt: No such file or directory" \
+    "あい" \
+    "==> /tmp/jp.txt <==" \
+    "==> /tmp/second.txt <==" \
+    "こんにちは" \
+    "head: /tmp/nope.txt: No such file or directory" \
+    "ファイルを連結して" \
+    "ファイルの先頭部分を" \
+    "cd-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "CD cat / head latest" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

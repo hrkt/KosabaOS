@@ -61,7 +61,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-1cd74046eac5c7b1b3d0c10264179c028989d07d}
+IWAC_REV=${IWAC_REV:-d6e62a30a7844b2fdfd9e1c0087e4bf743b997d5}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -127,7 +127,7 @@ LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctyp
 (cd "$SRC" && "$IWAC" -I libc userland/ports/head/head.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c libc/getopt.c \
-    libc/malloc.c \
+    libc/locale.c libc/stat.c libc/malloc.c \
     libc/kosaba_io.c \
     > "$OUT/head.elf")
 (cd "$SRC" && "$IWAC" -I libc userland/ports/tail/tail.c \
@@ -349,6 +349,7 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/tar.md" "$SRC/man/bignum.md" \
    "$SRC/man/decnum.md" "$SRC/man/dc.md" \
    "$SRC/man/bc.md" "$SRC/man/wc.md" \
+   "$SRC/man/cat.md" "$SRC/man/head.md" \
    "$SRC/man/setlocale.md" "$SRC/man/mbrtowc.md" \
    "$SRC/man/iswspace.md" \
    "$OUT/man/"
@@ -617,9 +618,9 @@ mv.txt、rm.txt、mkdir.txt、rmdir.txt) にも
 置いてあります。
 true と false は public domain です。
 
-- wc: OpenBSD usr.bin/wc (wc.c v1.12)
-- cat: OpenBSD bin/cat (cat.c v1.19)
-- head: OpenBSD usr.bin/head (head.c v1.11)
+- wc: OpenBSD usr.bin/wc (wc.c v1.32)
+- cat: OpenBSD bin/cat (cat.c v1.34)
+- head: OpenBSD usr.bin/head (head.c v1.25)
 - tail: OpenBSD usr.bin/tail (tail.c v1.16 ほか)
 - ls: OpenBSD bin/ls (ls.c rev 1.57 ほか)
 - echo: OpenBSD bin/echo (echo.c v1.12)

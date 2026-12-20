@@ -365,6 +365,19 @@ if (materials.includes('iwac')) {
   send('man setlocale');
   check('man setlocale page',
     out.slice(wcMark).includes('C.UTF-8'));
+  const catHeadMark = out.length;
+  send('cat -n /tmp/jp.txt');
+  check('cat -n Japanese file',
+    out.slice(catHeadMark).includes('あいうえお'));
+  send('head -c 6 /tmp/jp.txt');
+  check('head -c 6 Japanese file',
+    out.slice(catHeadMark).includes('あい'));
+  send('man cat');
+  check('man cat page',
+    out.slice(catHeadMark).includes('ファイルを連結して'));
+  send('man head');
+  check('man head page',
+    out.slice(catHeadMark).includes('ファイルの先頭部分を'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
