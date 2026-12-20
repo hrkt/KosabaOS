@@ -21,14 +21,14 @@ ABI 向けバイナリをツールとして OS 側に置く話は別途検討中
 ## バージョン
 
 番号の正本はリポジトリ直下の `VERSION` ファイル (現在
-`0.3.0`)。起動表示と `uname` は
-`KosabaOS 0.3.0+build.<N> (<git の短いハッシュ>)` の形で、
+`0.4.0`)。起動表示と `uname` は
+`KosabaOS 0.4.0+build.<N> (<git の短いハッシュ>)` の形で、
 番号が人の呼び名、ビルド番号 N (`git rev-list --count
 HEAD`、コミット総数) が自動で上がる通し番号、ハッシュが
 正確な出所になる。rootfs の `VERSION.TXT` にも同じ番号と
 ビルド番号が入る。マイナーバージョンは大きな機能が
 付いたら上げ (0.4.0 のように)、小さい追加や修正では
-末尾 (0.3.1 のように) を上げるかビルド番号に任せる。
+末尾 (0.4.1 のように) を上げるかビルド番号に任せる。
 変更の記録は [`CHANGELOG.md`](CHANGELOG.md) に残す。
 OS (カーネル＋自作ユーザーランド)、単独で進化するもの
 (karei / nami)、kfs 形式、外部由来の分類と上げる基準は
@@ -235,13 +235,20 @@ Web デモと Docker 版の rootfs には、KosabaOS 本体のほかに
   置いてある。元ソースは
   `/usr/share/userland/own/bc/`、表記は
   `/usr/share/licenses/bc.txt`
+- `env` / `printenv` — 環境の表示と、環境を変えた
+  コマンド起動の自前実装。主成果物は libc の
+  environ 一族 (`/usr/lib/env.c`) で、コマンドは
+  副産物として薄い。元ソースはゲスト内の
+  `/usr/share/userland/own/env/`、表記は
+  `/usr/share/licenses/env.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` と `bc` も例外で、
-  形式・言語互換で相互運用できる自作として素の名前を使う
+  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` と `bc` と
+  `env` / `printenv` も例外で、形式・言語・インターフェース互換で
+  相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

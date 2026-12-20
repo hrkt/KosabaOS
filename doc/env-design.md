@@ -1,9 +1,8 @@
 # 環境変数の設計
 
-状態: 段0・段1の KosabaOS 側を実装済み (2026-12-21、
-branch `env-stage01`)。前提は KosabaOS main
-`bf6bed5`、IwaC main `d6e62a3` (libc 0.15.0)。
-IwaC 側は並行実装中で、段2は未着手。
+状態: 段0・段1を実装済み (2026-12-21)。KosabaOS は
+0.4.0、IwaC main `8b92569` (libc 0.16.0) へ追随し、
+env / printenv を同梱した。段2は未着手。
 実装記録と決めること 13 項目の判断は末尾の 6 節。
 以下 1〜5 節は設計時点の記録として残す。
 
@@ -552,12 +551,14 @@ IwaC 側は並行実装中で、段2は未着手。
 
 ## 6. 実装記録と判断 (2026-12-21)
 
-状態の更新: 段0と段1の KosabaOS 側 (カーネル、getty、
-Nish) は branch `env-stage01` で実装した。IwaC 側
-(入口生成、libc の environ 一族、外部 `env` コマンド) は
-別担当が並行実装中で、統合時に IWAC_REV の追随と
-`env` の同梱が要る。段2 (locale 接続、PATH の環境化、
-設定ファイル) は未着手。
+状態の更新: 段0と段1は KosabaOS 側 (カーネル、getty、
+Nish) と IwaC 側 (入口生成、libc の environ 一族、
+外部 `env` コマンド) の両方を実装し、IWAC_REV を
+IwaC main `8b92569` (libc 0.16.0) へ追随して
+`env` / `printenv` を同梱した。OS バージョンは
+大きな機能として 0.3.0 から 0.4.0 へ上げた。
+段2 (locale 接続、PATH の環境化、設定ファイル) は
+未着手。
 
 実装したもの:
 
@@ -599,6 +600,22 @@ Nish) は branch `env-stage01` で実装した。IwaC 側
   変数が見えないこと、前置き代入、展開、空白を含む値、
   既存バイナリ互換、上限・不正での起動失敗を確認した。
   K210 はビルドまでで実機未確認。
+- IwaC: 入口生成が a2 を退避して kosaba_init と
+  __kosaba_env_start (libc/env.c がリンクされている
+  場合だけ) と main へ渡す。ベアメタルでは a2 = 0。
+  environ は所有表として起動時に写し、getenv /
+  setenv / unsetenv / putenv (写しを取る割り切り) /
+  clearenv を実装した。environ を使うプログラムだけが
+  libc/env.c をリンクする形にしたのは、全プログラムへ
+  強制すると mv の翻訳単位がノード数上限に当たった
+  ためである (足さない場合は environ が NULL で、
+  子起動は起動時環境の引き継ぎに落ちる。getenv は
+  stdlib.c に置き、env.c 無しでは常に NULL)。
+  子起動の口 (libc/kosaba.h) は現在の environ を
+  明示的に渡す。env / printenv は userland/own の
+  薄い自作で、素の名前の例外として man env に明記。
+  検証は IwaC test/env-test.c (44 checks) と
+  QEMU シナリオ CF。
 
 細部の判断:
 

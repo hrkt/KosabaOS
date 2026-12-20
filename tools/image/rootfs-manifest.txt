@@ -107,7 +107,7 @@ share/man/tako.md   ../../share/man/tako.md  file required all
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
 # echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/
 # rmdir と自前の
-# fgrep/kod/ktime/gzip/diff/patch/tar/dc/bc。time は ktime、gzip / zcat は gunzip の生成時複製の別名)、
+# fgrep/kod/ktime/gzip/diff/patch/tar/dc/bc/env/printenv。time は ktime、gzip / zcat は gunzip、printenv は env の生成時複製の別名)、
 # KosabaOS 上でコンパイルするのに要る libc 一式と
 # サンプルソース。iwac 本体のアリーナが virt のデータ
 # 領域向けのため対象は virt のみ。出所とライセンスは
@@ -144,6 +144,8 @@ bin/patch iwac-materials/patch.elf exec optional:iwac virt
 bin/tar iwac-materials/tar.elf exec optional:iwac virt
 bin/dc iwac-materials/dc.elf exec optional:iwac virt
 bin/bc iwac-materials/bc.elf exec optional:iwac virt
+bin/env iwac-materials/env.elf exec optional:iwac virt
+bin/printenv iwac-materials/env.elf exec optional:iwac virt
 share/man/ls.md iwac-materials/man/ls.md file optional:iwac virt
 share/man/echo.md iwac-materials/man/echo.md file optional:iwac virt
 share/man/tee.md iwac-materials/man/tee.md file optional:iwac virt
@@ -184,6 +186,8 @@ share/man/head.md iwac-materials/man/head.md file optional:iwac virt
 share/man/setlocale.md iwac-materials/man/setlocale.md file optional:iwac virt
 share/man/mbrtowc.md iwac-materials/man/mbrtowc.md file optional:iwac virt
 share/man/iswspace.md iwac-materials/man/iswspace.md file optional:iwac virt
+share/man/getenv.md iwac-materials/man/getenv.md file optional:iwac virt
+share/man/env.md iwac-materials/man/env.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
@@ -267,6 +271,8 @@ share/userland/own/dc/README.md iwac-materials/userland/own/dc/README.md file op
 share/userland/own/bc/bc.c iwac-materials/userland/own/bc/bc.c file optional:iwac virt
 share/userland/own/bc/bc.library iwac-materials/userland/own/bc/bc.library file optional:iwac virt
 share/userland/own/bc/README.md iwac-materials/userland/own/bc/README.md file optional:iwac virt
+share/userland/own/env/env.c iwac-materials/userland/own/env/env.c file optional:iwac virt
+share/userland/own/env/README.md iwac-materials/userland/own/env/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
@@ -284,6 +290,7 @@ lib/decnum.c iwac-materials/libc/decnum.c file optional:iwac virt
 include/decnum.h iwac-materials/libc/decnum.h file optional:iwac virt
 lib/dirent.c iwac-materials/libc/dirent.c file optional:iwac virt
 include/dirent.h iwac-materials/libc/dirent.h file optional:iwac virt
+lib/env.c iwac-materials/libc/env.c file optional:iwac virt
 lib/err.c iwac-materials/libc/err.c file optional:iwac virt
 include/err.h iwac-materials/libc/err.h file optional:iwac virt
 lib/errno.c iwac-materials/libc/errno.c file optional:iwac virt
@@ -298,6 +305,7 @@ include/grp.h iwac-materials/libc/grp.h file optional:iwac virt
 lib/getline.c iwac-materials/libc/getline.c file optional:iwac virt
 lib/getopt.c iwac-materials/libc/getopt.c file optional:iwac virt
 lib/kosaba_io.c iwac-materials/libc/kosaba_io.c file optional:iwac virt
+include/kosaba.h iwac-materials/libc/kosaba.h file optional:iwac virt
 include/limits.h iwac-materials/libc/limits.h file optional:iwac virt
 lib/locale.c iwac-materials/libc/locale.c file optional:iwac virt
 include/locale.h iwac-materials/libc/locale.h file optional:iwac virt
@@ -371,6 +379,8 @@ share/licenses/patch.txt iwac-materials/licenses/patch.txt file optional:iwac vi
 share/licenses/tar.txt iwac-materials/licenses/tar.txt file optional:iwac virt
 share/licenses/dc.txt iwac-materials/licenses/dc.txt file optional:iwac virt
 share/licenses/bc.txt iwac-materials/licenses/bc.txt file optional:iwac virt
+share/licenses/env.txt iwac-materials/licenses/env.txt file optional:iwac virt
+share/licenses/printenv.txt iwac-materials/licenses/env.txt file optional:iwac virt
 
 # --- tako 素材 (build-tako-materials.sh が用意する) ---
 # 6502 エミュレータ tako と Microsoft BASIC (msbasic) の
