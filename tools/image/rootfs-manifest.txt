@@ -90,18 +90,18 @@ share/hello.txt @hello       file required       all
 share/hello.txt.gz @hello-gz file required       all
 # man ページ (段1の試行。まず数件。ページは RAM FS の
 # 枠を使わずディスク側に置く実証を兼ねる)
-share/man/wm.md     ../../arch/riscv64/man/wm.md    file required all
-share/man/paint.md  ../../arch/riscv64/man/paint.md file required all
-share/man/fnv.md    ../../arch/riscv64/man/fnv.md   file required all
-share/man/uname.md  ../../arch/riscv64/man/uname.md file required all
-share/man/man.md    ../../arch/riscv64/man/man.md   file required all
-share/man/iwac.md   ../../arch/riscv64/man/iwac.md  file required all
-share/man/nish.md   ../../arch/riscv64/man/nish.md  file required all
-share/man/pipe.md   ../../arch/riscv64/man/pipe.md  file required all
-share/man/signal.md ../../arch/riscv64/man/signal.md file required all
-share/man/ps.md     ../../arch/riscv64/man/ps.md     file required all
-share/man/kfs.md    ../../arch/riscv64/man/kfs.md    file required all
-share/man/tako.md   ../../arch/riscv64/man/tako.md  file required all
+share/man/wm.md     ../../share/man/wm.md    file required all
+share/man/paint.md  ../../share/man/paint.md file required all
+share/man/fnv.md    ../../share/man/fnv.md   file required all
+share/man/uname.md  ../../share/man/uname.md file required all
+share/man/man.md    ../../share/man/man.md   file required all
+share/man/iwac.md   ../../share/man/iwac.md  file required all
+share/man/nish.md   ../../share/man/nish.md  file required all
+share/man/pipe.md   ../../share/man/pipe.md  file required all
+share/man/signal.md ../../share/man/signal.md file required all
+share/man/ps.md     ../../share/man/ps.md     file required all
+share/man/kfs.md    ../../share/man/kfs.md    file required all
+share/man/tako.md   ../../share/man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と
