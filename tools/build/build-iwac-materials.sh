@@ -35,6 +35,9 @@
 #   iwac-materials/bc.elf     多倍長電卓の言語 (自前実装、核は
 #                             dc と同じ。-l ライブラリ正本は
 #                             iwac-materials/bc.library)
+#   iwac-materials/env.elf    環境の表示と変更つき起動
+#                             (自前実装、核は libc/env.c。
+#                             printenv も同じ実体)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -61,7 +64,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-d6e62a30a7844b2fdfd9e1c0087e4bf743b997d5}
+IWAC_REV=${IWAC_REV:-8b92569577c87118c689f4a60c8670bd768aa4ec}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -112,7 +115,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
     "$OUT/userland/own/diff" "$OUT/userland/own/patch" \
     "$OUT/userland/own/tar" "$OUT/userland/own/dc" \
-    "$OUT/userland/own/bc" \
+    "$OUT/userland/own/bc" "$OUT/userland/own/env" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -138,7 +141,7 @@ LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctyp
 (cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/ls \
     userland/ports/ls/ls.c userland/ports/ls/print.c \
     userland/ports/ls/cmp.c userland/ports/ls/util.c \
-    $LIBC_COMMON libc/dirent.c libc/fts.c \
+    $LIBC_COMMON libc/env.c libc/dirent.c libc/fts.c \
     libc/util.c libc/time.c > "$OUT/ls.elf")
 # 小物 (echo/tee/tr/cut/uniq/true/false) は各 README の
 # レシピどおり。libc の顔ぶれは共通で getline を含む
@@ -186,7 +189,7 @@ done
 (cd "$SRC" && "$IWAC" -I libc userland/own/ktime/ktime.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
-    libc/err.c libc/getopt.c \
+    libc/err.c libc/env.c libc/getopt.c \
     libc/stat.c libc/malloc.c libc/time.c \
     libc/kosaba_io.c > "$OUT/ktime.elf")
 # cp/mv/rm/mkdir/rmdir は OpenBSD bin/ の移植。素の名前は
@@ -271,7 +274,17 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     libc/malloc.c libc/file.c libc/kosaba_io.c \
     > "$OUT/bc.elf")
 cp "$SRC/userland/own/bc/bc.library" "$OUT/bc.library"
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar/dc/bc built"
+# env / printenv は自前実装。主成果物は libc の
+# environ 一族 (env.c) で、コマンドは副産物として
+# 薄い。printenv は生成時に同じ実体を置く。
+# レシピは userland/own/env/README.md の形
+(cd "$SRC" && "$IWAC" -I libc userland/own/env/env.c \
+    libc/env.c libc/stdio.c libc/fmt_float.c \
+    libc/string.c libc/stdlib.c libc/ctype.c \
+    libc/errno.c libc/err.c libc/getopt.c \
+    libc/locale.c libc/stat.c libc/malloc.c \
+    libc/kosaba_io.c > "$OUT/env.elf")
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar/dc/bc/env/printenv built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -326,6 +339,9 @@ cp "$SRC/userland/own/bc/bc.c" \
    "$SRC/userland/own/bc/bc.library" \
    "$SRC/userland/own/bc/README.md" \
    "$OUT/userland/own/bc/"
+cp "$SRC/userland/own/env/env.c" \
+   "$SRC/userland/own/env/README.md" \
+   "$OUT/userland/own/env/"
 cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
@@ -351,7 +367,8 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/bc.md" "$SRC/man/wc.md" \
    "$SRC/man/cat.md" "$SRC/man/head.md" \
    "$SRC/man/setlocale.md" "$SRC/man/mbrtowc.md" \
-   "$SRC/man/iswspace.md" \
+   "$SRC/man/iswspace.md" "$SRC/man/getenv.md" \
+   "$SRC/man/env.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -589,6 +606,21 @@ bc と、核である libc/bignum.c と libc/decnum.c、
 置いてあります。
 BCEOF
 
+# env / printenv も自前実装なので、ライセンス文は
+# その旨を書く。核 (libc/env.c) も同じ扱い。
+cat > "$OUT/licenses/env.txt" <<'ENVEOF'
+env / printenv (environment display and modified execution)
+
+env / printenv と、核である libc/env.c (environ
+一族) は IwaC リポジトリ (https://github.com/hrkt/IwaC)
+として書かれた自前実装です。POSIX の env
+ユーティリティ仕様と getenv / setenv / unsetenv
+の仕様を基準にクリーンルームで作っており、
+既存の実装のコードは使っていません。
+/usr/bin/printenv は同じ実体を生成時に複製した
+別名です。
+ENVEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -638,7 +670,7 @@ true と false は public domain です。
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
-## fgrep と kod と ktime と gzip と diff と patch と tar と dc と bc
+## fgrep と kod と ktime と gzip と diff と patch と tar と dc と bc と env
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/userland/own/fgrep/、
@@ -724,13 +756,24 @@ bc.library が正本で、コマンドは同じ本文を
 /usr/share/userland/own/bc/、表記は
 /usr/share/licenses/bc.txt にあります。
 
+/usr/bin/env と /usr/bin/printenv は環境の表示と、
+環境を変えたコマンド起動の自前実装です。
+主成果物は libc の environ 一族
+(/usr/lib/env.c、getenv / setenv / unsetenv /
+putenv / clearenv) で、コマンドは副産物として
+薄く置いています。printenv は同じ実体を生成時に
+複製した別名です。元ソースは
+/usr/share/userland/own/env/、表記は
+/usr/share/licenses/env.txt にあります。
+
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
 (nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
 time は例外で、
 ktime の別名として同じ実体を置いています。gzip / gunzip / zcat と
-diff と patch と tar と dc と bc も例外で、形式・言語互換で
-相互運用できる自作として素の名前を使っています。
+diff と patch と tar と dc と bc と env / printenv も例外で、
+形式・言語・インターフェース互換で相互運用できる
+自作として素の名前を使っています。
 EOF
 echo "iwac-materials: done -> $OUT"
 ls -l "$OUT"/*.elf

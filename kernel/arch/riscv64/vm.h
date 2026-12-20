@@ -101,16 +101,24 @@ void vm_map_device(uint64_t pa);
  * 訳す (現在の段で割り当てがないページなら 0) */
 uint64_t user_va_to_pa(uint64_t va);
 
-/* ユーザースタックの末尾に引数を置く: 文字列群を末尾から積み、
- * その下に argv 配列 (文字列へのポインタ列 + NULL 終端) を置く。
+/* ユーザースタックの末尾に引数と環境を置く (環境変数
+ * 段0、doc/env-design.md): 文字列群 (argv と envp の両方) を
+ * 末尾から積み、その下に argv 配列 (文字列へのポインタ列 +
+ * NULL 終端) と、その直後に envp 配列 (同) を並べる。
  * 置き先は台帳 up (どの段のプログラムでもよい)。tokens は
- * カーネル側の文字列 (argc 個、16 個まで)。戻り値は新しい sp
- * (仮想アドレス) で、argv 配列の仮想アドレスが *argv_va に返る。
- * プログラムの入口では a0 = argc、a1 = argv になる
- * (doc/syscalls.md の入口の約束)。置けなければ 0 */
-uint64_t user_stack_setup_argv(struct user_pages *up, int argc,
-                               const char *const *tokens,
-                               uint64_t *argv_va);
+ * カーネル側の文字列 (argc 個、32 個まで)、env_tokens は
+ * NAME=value 文字列 (envc 個、64 個まで)。戻り値は新しい sp
+ * (仮想アドレス、argv 配列の先頭で 16 バイト境界) で、
+ * argv / envp 配列の仮想アドレスが *argv_va / *envp_va に
+ * 返る。プログラムの入口では a0 = argc、a1 = argv、
+ * a2 = envp になる (doc/syscalls.md の入口の約束)。
+ * 置けなければ 0 */
+uint64_t user_stack_setup_argv_env(struct user_pages *up, int argc,
+                                   const char *const *tokens,
+                                   int envc,
+                                   const char *const *env_tokens,
+                                   uint64_t *argv_va,
+                                   uint64_t *envp_va);
 
 /* 今の satp の値 (hart1 へページ表を渡すため、smp) */
 uint64_t vm_satp_value(void);

@@ -83,6 +83,9 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o pipetest.elf "$REPO/tests/guest/pipetest.c"
 # sigtest はシグナル (Ctrl-C / nikill) の検証用 (シナリオ BT)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sigtest.elf "$REPO/tests/guest/sigtest.c"
+# envtest / envold は環境変数段0・段1の検証用 (シナリオ CE)。envold は古い入口の互換確認
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o envtest.elf "$REPO/tests/guest/envtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o envold.elf "$REPO/tests/guest/envold.c"
 # devtest は /dev デバイスファイル段1の検証用 (シナリオ BM)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o devtest.elf "$REPO/tests/guest/devtest.c"
 # mmaptest は匿名 mmap / munmap の検証用 (シナリオ BC)

@@ -44,7 +44,8 @@
 #if BOARD_FEATURE_SMODE_PATH
 /* user.S: ユーザーモードへ降り、プログラムが exit したら戻る */
 extern void user_launch(unsigned long entry, unsigned long user_stack_top,
-                        unsigned long argc, unsigned long argv);
+                        unsigned long argc, unsigned long argv,
+                        unsigned long envp);
 #endif
 
 #if BOARD_FEATURE_SMODE_PATH
@@ -76,12 +77,42 @@ static void start_user_named(const char *name)
     kputs(name);
     kputc('\n');
     proc_set_cwd("/");  /* 直接起動はルートから始める (段4) */
-    /* カーネルから直接起動する場合の引数は {プログラム名} のみ */
+    /* カーネルから直接起動する場合の引数は {プログラム名} のみ。
+     * 環境は固定の初期環境を渡す (環境変数段0、
+     * doc/env-design.md)。通常の根は getty で、getty が
+     * 出力先に合わせて TERM を分けて常駐と Nish へ渡し直す。
+     * ここでの TERM=vt100 は起動直後のシリアルコンソールに
+     * 合わせた値。PATH は Nish の固定検索順 (cwd → /bin →
+     * /usr/bin → /mnt/sd) をそのまま写したもので、検索の
+     * 環境化は段2。COLUMNS / TZ / USER / LOGNAME は置かない
+     * (理由は env-design.md 2.6) */
     {
+        static const char *const initial_env[] = {
+            "PATH=.:/bin:/usr/bin:/mnt/sd",
+            "HOME=/",
+            "SHELL=/bin/nish",
+            "TERM=vt100",
+            "LANG=C.UTF-8",
+            "TMPDIR=/tmp",
+            "PWD=/",
+        };
         const char *tokens[1];
-        uint64_t argv_va, sp;
+        uint64_t argv_va, envp_va, sp;
+        int envc = (int)(sizeof(initial_env) /
+                         sizeof(initial_env[0]));
+        int env_total = 0;
+        int i;
+        for (i = 0; i < envc; i++) {
+            int j = 0;
+            while (initial_env[i][j] != '\0') {
+                j++;
+            }
+            env_total += j + 1;  /* NUL 込み */
+        }
         tokens[0] = name;
-        sp = user_stack_setup_argv(up, 1, tokens, &argv_va);
+        sp = user_stack_setup_argv_env(up, 1, tokens, envc,
+                                       initial_env, &argv_va,
+                                       &envp_va);
         if (sp == 0) {
             vm_pages_release(0);
             kputs("\n[kernel] failed to load user program\n");
@@ -89,7 +120,8 @@ static void start_user_named(const char *name)
         }
         vm_apply_pages(0);  /* 台帳をページ表へ反映してから降りる */
         trap_fg_root_name(name);  /* ps の run 0 行の表示名 */
-        user_launch(entry, sp, 1, argv_va);
+        trap_fg_root_env(envp_va, envc, env_total);
+        user_launch(entry, sp, 1, argv_va, envp_va);
     }
     vm_pages_release(0);  /* 終わったらページをプールへ返す */
     kputs("\n[kernel] back from user program\n");

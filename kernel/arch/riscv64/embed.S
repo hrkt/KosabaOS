@@ -138,6 +138,18 @@ pipetest_prog_end:
 sigtest_prog_start:
     .incbin "sigtest.elf"
 sigtest_prog_end:
+    .balign 8
+    .globl envtest_prog_start
+    .globl envtest_prog_end
+envtest_prog_start:
+    .incbin "envtest.elf"
+envtest_prog_end:
+    .balign 8
+    .globl envold_prog_start
+    .globl envold_prog_end
+envold_prog_start:
+    .incbin "envold.elf"
+envold_prog_end:
 
     .globl devtest_prog_start
     .globl devtest_prog_end

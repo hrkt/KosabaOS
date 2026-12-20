@@ -20,4 +20,10 @@ int trap_saver_env(void);
  * kernel.c の start_user_named が起動直前に呼ぶ */
 void trap_fg_root_name(const char *name);
 
+/* 根のプログラムの envp 所在 (VA・要素数・合計バイト数) を
+ * 記録する。a2 = NULL の起動で起動時環境を引き継ぐための
+ * 台帳で、kernel.c の start_user_named が起動直前に呼ぶ
+ * (環境変数段0、doc/env-design.md) */
+void trap_fg_root_env(uint64_t envp_va, int count, int total);
+
 #endif

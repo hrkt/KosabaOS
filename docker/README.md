@@ -150,13 +150,20 @@ web-demo の Actions 版と同じ割り切りで、`ls /usr/bin`
   置いてある。元ソースは
   `/usr/share/userland/own/bc/`、表記は
   `/usr/share/licenses/bc.txt`
+- `env` / `printenv` — 環境の表示と、環境を変えた
+  コマンド起動の自前実装。主成果物は libc の
+  environ 一族 (`/usr/lib/env.c`) で、コマンドは
+  副産物として薄い。元ソースはゲスト内の
+  `/usr/share/userland/own/env/`、表記は
+  `/usr/share/licenses/env.txt`
 - 名前の約束: 素の名前 (`od` 等) は本物の移植、k で
   始まる名前 (`kod` / `ktime`) は自作の別実装、ni で
   始まる名前 (`nils` / `nicat` / `niecho` / `nikill` /
   `nirm` / `nimkdir` / `nirmdir`) は
   Nish 組み込み。`time` は例外で ktime の別名。
-  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` と `bc` も例外で、
-  形式・言語互換で相互運用できる自作として素の名前を使う
+  `gzip` / `gunzip` / `zcat` と `diff` と `patch` と `tar` と `dc` と `bc` と
+  `env` / `printenv` も例外で、形式・言語・インターフェース互換で
+  相互運用できる自作として素の名前を使う
 - [tako](https://github.com/hrkt/tako) と Microsoft BASIC
   — tako は自作 6502 エミュレータ (IwaC でビルド)、
   BASIC は mist64/msbasic に KosabaOS 用ターゲットを足して

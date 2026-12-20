@@ -10,7 +10,7 @@
 
 | 分類 | 該当するもの | 番号の正本 |
 |---|---|---|
-| OS (カーネル＋自作ユーザーランド) | カーネル本体 (`kernel/common/`、`kernel/arch/`、`kernel/boards/`)、`build.sh` と `tools/`、自作ユーザーランド (`userland/system/` の nish、getty、clock、vtcon、oledcon、saver、man、uname と、`userland/apps/` の uux、ed、top、wm、paint、fnv、recv 等) | リポジトリ直下 `VERSION` (現在 0.3.0) とビルド番号。記録は `CHANGELOG.md` |
+| OS (カーネル＋自作ユーザーランド) | カーネル本体 (`kernel/common/`、`kernel/arch/`、`kernel/boards/`)、`build.sh` と `tools/`、自作ユーザーランド (`userland/system/` の nish、getty、clock、vtcon、oledcon、saver、man、uname と、`userland/apps/` の uux、ed、top、wm、paint、fnv、recv 等) | リポジトリ直下 `VERSION` (現在 0.4.0) とビルド番号。記録は `CHANGELOG.md` |
 | 単独で進化するもの | karei (smfplay を含む)、nami | 各ソース冒頭の `<名前>_VERSION` 定数。OS バージョンとは別に振る |
 | kfs 形式 | kfs のオンディスク形式そのもの。生成道具 (mkfs 相当) と fsck 相当は形式に従う | 形式バージョン (スーパーブロックの欄、ソース内の定数)。詳細は `doc/kosaba-fs-design.md` |
 | 外部由来 | IwaC / libc、OpenBSD 移植コマンド、tako / msbasic、xterm.js、riscv-rust、OpenSBI | 元のバージョン管理。こちらは固定リビジョンのピン留め (`IWAC_REV` 等) で管理する。iwac と libc は互いに別バージョン |

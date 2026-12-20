@@ -20,8 +20,17 @@
  *   chmod <+x|-x|8進> <名前>  ファイルのモードを変える
  *   nimkdir <名前>  ディレクトリを作る (組み込み。同上)
  *   nirmdir <名前>  空のディレクトリを消す (組み込み。同上)
- *   cd <名前>       ディレクトリを移る (省略時は /)
- *   pwd             現在のディレクトリを表示
+ *   cd [名前]       ディレクトリを移る (省略時は $HOME、
+ *                   未設定なら /。PWD / OLDPWD を更新する)
+ *   NAME=value      シェル変数を設定する
+ *   export [NAME[=value] ...]
+ *                   変数を子へ渡す形にする (引数なしは一覧)
+ *   unset NAME ...  変数を消す
+ *   $NAME / ${NAME} 変数展開 (未定義は空。展開結果は
+ *                   再分割しない。引用符はまだ無い)
+ *   NAME=value <名前> [引数..]
+ *                   そのコマンドの環境だけを上書きする
+ *                   (パイプラインでは段ごと) *   pwd             現在のディレクトリを表示
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
  *     Unix の sh 風に run は省略できる。名前の解決は
  *     「組み込みコマンドが優先。次に実行ビットのある
@@ -70,6 +79,12 @@
  *
  * 行編集: ←→ でカーソル移動、↑↓ で履歴 (最大 8 件)、
  * バックスペースで削除ができる。
+ *
+ * 環境変数段1 (doc/env-design.md): シェル変数と export
+ * 済み環境を分けて持ち、前面は exec_argv (26)、背景と
+ * パイプライン各段は job_run_argv (27) で export 済み
+ * 環境を明示的に渡す。PATH による検索と locale 接続は
+ * 段2で、検索順は現行固定のまま (初期環境の PATH と一致)。
  */
 
 #define SYS_PUTC 1
@@ -80,6 +95,7 @@
 #define SYS_CLOSE 6
 #define SYS_READDIR 7
 #define SYS_EXEC 8
+#define SYS_EXEC_ARGV 26
 #define SYS_CREATE 9
 #define SYS_WRITE 10
 #define SYS_TASKS 11
@@ -92,6 +108,7 @@
 #define SYS_DUP2 18
 #define SYS_FD_KIND 19
 #define SYS_JOB_RUN 20
+#define SYS_JOB_RUN_ARGV 27
 #define SYS_JOB_LIST 21
 #define SYS_JOB_WAIT 22
 #define SYS_JOB_KILL 23
@@ -225,12 +242,367 @@ static void strcpy_(char *dst, const char *src)
     dst[i] = '\0';
 }
 
+/* --- シェル変数と export 済み環境 (段1、doc/env-design.md) ---
+ * Nish はシェル変数と export 済み環境を分けて持つ。各変数は
+ * 名前、値、export 済みかどうか、値を持つかどうかを持つ。
+ * export 済みで値のあるものだけが子の環境に入る。
+ * 代入だけの行はシェル変数を設定し、既に export 済みの
+ * 変数への代入は export 状態を保つ。コマンド前置きの代入は
+ * その回の子の環境だけを上書きし、Nish 自身は変えない。
+ * 起動時の envp (getty の初期環境) は export 済みとして
+ * 取り込む。表の上限は変数 64 個、名前 63 バイト、値 511
+ * バイトで、取り込めない初期環境の要素は落とす (getty の
+ * 初期値は全部収まる)。子の環境の上限 (要素 64、合計 4096
+ * バイト、1 要素 1024 バイト) を超える場合は起動前に
+ * エラーにして、半分だけ渡さない */
+#define VAR_MAX 64
+#define VAR_NAME_MAX 64   /* NUL 込み */
+#define VAR_VALUE_MAX 512 /* NUL 込み */
+
+struct shell_var {
+    char name[VAR_NAME_MAX];
+    char value[VAR_VALUE_MAX];
+    int used;
+    int exported;
+    int has_value;  /* export NAME だけの状態では 0 */
+};
+
+static struct shell_var vars[VAR_MAX];
+
+static int name_start_(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           c == '_';
+}
+
+static int name_char_(char c)
+{
+    return name_start_(c) || (c >= '0' && c <= '9');
+}
+
+/* 名前 (長さ nlen) が [A-Za-z_][A-Za-z0-9_]* か */
+static int name_valid_n(const char *name, int nlen)
+{
+    int i;
+    if (nlen <= 0 || nlen >= VAR_NAME_MAX ||
+        !name_start_(name[0])) {
+        return 0;
+    }
+    for (i = 1; i < nlen; i++) {
+        if (!name_char_(name[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static struct shell_var *var_find_n(const char *name, int nlen)
+{
+    int i;
+    for (i = 0; i < VAR_MAX; i++) {
+        if (!vars[i].used) {
+            continue;
+        }
+        if (strlen_(vars[i].name) == nlen) {
+            int j;
+            for (j = 0; j < nlen; j++) {
+                if (vars[i].name[j] != name[j]) {
+                    break;
+                }
+            }
+            if (j == nlen) {
+                return &vars[i];
+            }
+        }
+    }
+    return 0;
+}
+
+static struct shell_var *var_find(const char *name)
+{
+    return var_find_n(name, strlen_(name));
+}
+
+/* 値のある変数の値を返す。無ければ 0 */
+static const char *var_get(const char *name)
+{
+    struct shell_var *v = var_find(name);
+    if (v == 0 || !v->has_value) {
+        return 0;
+    }
+    return v->value;
+}
+
+/* 変数を設定する。export 状態は保つ (新規は未 export)。
+ * 名前・値が上限を超えるか表が満杯なら -1 */
+static int var_set_n(const char *name, int nlen, const char *value)
+{
+    struct shell_var *v;
+    int i;
+
+    if (!name_valid_n(name, nlen) ||
+        strlen_(value) >= VAR_VALUE_MAX) {
+        return -1;
+    }
+    v = var_find_n(name, nlen);
+    if (v == 0) {
+        for (i = 0; i < VAR_MAX; i++) {
+            if (!vars[i].used) {
+                v = &vars[i];
+                break;
+            }
+        }
+        if (v == 0) {
+            return -1;
+        }
+        for (i = 0; i < nlen; i++) {
+            v->name[i] = name[i];
+        }
+        v->name[nlen] = '\0';
+        v->used = 1;
+        v->exported = 0;
+    }
+    strcpy_(v->value, value);
+    v->has_value = 1;
+    return 0;
+}
+
+static int var_set(const char *name, const char *value)
+{
+    return var_set_n(name, strlen_(name), value);
+}
+
+static void var_mark_exported(const char *name)
+{
+    struct shell_var *v = var_find(name);
+    if (v != 0) {
+        v->exported = 1;
+    }
+}
+
+static void var_unset(const char *name)
+{
+    struct shell_var *v = var_find(name);
+    if (v != 0) {
+        v->used = 0;
+        v->exported = 0;
+        v->has_value = 0;
+        v->name[0] = '\0';
+        v->value[0] = '\0';
+    }
+}
+
+/* 文字列 (長さ len) が NAME=value の形なら名前の長さを
+ * 返し、値の先頭が *value_out に返る。でなければ -1。
+ * 展開前の生の語に対して使う (代入の判定は展開より先) */
+static int assignment_parse_n(const char *s, int len,
+                              const char **value_out)
+{
+    int i;
+    if (len <= 0 || !name_start_(s[0])) {
+        return -1;
+    }
+    for (i = 1; i < len && name_char_(s[i]); i++) {
+    }
+    if (i >= len || s[i] != '=' || i >= VAR_NAME_MAX) {
+        return -1;
+    }
+    if (value_out != 0) {
+        *value_out = s + i + 1;
+    }
+    return i;
+}
+
+/* 起動時の envp を export 済み変数として取り込む。
+ * envp = NULL (古いカーネル) は空の環境として扱う */
+static void import_env(char **envp)
+{
+    int i;
+    if (envp == 0) {
+        return;
+    }
+    for (i = 0; envp[i] != 0; i++) {
+        const char *value;
+        int nlen = assignment_parse_n(envp[i], strlen_(envp[i]),
+                                      &value);
+        if (nlen < 0) {
+            continue;  /* 形の違う要素は落とす */
+        }
+        if (var_set_n(envp[i], nlen, value) == 0) {
+            var_find_n(envp[i], nlen)->exported = 1;
+        }
+    }
+}
+
+/* 展開: $NAME と ${NAME} を変数の値に置き換える。未定義と
+ * 値の無い変数は空文字列になる。特殊変数 ($?、$$、位置
+ * パラメータ) は扱わず、$ の後ろが名前の始まりでも { でも
+ * なければ $ をそのまま残す。${...} の形が不正なら -2、
+ * 結果が dst に収まらなければ -1。展開結果は再分割しない
+ * ので、空白を含む値も 1 要素のまま渡る (exec_argv /
+ * job_run_argv で配列のまま渡すため) */
+static int expand_into(const char *raw, int rawlen, char *dst,
+                       int dstmax, int *outlen)
+{
+    int i = 0;
+    int n = 0;
+
+    while (i < rawlen) {
+        const char *value;
+        int vlen, j;
+
+        if (raw[i] != '$' || i + 1 >= rawlen ||
+            (raw[i + 1] != '{' && !name_start_(raw[i + 1]))) {
+            if (n >= dstmax - 1) {
+                return -1;
+            }
+            dst[n++] = raw[i++];
+            continue;
+        }
+        if (raw[i + 1] == '{') {
+            int start = i + 2;
+            int k = start;
+            struct shell_var *v;
+            while (k < rawlen && raw[k] != '}') {
+                k++;
+            }
+            if (k >= rawlen ||
+                !name_valid_n(raw + start, k - start)) {
+                return -2;
+            }
+            v = var_find_n(raw + start, k - start);
+            value = (v != 0 && v->has_value) ? v->value : "";
+            i = k + 1;
+        } else {
+            int start = i + 1;
+            int k = start;
+            struct shell_var *v;
+            while (k < rawlen && name_char_(raw[k])) {
+                k++;
+            }
+            v = var_find_n(raw + start, k - start);
+            value = (v != 0 && v->has_value) ? v->value : "";
+            i = k;
+        }
+        vlen = strlen_(value);
+        if (n + vlen >= dstmax) {
+            return -1;
+        }
+        for (j = 0; j < vlen; j++) {
+            dst[n++] = value[j];
+        }
+    }
+    dst[n] = '\0';
+    if (outlen != 0) {
+        *outlen = n;
+    }
+    return 0;
+}
+
+static int expand_string(const char *raw, char *dst, int dstmax)
+{
+    return expand_into(raw, strlen_(raw), dst, dstmax, 0);
+}
+
+/* 子へ渡す環境を組み立てる: export 済みで値のある変数に、
+ * コマンド前置きの代入 (prefix、NAME=value 文字列の並び) を
+ * その回だけ上書き・追加する。結果は静的領域の
+ * NULL 終端配列で、*envp_out に返る。カーネルの上限
+ * (要素 64、合計 4096 バイト NUL 込み、1 要素 1024 バイト
+ * NUL 込み) を超えたら -1 (起動前に弾く) */
+static char env_storage[4096];
+static char *env_ptrs[65];
+
+static int build_env(const char *const *prefix, int nprefix,
+                     char ***envp_out)
+{
+    struct {
+        const char *name;
+        int nlen;
+        const char *value;
+    } pairs[VAR_MAX + 16];
+    int npairs = 0;
+    int i, total = 0;
+
+    for (i = 0; i < VAR_MAX; i++) {
+        if (vars[i].used && vars[i].exported &&
+            vars[i].has_value) {
+            pairs[npairs].name = vars[i].name;
+            pairs[npairs].nlen = strlen_(vars[i].name);
+            pairs[npairs].value = vars[i].value;
+            npairs++;
+        }
+    }
+    for (i = 0; i < nprefix; i++) {
+        const char *value;
+        int nlen = assignment_parse_n(prefix[i],
+                                      strlen_(prefix[i]), &value);
+        int j;
+        if (nlen < 0) {
+            return -1;
+        }
+        for (j = 0; j < npairs; j++) {
+            int k;
+            if (pairs[j].nlen != nlen) {
+                continue;
+            }
+            for (k = 0; k < nlen; k++) {
+                if (pairs[j].name[k] != prefix[i][k]) {
+                    break;
+                }
+            }
+            if (k == nlen) {
+                break;
+            }
+        }
+        if (j < npairs) {
+            pairs[j].value = value;  /* その回だけ上書き */
+        } else {
+            if (npairs >= VAR_MAX + 16) {
+                return -1;
+            }
+            pairs[npairs].name = prefix[i];
+            pairs[npairs].nlen = nlen;
+            pairs[npairs].value = value;
+            npairs++;
+        }
+    }
+    if (npairs > 64) {
+        return -1;
+    }
+    for (i = 0; i < npairs; i++) {
+        int vlen = strlen_(pairs[i].value);
+        int elen = pairs[i].nlen + 1 + vlen + 1;  /* = と NUL */
+        int j;
+        if (elen > 1024 || total + elen > 4096) {
+            return -1;
+        }
+        env_ptrs[i] = env_storage + total;
+        for (j = 0; j < pairs[i].nlen; j++) {
+            env_storage[total++] = pairs[i].name[j];
+        }
+        env_storage[total++] = '=';
+        for (j = 0; j < vlen; j++) {
+            env_storage[total++] = pairs[i].value[j];
+        }
+        env_storage[total++] = '\0';
+    }
+    env_ptrs[npairs] = 0;
+    *envp_out = env_ptrs;
+    return 0;
+}
+
 /* --- 行編集つきの 1 行入力 ------------------------------------------
  * buf の中身を画面と一致させながら編集する。カーソル位置 pos、
  * 長さ len。矢印キーは ESC [ A/B/C/D の並びで届く。 */
 
 #define HIST_MAX 8
-#define LINE_MAX 128
+/* 1 行の上限。環境変数段1で 128 から 256 へ上げた。
+ * 代入や export の行 (PATH のような長い値) が 128 では
+ * 窮屈なためで、履歴 8 件と各行バッファが倍になっても
+ * 数 KiB の範囲に収まる。展開後の語は行より大きい
+ * 作業領域 (parsed_cmd の storage) で受ける */
+#define LINE_MAX 256
 static char history[HIST_MAX][LINE_MAX];
 static int hist_count = 0;
 
@@ -251,13 +623,23 @@ static void redraw(const char *buf)
  * キーが押されると saver が終わり、ここへ戻る */
 static void maybe_start_saver(const char *buf)
 {
+    static const char *const saver_argv[] = {"saver", 0};
+    char **envp;
     long no;
 
     if (syscall3(SYS_SAVER_QUERY, 0, 0, 0) != 1) {
         return;
     }
-    no = syscall3(SYS_JOB_RUN, (long)"/sbin/saver",
-                  (long)"saver", 0);
+    /* セーバーは Nish の子なので、起動時点の export 済み
+     * 環境を明示的に渡す (組み立てに失敗したら従来の
+     * a2 = NULL 引き継ぎに落とす) */
+    if (build_env(0, 0, &envp) == 0) {
+        no = syscall3(SYS_JOB_RUN_ARGV, (long)"/sbin/saver",
+                      (long)saver_argv, (long)envp);
+    } else {
+        no = syscall3(SYS_JOB_RUN, (long)"/sbin/saver",
+                      (long)"saver", 0);
+    }
     if (no > 0) {
         syscall3(SYS_JOB_WAIT, no, 0, 0);
         job_notified_mask &= ~(1 << (int)no);
@@ -498,13 +880,215 @@ static void cmd_nirmdir(const char *arg)
     putc_('\n');
 }
 
+/* cd [dir]: 省略時は HOME を見る (未設定・空なら /)。
+ * 成功したら PWD を新しい cwd に、OLDPWD を移る前の cwd に
+ * 更新し、どちらも export 済みにする (子の環境にも届く)。
+ * cd - の形はまだ無い */
 static void cmd_cd(const char *arg)
 {
+    char target[VAR_VALUE_MAX];
+    char old_cwd[128];
+    char new_cwd[128];
+
     if (*arg == '\0') {
-        arg = "/";
+        const char *home = var_get("HOME");
+        arg = (home != 0 && *home != '\0') ? home : "/";
     }
-    if (syscall3(SYS_CHDIR, (long)arg, 0, 0) < 0) {
+    /* arg が変数表の中 (HOME) を指す場合に備えて写す */
+    if (strlen_(arg) >= (int)sizeof(target)) {
         puts_("cd: no such directory\n");
+        return;
+    }
+    strcpy_(target, arg);
+    if (syscall3(SYS_GETCWD, (long)old_cwd, sizeof(old_cwd),
+                 0) < 0) {
+        old_cwd[0] = '\0';
+    }
+    if (syscall3(SYS_CHDIR, (long)target, 0, 0) < 0) {
+        puts_("cd: no such directory\n");
+        return;
+    }
+    if (syscall3(SYS_GETCWD, (long)new_cwd, sizeof(new_cwd),
+                 0) >= 0) {
+        if (old_cwd[0] != '\0') {
+            var_set("OLDPWD", old_cwd);
+            var_mark_exported("OLDPWD");
+        }
+        var_set("PWD", new_cwd);
+        var_mark_exported("PWD");
+    }
+}
+
+/* export の 1 引数: NAME=value は設定して export、NAME は
+ * export 状態にする (無ければ値なしで作り、後からの代入が
+ * 子へ届く形にする。値なしの間は子の環境に入らない) */
+static void export_one(const char *token)
+{
+    const char *value;
+    int nlen = assignment_parse_n(token, strlen_(token), &value);
+
+    if (nlen >= 0) {
+        if (var_set_n(token, nlen, value) != 0) {
+            puts_("export: cannot set ");
+            puts_(token);
+            putc_('\n');
+            return;
+        }
+        var_find_n(token, nlen)->exported = 1;
+        return;
+    }
+    if (!name_valid_n(token, strlen_(token))) {
+        puts_("export: invalid name: ");
+        puts_(token);
+        putc_('\n');
+        return;
+    }
+    if (var_find(token) == 0) {
+        int i;
+        for (i = 0; i < VAR_MAX; i++) {
+            if (!vars[i].used) {
+                strcpy_(vars[i].name, token);
+                vars[i].value[0] = '\0';
+                vars[i].used = 1;
+                vars[i].has_value = 0;
+                break;
+            }
+        }
+        if (i >= VAR_MAX) {
+            puts_("export: too many variables\n");
+            return;
+        }
+    }
+    var_mark_exported(token);
+}
+
+static void export_list(void)
+{
+    int i;
+    for (i = 0; i < VAR_MAX; i++) {
+        if (vars[i].used && vars[i].exported) {
+            puts_(vars[i].name);
+            if (vars[i].has_value) {
+                putc_('=');
+                puts_(vars[i].value);
+            }
+            putc_('\n');
+        }
+    }
+}
+
+/* export [NAME[=value] ...]: 引数なし (と -p) は export
+ * 済み一覧を NAME=value の形で出す。変数一覧は set では
+ * なくこちらと外部 env に任せる (set はジョブ表示の
+ * 切り替えのまま) */
+static void cmd_export_tokens(int argc, char **argv)
+{
+    int i;
+    if (argc <= 1 ||
+        (argc == 2 && streq(argv[1], "-p"))) {
+        export_list();
+        return;
+    }
+    for (i = 1; i < argc; i++) {
+        export_one(argv[i]);
+    }
+}
+
+static void unset_one(const char *token)
+{
+    if (!name_valid_n(token, strlen_(token))) {
+        puts_("unset: invalid name: ");
+        puts_(token);
+        putc_('\n');
+        return;
+    }
+    var_unset(token);  /* 無い名前は黙って通す */
+}
+
+static void cmd_unset_tokens(int argc, char **argv)
+{
+    int i;
+    if (argc <= 1) {
+        puts_("usage: unset NAME...\n");
+        return;
+    }
+    for (i = 1; i < argc; i++) {
+        unset_one(argv[i]);
+    }
+}
+
+/* 組み込みの文字列引数から export / unset を受ける形。
+ * 語ごとに展開してから処理するので、空白を含む値も
+ * 1 語のまま扱える */
+static void cmd_export_argstr(char *arg)
+{
+    char token[1024];
+    int any = 0;
+    char *p = arg;
+
+    for (;;) {
+        char *start;
+        int len, r;
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        start = p;
+        while (*p != '\0' && *p != ' ') {
+            p++;
+        }
+        len = (int)(p - start);
+        r = expand_into(start, len, token, sizeof(token), 0);
+        if (r != 0) {
+            puts_(r == -2 ? "export: bad substitution\n"
+                          : "export: expansion too long\n");
+            return;
+        }
+        if (!any && streq(token, "-p") && *p == '\0') {
+            export_list();
+            return;
+        }
+        any = 1;
+        export_one(token);
+    }
+    if (!any) {
+        export_list();
+    }
+}
+
+static void cmd_unset_argstr(char *arg)
+{
+    char token[1024];
+    int any = 0;
+    char *p = arg;
+
+    for (;;) {
+        char *start;
+        int len, r;
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        start = p;
+        while (*p != '\0' && *p != ' ') {
+            p++;
+        }
+        len = (int)(p - start);
+        r = expand_into(start, len, token, sizeof(token), 0);
+        if (r != 0) {
+            puts_(r == -2 ? "unset: bad substitution\n"
+                          : "unset: expansion too long\n");
+            return;
+        }
+        any = 1;
+        unset_one(token);
+    }
+    if (!any) {
+        puts_("usage: unset NAME...\n");
     }
 }
 
@@ -947,47 +1531,135 @@ static void cmd_set(char *arg)
 #define REDIR_APPEND 2  /* >> : create 追記方式 + lseek 末尾 */
 
 struct redir {
-    char path[LINE_MAX];  /* set のときだけ有効 */
+    char path[512];  /* set のときだけ有効。展開後の名前も収まる大きさ */
     int set;
     int mode;
 };
 
-/* 語をコマンド並び (cmd) の末尾へ空白区切りで足す */
-static void cmd_add_word(char *cmd, int *cmdlen, const char *word,
-    int wordlen)
+/* 解析済みコマンド 1 つ分。展開後の語 (前置き代入と argv)
+ * は storage に詰め、argv / prefix はその中を指す。
+ * 大きいので静的確保にし、前面・背景用とパイプライン
+ * 2 段用に 2 つ持つ (シェルは 1 本道なので使い回せる) */
+#define PARSED_STORAGE_MAX 4096
+#define PARSED_ARGV_MAX 32
+#define PARSED_PREFIX_MAX 16
+
+struct parsed_cmd {
+    char storage[PARSED_STORAGE_MAX];
+    int used;
+    char *argv[PARSED_ARGV_MAX + 1];
+    int argc;
+    char *prefix[PARSED_PREFIX_MAX];
+    int nprefix;
+    struct redir redirs[3];
+    int bg;
+    int first_expanded;  /* コマンド名の語に $ があったか */
+};
+
+static struct parsed_cmd parsed_cmds[2];
+
+/* 語 1 つを展開して parsed_cmd へ足す。is_target なら
+ * リダイレクト先として redirs[fd].path へ入れる。
+ * assign_candidate は展開前の形が NAME=value だったか。
+ * 成功 0、失敗 -1 (メッセージ表示済み) */
+static int parsed_add_word(struct parsed_cmd *pc, const char *raw,
+                           int rawlen, int assign_candidate,
+                           int is_target, int fd, int mode,
+                           char **words, int *word_assign,
+                           int *nwords, const char *who)
 {
-    int i;
-    if (*cmdlen > 0) {
-        cmd[(*cmdlen)++] = ' ';
+    int r, outlen;
+
+    if (is_target) {
+        r = expand_into(raw, rawlen, pc->redirs[fd].path,
+                        (int)sizeof(pc->redirs[fd].path),
+                        &outlen);
+        if (r != 0) {
+            puts_(who);
+            puts_(r == -2 ? ": bad substitution\n"
+                          : ": expansion too long\n");
+            return -1;
+        }
+        if (outlen == 0) {
+            puts_(who);
+            puts_(": missing file name after ");
+            putc_(mode == REDIR_READ ? '<' : '>');
+            putc_('\n');
+            return -1;
+        }
+        pc->redirs[fd].set = 1;
+        pc->redirs[fd].mode = mode;
+        return 0;
     }
-    for (i = 0; i < wordlen; i++) {
-        cmd[(*cmdlen)++] = word[i];
+    if (*nwords >= PARSED_ARGV_MAX + PARSED_PREFIX_MAX) {
+        puts_(who);
+        puts_(": too many arguments\n");
+        return -1;
     }
-    cmd[*cmdlen] = '\0';
+    r = expand_into(raw, rawlen, pc->storage + pc->used,
+                    PARSED_STORAGE_MAX - pc->used, &outlen);
+    if (r != 0 || outlen > 1023) {
+        puts_(who);
+        puts_(r == -2 ? ": bad substitution\n"
+                      : ": expansion too long\n");
+        return -1;
+    }
+    if (!assign_candidate) {
+        /* 最初の非代入の語がコマンド名。生の語に $ があれば
+         * 展開で得た名前として記録する (組み込み判定用) */
+        int j, prev_command = 0;
+        for (j = 0; j < *nwords; j++) {
+            if (!word_assign[j]) {
+                prev_command = 1;
+            }
+        }
+        if (!prev_command) {
+            for (j = 0; j < rawlen; j++) {
+                if (raw[j] == '$') {
+                    pc->first_expanded = 1;
+                }
+            }
+        }
+    }
+    words[*nwords] = pc->storage + pc->used;
+    word_assign[*nwords] = assign_candidate;
+    (*nwords)++;
+    pc->used += outlen + 1;
+    return 0;
 }
 
-/* コマンド並びを、リダイレクトを取り除いたコマンド並び
- * (cmd、プログラム名＋引数) と fd ごとの指定 (redirs) と
- * バックグラウンド指定 (bg) に分ける。arg は書き換える
- * (語の区切りを NUL にする)。構文エラーならメッセージを
- * 出して -1 */
-static int parse_run(char *arg, char *cmd, struct redir redirs[3],
-    int *bg, const char *who)
+/* コマンド並び 1 つ分を解析する: 空白で語に割り、語の中の
+ * リダイレクト演算子 (< > >>、fd 数字付き) を取り出し、
+ * 各語とリダイレクト先を展開し、先頭の NAME=value の並びを
+ * コマンド前置き代入として分ける。演算子の判定は展開前の
+ * 生の語で行うので、値に含まれる < > | & が演算子になる
+ * ことは無い。展開結果は再分割しない。末尾の & は背景指定。
+ * arg は書き換える。構文エラーならメッセージを出して -1 */
+static int parse_command(char *arg, struct parsed_cmd *pc,
+                         const char *who)
 {
-    int cmdlen = 0;
+    char *words[PARSED_ARGV_MAX + PARSED_PREFIX_MAX];
+    int word_assign[PARSED_ARGV_MAX + PARSED_PREFIX_MAX];
+    int nwords = 0;
     int len = strlen_(arg);
     char *p = arg;
+    int expect_fd = -1;   /* 次の語がリダイレクト先の fd */
+    int expect_mode = 0;
+    int i;
 
-    *bg = 0;
-    redirs[0].set = redirs[1].set = redirs[2].set = 0;
-    cmd[0] = '\0';
+    pc->used = 0;
+    pc->argc = 0;
+    pc->nprefix = 0;
+    pc->bg = 0;
+    pc->first_expanded = 0;
+    pc->redirs[0].set = pc->redirs[1].set = pc->redirs[2].set = 0;
 
     /* 末尾の空白を落としてから、末尾の & を見る (従来どおり) */
     while (len > 0 && arg[len - 1] == ' ') {
         arg[--len] = '\0';
     }
     if (len > 0 && arg[len - 1] == '&') {
-        *bg = 1;
+        pc->bg = 1;
         arg[--len] = '\0';
     }
 
@@ -1022,17 +1694,54 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                 k++;
             }
             if (tok[k] == '\0') {
-                /* 演算子なし: ただの語 */
-                cmd_add_word(cmd, &cmdlen, tok, k);
+                /* 演算子なし: ただの語 (またはリダイレクト先) */
+                if (expect_fd >= 0) {
+                    if (parsed_add_word(pc, tok, k, 0, 1,
+                                        expect_fd, expect_mode,
+                                        words, word_assign,
+                                        &nwords, who) != 0) {
+                        return -1;
+                    }
+                    expect_fd = -1;
+                } else {
+                    int assign = assignment_parse_n(tok, k, 0) >= 0;
+                    if (parsed_add_word(pc, tok, k, assign, 0,
+                                        0, 0, words, word_assign,
+                                        &nwords, who) != 0) {
+                        return -1;
+                    }
+                }
                 break;
             }
-            /* 演算子の前: 数字 1 文字 (0/1/2) なら対象 fd、
-             * それ以外は語としてコマンド並びへ */
-            if (k == 1 && tok[0] >= '0' && tok[0] <= '2') {
+            /* 演算子の前: リダイレクト先待ちならその名前、
+             * 数字 1 文字 (0/1/2) なら対象 fd、それ以外は語 */
+            if (expect_fd >= 0) {
+                if (k == 0) {
+                    puts_(who);
+                    puts_(": missing file name after ");
+                    putc_(expect_mode == REDIR_READ ? '<' : '>');
+                    putc_('\n');
+                    return -1;
+                }
+                if (parsed_add_word(pc, tok, k, 0, 1, expect_fd,
+                                    expect_mode, words,
+                                    word_assign, &nwords,
+                                    who) != 0) {
+                    return -1;
+                }
+                expect_fd = -1;
+                fd = (tok[k] == '<') ? 0 : 1;
+            } else if (k == 1 && tok[0] >= '0' && tok[0] <= '2') {
                 fd = tok[0] - '0';
             } else {
                 if (k > 0) {
-                    cmd_add_word(cmd, &cmdlen, tok, k);
+                    int assign =
+                        assignment_parse_n(tok, k, 0) >= 0;
+                    if (parsed_add_word(pc, tok, k, assign, 0,
+                                        0, 0, words, word_assign,
+                                        &nwords, who) != 0) {
+                        return -1;
+                    }
                 }
                 fd = (tok[k] == '<') ? 0 : 1;
             }
@@ -1056,10 +1765,7 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                 return -1;
             }
             if (*rest != '\0') {
-                /* ファイル名は次の演算子か語の終わりまで。
-                 * 名前は fd ごとのバッファへ写す (語の中の
-                 * 演算子で終端できないため) */
-                int i;
+                /* ファイル名は次の演算子か語の終わりまで */
                 name = rest;
                 namelen = 0;
                 while (name[namelen] != '\0' &&
@@ -1067,66 +1773,48 @@ static int parse_run(char *arg, char *cmd, struct redir redirs[3],
                        name[namelen] != '>') {
                     namelen++;
                 }
-                if (namelen == 0) {
-                    puts_(who); puts_(": missing file name after ");
-                    putc_(mode == REDIR_READ ? '<' : '>');
-                    putc_('\n');
+                if (parsed_add_word(pc, name, namelen, 0, 1, fd,
+                                    mode, words, word_assign,
+                                    &nwords, who) != 0) {
                     return -1;
                 }
-                for (i = 0; i < namelen; i++) {
-                    redirs[fd].path[i] = name[i];
-                }
-                redirs[fd].path[namelen] = '\0';
-                redirs[fd].set = 1;
-                redirs[fd].mode = mode;
                 tok = name + namelen;
                 continue;  /* 演算子が残っていれば次周で拾う */
             }
             /* ファイル名は次の語 */
-            while (*p == ' ') {
-                p++;
-            }
-            if (*p == '\0') {
-                puts_(who); puts_(": missing file name after ");
-                putc_(mode == REDIR_READ ? '<' : '>');
-                putc_('\n');
-                return -1;
-            }
-            /* 次の語の、演算子までの部分がファイル名
-             * (残りがあれば演算子として続けて解釈する) */
-            name = p;
-            while (*p != '\0' && *p != ' ') {
-                p++;
-            }
-            if (*p == ' ') {
-                *p = '\0';
-                p++;
-            }
-            namelen = 0;
-            while (name[namelen] != '\0' &&
-                   name[namelen] != '<' &&
-                   name[namelen] != '>') {
-                namelen++;
-            }
-            if (namelen == 0) {
-                puts_(who); puts_(": missing file name after ");
-                putc_(mode == REDIR_READ ? '<' : '>');
-                putc_('\n');
-                return -1;
-            }
-            {
-                int i;
-                for (i = 0; i < namelen; i++) {
-                    redirs[fd].path[i] = name[i];
-                }
-                redirs[fd].path[namelen] = '\0';
-            }
-            redirs[fd].set = 1;
-            redirs[fd].mode = mode;
-            tok = name + namelen;
-            continue;
+            expect_fd = fd;
+            expect_mode = mode;
+            tok = rest;
         }
     }
+    if (expect_fd >= 0) {
+        puts_(who);
+        puts_(": missing file name after ");
+        putc_(expect_mode == REDIR_READ ? '<' : '>');
+        putc_('\n');
+        return -1;
+    }
+
+    /* 先頭の代入の並びを前置きとして分け、残りを argv に */
+    i = 0;
+    while (i < nwords && word_assign[i]) {
+        if (pc->nprefix >= PARSED_PREFIX_MAX) {
+            puts_(who);
+            puts_(": too many assignments\n");
+            return -1;
+        }
+        pc->prefix[pc->nprefix++] = words[i];
+        i++;
+    }
+    if (nwords - i > PARSED_ARGV_MAX) {
+        puts_(who);
+        puts_(": too many arguments\n");
+        return -1;
+    }
+    for (; i < nwords; i++) {
+        pc->argv[pc->argc++] = words[i];
+    }
+    pc->argv[pc->argc] = 0;
     return 0;
 }
 
@@ -1152,7 +1840,7 @@ static void redir_restore(int saved[3])
  * 元のパス文字列のまま) */
 static int redir_is_dev(const char *path)
 {
-    char combined[LINE_MAX * 2];
+    char combined[1024];
     const char *comp[32];
     int lens[32];
     int ncomp = 0;
@@ -1400,6 +2088,10 @@ static int resolve_command(const char *name, char *out, int out_max)
     int d;
     const char *p;
 
+    if (strlen_(name) >= LINE_MAX) {
+        return 0;  /* 長すぎる名前は候補に収まらない */
+    }
+
     for (p = name; *p != '\0'; p++) {
         if (*p == '/') {
             has_slash = 1;
@@ -1421,63 +2113,323 @@ static int resolve_command(const char *name, char *out, int out_max)
     return denied ? -1 : 0;
 }
 
-/* プログラム実行の本体。arg は「プログラム名＋渡したい
- * 引数」の並び全体に、リダイレクトと末尾の & が混ざり
- * 得る。parse_run でリダイレクトを取り除いた並びを作り、
- * 名前を resolve_command で実行ファイルのパスへ解決して
- * a0 に、並び全体を a1 に渡すと、子は argv として
- * 受け取る (入口の約束、doc/syscalls.md)。argv[0] は
- * 打ったとおりの名前のままになる (Unix の sh と同じで、
- * getprogname 系が見る名前も打った形になる)。末尾に &
- * が付いていたらバックグラウンド起動 (job_run)。
- * via_run は旧い run 形式で来たかどうか。エラーの出し方
- * を従来の "run: ..." のままにするための区別で、解決の
- * 仕方はどちらの形式でも同じ */
-static void cmd_run(char *arg, int via_run)
+/* --- 組み込みの argv 形式と前置き代入の扱い -------------------
+ * 通常の組み込みは行の先頭の語で判定し、引数は文字列の
+ * まま渡す (cd の空白を含むパス等、従来の形)。前置き代入
+ * 付き (FOO=x niecho ...) や展開で得た名前 ($C ...) の
+ * 場合は、解析済み argv から組み込みを呼ぶ。引数は空白で
+ * つないで従来の文字列形式に落とす (export / unset は
+ * 語のまま渡す)。リダイレクトと背景指定は組み込みには
+ * 付かない (従来どおりプログラム実行だけ) */
+
+static void cmd_chmod(char *arg);
+static void cmd_dmesg(void);
+static void cmd_vt(char *arg);
+static void cmd_ps(void);
+static void cmd_help(void);
+
+static int is_builtin(const char *name)
 {
-    char cmd[LINE_MAX];
-    char name[LINE_MAX];
-    char path[LINE_MAX + 16];
-    struct redir redirs[3];
-    int saved[3];
-    int bg;
-    int i = 0;
-    long r;
-    const char *who;
-
-    /* エラー表示の頭は、run 形式なら "run"、裸の形式なら
-     * コマンド名そのもの (wc: command not found の形)。
-     * 名前は parse 前に先頭の語から拾う */
-    while (arg[i] != '\0' && arg[i] != ' ' && arg[i] != '<' &&
-           arg[i] != '>' && i < LINE_MAX - 1) {
-        name[i] = arg[i];
-        i++;
+    static const char *const names[] = {
+        "help", "nils", "nicat", "niecho", "write", "nirm",
+        "chmod", "nimkdir", "nirmdir", "cd", "pwd", "vt",
+        "ps", "dmesg", "clear", "jobs", "fg", "nikill",
+        "set", "exit", "export", "unset", 0
+    };
+    int i;
+    for (i = 0; names[i] != 0; i++) {
+        if (streq(name, names[i])) {
+            return 1;
+        }
     }
-    name[i] = '\0';
-    who = via_run ? "run" : name;
+    return 0;
+}
 
-    if (parse_run(arg, cmd, redirs, &bg, who) != 0) {
+/* argv[1..] を空白でつないだ文字列を静的領域に作る。
+ * 収まらなければ 0 */
+static char join_buf[4096];
+
+static char *join_args(int argc, char **argv)
+{
+    int n = 0;
+    int i, j;
+    for (i = 1; i < argc; i++) {
+        if (i > 1) {
+            if (n >= (int)sizeof(join_buf) - 1) {
+                return 0;
+            }
+            join_buf[n++] = ' ';
+        }
+        for (j = 0; argv[i][j] != '\0'; j++) {
+            if (n >= (int)sizeof(join_buf) - 1) {
+                return 0;
+            }
+            join_buf[n++] = argv[i][j];
+        }
+    }
+    join_buf[n] = '\0';
+    return join_buf;
+}
+
+static void run_builtin_argv(int argc, char **argv)
+{
+    const char *name = argv[0];
+    char *arg;
+
+    if (streq(name, "export")) {
+        cmd_export_tokens(argc, argv);
         return;
     }
-    if (cmd[0] == '\0') {
+    if (streq(name, "unset")) {
+        cmd_unset_tokens(argc, argv);
+        return;
+    }
+    arg = join_args(argc, argv);
+    if (arg == 0) {
+        puts_(name);
+        puts_(": arguments too long\n");
+        return;
+    }
+    if (streq(name, "help")) {
+        cmd_help();
+    } else if (streq(name, "nils")) {
+        cmd_nils(arg);
+    } else if (streq(name, "nimkdir")) {
+        cmd_nimkdir(arg);
+    } else if (streq(name, "nirmdir")) {
+        cmd_nirmdir(arg);
+    } else if (streq(name, "cd")) {
+        cmd_cd(arg);
+    } else if (streq(name, "pwd")) {
+        cmd_pwd();
+    } else if (streq(name, "nicat")) {
+        cmd_nicat(arg);
+    } else if (streq(name, "write")) {
+        cmd_write(arg);
+    } else if (streq(name, "nirm")) {
+        cmd_nirm(arg);
+    } else if (streq(name, "chmod")) {
+        cmd_chmod(arg);
+    } else if (streq(name, "jobs")) {
+        cmd_jobs();
+    } else if (streq(name, "fg")) {
+        cmd_fg(arg);
+    } else if (streq(name, "nikill")) {
+        cmd_nikill(arg);
+    } else if (streq(name, "set")) {
+        cmd_set(arg);
+    } else if (streq(name, "niecho")) {
+        puts_(arg);
+        putc_('\n');
+    } else if (streq(name, "vt")) {
+        cmd_vt(arg);
+    } else if (streq(name, "ps")) {
+        cmd_ps();
+    } else if (streq(name, "dmesg")) {
+        cmd_dmesg();
+    } else if (streq(name, "clear")) {
+        puts_("\033[2J\033[H");
+    } else if (streq(name, "exit")) {
+        syscall3(SYS_EXIT, 0, 0, 0);
+    }
+}
+
+/* 代入だけの行: 前置き代入の並びをシェル変数へ順に適用
+ * する。export 状態は保つ。失敗したらメッセージを出して
+ * そこで止める (先に適用した分は残る) */
+static void apply_assignments(struct parsed_cmd *pc)
+{
+    int i;
+    for (i = 0; i < pc->nprefix; i++) {
+        const char *value;
+        int nlen = assignment_parse_n(pc->prefix[i],
+                                      strlen_(pc->prefix[i]),
+                                      &value);
+        if (nlen < 0 || var_set_n(pc->prefix[i], nlen, value) != 0) {
+            puts_("nish: cannot set ");
+            puts_(pc->prefix[i]);
+            putc_('\n');
+            return;
+        }
+    }
+}
+
+/* 前置き代入付き組み込み用の一時適用と復元。その回だけ
+ * 変数を差し替え、終わったら元へ戻す (Nish 自身は変え
+ * ない)。cd の PWD / OLDPWD 更新だけは復元で消さない */
+struct saved_var {
+    char name[VAR_NAME_MAX];
+    char value[VAR_VALUE_MAX];
+    int existed;
+    int exported;
+    int has_value;
+};
+static struct saved_var saved_vars[PARSED_PREFIX_MAX];
+static int saved_count;
+
+static int prefix_apply_temp(struct parsed_cmd *pc)
+{
+    int i, j;
+    saved_count = 0;
+    for (i = 0; i < pc->nprefix; i++) {
+        const char *value;
+        int nlen = assignment_parse_n(pc->prefix[i],
+                                      strlen_(pc->prefix[i]),
+                                      &value);
+        struct shell_var *v;
+        int already = 0;
+        if (nlen < 0) {
+            return -1;
+        }
+        for (j = 0; j < saved_count; j++) {
+            if (strlen_(saved_vars[j].name) == nlen) {
+                int k;
+                for (k = 0; k < nlen; k++) {
+                    if (saved_vars[j].name[k] != pc->prefix[i][k]) {
+                        break;
+                    }
+                }
+                if (k == nlen) {
+                    already = 1;
+                }
+            }
+        }
+        if (!already) {
+            struct saved_var *sv = &saved_vars[saved_count++];
+            v = var_find_n(pc->prefix[i], nlen);
+            for (j = 0; j < nlen; j++) {
+                sv->name[j] = pc->prefix[i][j];
+            }
+            sv->name[nlen] = '\0';
+            sv->existed = v != 0;
+            if (v != 0) {
+                strcpy_(sv->value, v->value);
+                sv->exported = v->exported;
+                sv->has_value = v->has_value;
+            }
+        }
+        if (var_set_n(pc->prefix[i], nlen, value) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static void prefix_restore_temp(int keep_pwd)
+{
+    int i;
+    for (i = 0; i < saved_count; i++) {
+        struct saved_var *sv = &saved_vars[i];
+        struct shell_var *v;
+        if (keep_pwd &&
+            (streq(sv->name, "PWD") ||
+             streq(sv->name, "OLDPWD"))) {
+            continue;
+        }
+        if (!sv->existed) {
+            var_unset(sv->name);
+            continue;
+        }
+        var_set(sv->name, sv->value);
+        v = var_find(sv->name);
+        if (v != 0) {
+            v->exported = sv->exported;
+            v->has_value = sv->has_value;
+        }
+    }
+    saved_count = 0;
+}
+
+/* プログラム実行の本体 (環境変数段1で argv 配列形式へ)。
+ * arg は「[前置き代入...] プログラム名 [引数...]」の並び
+ * 全体に、リダイレクトと末尾の & が混ざり得る。
+ * parse_command で展開と前置き代入の分離を行い、名前を
+ * resolve_command で実行ファイルのパスへ解決して a0 に、
+ * argv 配列を a1 に、export 済み環境に前置き代入を
+ * 上書きした envp 配列を a2 に渡す (exec_argv 26 /
+ * job_run_argv 27)。argv[0] は打ったとおり (展開後) の
+ * 名前のままになる。空白を含む値や引数も 1 要素のまま
+ * 届く。末尾に & が付いていたら背景起動。
+ * 代入だけの行はシェル変数の設定としてここで処理する。
+ * 前置き代入付き・展開で得た組み込み名は組み込みとして
+ * 実行する (リダイレクト・背景は付かない)。
+ * via_run は旧い run 形式で来たかどうか。エラーの出し方
+ * を従来の "run: ..." のままにするための区別で、解決の
+ * 仕方はどちらの形式でも同じ。PATH による検索は段2で、
+ * 検索順は現行固定 (cwd → /bin → /usr/bin → /mnt/sd。
+ * 初期環境の PATH=.:/bin:/usr/bin:/mnt/sd と一致する) */
+static void cmd_run(char *arg, int via_run)
+{
+    struct parsed_cmd *pc = &parsed_cmds[0];
+    char path[LINE_MAX + 16];
+    int saved[3];
+    long r;
+    const char *who;
+    char **envp;
+
+    who = via_run ? "run" : "nish";
+    if (parse_command(arg, pc, who) != 0) {
+        return;
+    }
+    if (pc->argc == 0) {
+        if (pc->nprefix > 0 && !pc->bg &&
+            !pc->redirs[0].set && !pc->redirs[1].set &&
+            !pc->redirs[2].set) {
+            apply_assignments(pc);  /* 代入だけの行 */
+            return;
+        }
+        if (pc->nprefix > 0) {
+            puts_("nish: assignment with redirection or "
+                  "background is not supported\n");
+            return;
+        }
         puts_(who);
         puts_(": cannot start\n");
         return;
     }
-    i = 0;
-    while (cmd[i] != '\0' && cmd[i] != ' ') {
-        name[i] = cmd[i];
-        i++;
+    /* run の語が残っていたら落とす (FOO=x run cmd 等) */
+    if (streq(pc->argv[0], "run")) {
+        int i;
+        if (pc->argc == 1) {
+            puts_("run: cannot start\n");
+            return;
+        }
+        for (i = 1; i < pc->argc; i++) {
+            pc->argv[i - 1] = pc->argv[i];
+        }
+        pc->argc--;
+        pc->argv[pc->argc] = 0;
+        via_run = 1;
     }
-    name[i] = '\0';
-    who = via_run ? "run" : name;
+    who = via_run ? "run" : pc->argv[0];
+
+    /* 前置き代入付き・展開で得た組み込み名 */
+    if ((pc->nprefix > 0 || pc->first_expanded) &&
+        is_builtin(pc->argv[0])) {
+        if (pc->bg || pc->redirs[0].set || pc->redirs[1].set ||
+            pc->redirs[2].set) {
+            puts_(who);
+            puts_(": redirection and background are for "
+                  "programs, not builtins\n");
+            return;
+        }
+        if (prefix_apply_temp(pc) != 0) {
+            prefix_restore_temp(0);
+            puts_("nish: cannot set assignment\n");
+            return;
+        }
+        run_builtin_argv(pc->argc, pc->argv);
+        prefix_restore_temp(streq(pc->argv[0], "cd"));
+        return;
+    }
 
     /* 解決できなければ実行しない。リダイレクト先の
      * ファイルも作らない (打鍵ミスで空ファイルが増える
      * より、こちらが素直だと思う)。実在するが実行ビット
      * が無い場合は permission denied と区別する */
     {
-        int resolved = resolve_command(name, path, sizeof(path));
+        int resolved = resolve_command(pc->argv[0], path,
+                                       sizeof(path));
         if (resolved <= 0) {
             if (resolved < 0) {
                 puts_(who);
@@ -1485,18 +2437,26 @@ static void cmd_run(char *arg, int via_run)
             } else if (via_run) {
                 puts_("run: cannot start\n");
             } else {
-                puts_(name);
+                puts_(pc->argv[0]);
                 puts_(": command not found\n");
             }
             return;
         }
     }
 
-    if (redir_apply(redirs, saved, who) != 0) {
+    /* 環境の組み立てはリダイレクト先を作る前に済ませる */
+    if (build_env((const char *const *)pc->prefix, pc->nprefix,
+                  &envp) != 0) {
+        puts_(who);
+        puts_(": environment too large\n");
+        return;
+    }
+    if (redir_apply(pc->redirs, saved, who) != 0) {
         return;  /* エラーは表示済み、実行しない */
     }
-    if (bg) {
-        r = syscall3(SYS_JOB_RUN, (long)path, (long)cmd, 0);
+    if (pc->bg) {
+        r = syscall3(SYS_JOB_RUN_ARGV, (long)path,
+                     (long)pc->argv, (long)envp);
         redir_restore(saved);
         if (r < 0) {
             puts_(who);
@@ -1512,7 +2472,8 @@ static void cmd_run(char *arg, int via_run)
         return;
     }
 
-    r = syscall3(SYS_EXEC, (long)path, (long)cmd, 0);
+    r = syscall3(SYS_EXEC_ARGV, (long)path, (long)pc->argv,
+                 (long)envp);
     redir_restore(saved);
     if (r == -1) {
         puts_(who);
@@ -1547,12 +2508,10 @@ static void cmd_run(char *arg, int via_run)
  * した場合は、その旨を表示する */
 
 struct pipe_stage {
-    char text[LINE_MAX];       /* 段の文字列 (parse_run が書き換える) */
-    char cmd[LINE_MAX];        /* リダイレクトを除いた並び */
-    char name[LINE_MAX];       /* コマンド名 */
+    char text[LINE_MAX];       /* 段の文字列 (parse_command が書き換える) */
+    struct parsed_cmd *pc;     /* 解析済み (argv / 前置き / リダイレクト) */
+    const char *name;          /* コマンド名 (pc->argv[0]) */
     char path[LINE_MAX + 16];  /* 解決した実行ファイル */
-    struct redir redirs[3];
-    int bg;
     long job;
 };
 
@@ -1611,8 +2570,18 @@ static long launch_stage(struct pipe_stage *st, int pipe_fd,
     int saved[3];
     int saved_target = -1;
     long r;
+    char **envp;
 
-    if (!st->redirs[target_fd].set) {
+    /* 段ごとの環境 (export 済み + その段の前置き代入)。
+     * 組み立ては cmd_pipeline で事前に確かめてある */
+    if (build_env((const char *const *)st->pc->prefix,
+                  st->pc->nprefix, &envp) != 0) {
+        puts_(st->name);
+        puts_(": environment too large\n");
+        syscall3(SYS_CLOSE, pipe_fd, 0, 0);
+        return -1;
+    }
+    if (!st->pc->redirs[target_fd].set) {
         saved_target = save_std_fd(target_fd);
         if (saved_target < 0) {
             puts_(st->name);
@@ -1626,11 +2595,12 @@ static long launch_stage(struct pipe_stage *st, int pipe_fd,
      * 閉じる。fd の空きをリダイレクトの退避・一時 fd に
      * 回すためでもある (MAX_FD = 8) */
     syscall3(SYS_CLOSE, pipe_fd, 0, 0);
-    if (redir_apply(st->redirs, saved, st->name) != 0) {
+    if (redir_apply(st->pc->redirs, saved, st->name) != 0) {
         restore_std_fd(target_fd, saved_target);
         return -1;
     }
-    r = syscall3(SYS_JOB_RUN, (long)st->path, (long)st->cmd, 0);
+    r = syscall3(SYS_JOB_RUN_ARGV, (long)st->path,
+                 (long)st->pc->argv, (long)envp);
     redir_restore(saved);
     restore_std_fd(target_fd, saved_target);
     if (r < 0) {
@@ -1676,7 +2646,7 @@ static void cmd_pipeline(char *line)
         return;
     }
     *bar = '\0';
-    /* 段の文字列を写す (parse_run が書き換えるため) */
+    /* 段の文字列を写す (parse_command が書き換えるため) */
     for (i = 0; p[i] != '\0' && i < LINE_MAX - 1; i++) {
         stages[0].text[i] = p[i];
     }
@@ -1688,21 +2658,25 @@ static void cmd_pipeline(char *line)
 
     for (i = 0; i < 2; i++) {
         struct pipe_stage *st = &stages[i];
-        int j = 0;
         int resolved;
-        if (parse_run(st->text, st->cmd, st->redirs, &st->bg,
-                      "pipeline") != 0) {
+        char **envp;
+        st->pc = &parsed_cmds[i];
+        if (parse_command(st->text, st->pc, "pipeline") != 0) {
             return;
         }
-        if (st->cmd[0] == '\0') {
+        if (st->pc->argc == 0) {
+            /* 代入だけの段も空の段として弾く */
             puts_("pipeline: empty stage\n");
             return;
         }
-        while (st->cmd[j] != '\0' && st->cmd[j] != ' ') {
-            st->name[j] = st->cmd[j];
-            j++;
+        st->name = st->pc->argv[0];
+        /* 環境が上限に収まるか、パイプを作る前に確かめる */
+        if (build_env((const char *const *)st->pc->prefix,
+                      st->pc->nprefix, &envp) != 0) {
+            puts_(st->name);
+            puts_(": environment too large\n");
+            return;
         }
-        st->name[j] = '\0';
         /* 組み込みは段にしない。外部コマンドとして解決
          * できない名前 (niecho 等) はここで弾く */
         resolved = resolve_command(st->name, st->path,
@@ -1715,7 +2689,7 @@ static void cmd_pipeline(char *line)
         }
         st->job = -1;
     }
-    if (stages[0].bg) {
+    if (stages[0].pc->bg) {
         puts_("pipeline: & is only allowed at the end\n");
         return;
     }
@@ -1739,7 +2713,7 @@ static void cmd_pipeline(char *line)
         job_notified_mask &= ~(1 << (int)stages[0].job);
         return;
     }
-    if (stages[1].bg) {
+    if (stages[1].pc->bg) {
         for (i = 0; i < 2; i++) {
             puts_("job ");
             put_dec_(stages[i].job);
@@ -1903,11 +2877,89 @@ static void cmd_ps(void)
     puts_("(task = kernel tasks, run = user programs)\n");
 }
 
+static void cmd_help(void)
+{
+    puts_("help            this list\n");
+    puts_("nils [dir]      list files (builtin; no disk needed)\n");
+    puts_("nicat <name>    show a file (builtin; no disk needed)\n");
+    puts_("write <n> <t>   create a file with text\n");
+    puts_("nirm <name>     remove a file (builtin; no disk needed)\n");
+    puts_("chmod <+x|-x|mode> <name>  change file mode\n");
+    puts_("nimkdir <name>  make a directory (builtin; no disk needed)\n");
+    puts_("nirmdir <name>  remove an empty directory (builtin; no disk needed)\n");
+    puts_("cd [name]       change directory (default: $HOME, or /)\n");
+    puts_("pwd             print working directory\n");
+    puts_("NAME=value      set a shell variable\n");
+    puts_("export [NAME[=value] ...]  export variables (no args: list)\n");
+    puts_("unset NAME ...  remove variables\n");
+    puts_("$NAME, ${NAME} expand variables (undefined: empty)\n");
+    puts_("NAME=value <cmd>  set a variable for one command only\n");
+    puts_("<name> [..]     run a program (needs execute bit)\n");
+    puts_("                searched in cwd, /bin, /usr/bin, /mnt/sd in this order\n");
+    puts_("<name> [..] &   run in background\n");
+    puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
+    puts_("<name> [..] 2> <file>  stderr to a file\n");
+    puts_("<name> [..] < <file>   stdin from a file\n");
+    puts_("<a> | <b>       pipeline (2 stages, programs only)\n");
+    puts_("run <name> [..] same as above (old form)\n");
+    puts_("  (redirection is for programs, not builtins)\n");
+    puts_("jobs            list background jobs\n");
+    puts_("fg [n]          wait for a background job in front\n");
+    puts_("nikill [-INT|-TERM|-KILL] <pid|%job>  signal by pid (default KILL)\n");
+    puts_("set [-v|+v]     show job completion (default: off)\n");
+    puts_("niecho <text>   print text (builtin; no disk needed)\n");
+    puts_("vt [lcd|serial|both]  output destination\n");
+    puts_("ps              kernel tasks and pids\n");
+    puts_("dmesg           show the kernel log\n");
+    puts_("clear           clear the screen\n");
+    puts_("exit            leave Nish (to the kernel console)\n");
+}
+
+/* 行の先頭の語が組み込み名そのものか。先頭の空白は飛ばす。
+ * 一致したら語の長さ、でなければ 0。語の開始位置が
+ * *start_out に返る */
+static int first_token_is_builtin(char *line, char **start_out)
+{
+    char *p = line;
+    int len;
+    char saved;
+    int r;
+
+    while (*p == ' ') {
+        p++;
+    }
+    *start_out = p;
+    len = 0;
+    while (p[len] != '\0' && p[len] != ' ') {
+        len++;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    saved = p[len];
+    p[len] = '\0';
+    r = is_builtin(p) || streq(p, "run");
+    p[len] = saved;
+    return r ? len : 0;
+}
+
 __attribute__((section(".text.start")))
-void _start(int argc, char **argv)
+void _start(int argc, char **argv, char **envp)
 {
     char line[LINE_MAX];
     int i;
+
+    /* 起動時の環境 (getty の初期環境) を export 済み変数
+     * として取り込む。envp = NULL は空の環境として扱う。
+     * PWD は実際の cwd に合わせて export 済みで置く */
+    import_env(envp);
+    {
+        char cwd[128];
+        if (syscall3(SYS_GETCWD, (long)cwd, sizeof(cwd), 0) >= 0) {
+            var_set("PWD", cwd);
+            var_mark_exported("PWD");
+        }
+    }
 
     /* nish -v で起動したら、最初からジョブ終了表示を出す。
      * 普段の getty 起動は引数なしで、既定は出さない */
@@ -1940,12 +2992,12 @@ void _start(int argc, char **argv)
         if (fd >= 0 && td >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
                   "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
-                  "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc (own), tako + Microsoft BASIC (msbasic). "
+                  "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc/env/printenv (own), tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
                   "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
-                  "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc (own). "
+                  "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc/env/printenv (own). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
             puts_("Bundled: tako + Microsoft BASIC (msbasic). "
@@ -1956,7 +3008,10 @@ void _start(int argc, char **argv)
      * 番人 getty の仕事。Nish はシェルに専念する
      * (doc/userland-design.md 決定 7) */
     for (;;) {
+        char *cmd;
         char *arg;
+        int toklen;
+        static char expanded_arg[4096];
 
         job_notify();  /* 終わったジョブの知らせ (段3) */
         puts_(PROMPT);
@@ -1964,7 +3019,8 @@ void _start(int argc, char **argv)
 
         /* パイプラインは組み込み判定より先に拾う。
          * `|` を含む行は演算子として読む (クォートが無い
-         * ため、`|` を含む引数は書けない) */
+         * ため、`|` を含む引数は書けない。展開後の値に
+         * 含まれる | は演算子にならない) */
         {
             int i;
             int has_bar = 0;
@@ -1979,11 +3035,23 @@ void _start(int argc, char **argv)
             }
         }
 
-        /* コマンドと引数を最初の空白で分ける */
-        arg = line;
-        while (*arg != '\0' && *arg != ' ') {
-            arg++;
+        /* 先頭の語が組み込み名そのものなら、引数は文字列の
+         * まま (展開だけ行う) 従来の形で処理する。代入や
+         * 前置き代入、展開で得る名前、外部コマンドは
+         * cmd_run の解析へ回す */
+        toklen = first_token_is_builtin(line, &cmd);
+        if (toklen == 0) {
+            /* 空行か、組み込みでない行 */
+            char *p = line;
+            while (*p == ' ') {
+                p++;
+            }
+            if (*p != '\0') {
+                cmd_run(line, 0);
+            }
+            continue;
         }
+        arg = cmd + toklen;
         if (*arg == ' ') {
             *arg = '\0';
             arg++;
@@ -1992,97 +3060,80 @@ void _start(int argc, char **argv)
             }
         }
 
-        if (line[0] == '\0') {
-            continue;
-        } else if (streq(line, "help")) {
-            puts_("help            this list\n");
-            puts_("nils [dir]      list files (builtin; no disk needed)\n");
-            puts_("nicat <name>    show a file (builtin; no disk needed)\n");
-            puts_("write <n> <t>   create a file with text\n");
-            puts_("nirm <name>     remove a file (builtin; no disk needed)\n");
-            puts_("chmod <+x|-x|mode> <name>  change file mode\n");
-            puts_("nimkdir <name>  make a directory (builtin; no disk needed)\n");
-            puts_("nirmdir <name>  remove an empty directory (builtin; no disk needed)\n");
-            puts_("cd <name>       change directory (default: /)\n");
-            puts_("pwd             print working directory\n");
-            puts_("<name> [..]     run a program (needs execute bit)\n");
-            puts_("                searched in cwd, /bin, /usr/bin, /mnt/sd in this order\n");
-            puts_("<name> [..] &   run in background\n");
-            puts_("<name> [..] > <file>   stdout to a file (>> appends)\n");
-            puts_("<name> [..] 2> <file>  stderr to a file\n");
-            puts_("<name> [..] < <file>   stdin from a file\n");
-            puts_("<a> | <b>       pipeline (2 stages, programs only)\n");
-            puts_("run <name> [..] same as above (old form)\n");
-            puts_("  (redirection is for programs, not builtins)\n");
-            puts_("jobs            list background jobs\n");
-            puts_("fg [n]          wait for a background job in front\n");
-            puts_("nikill [-INT|-TERM|-KILL] <pid|%job>  signal by pid (default KILL)\n");
-            puts_("set [-v|+v]     show job completion (default: off)\n");
-            puts_("niecho <text>   print text (builtin; no disk needed)\n");
-            puts_("vt [lcd|serial|both]  output destination\n");
-            puts_("ps              kernel tasks and pids\n");
-            puts_("dmesg           show the kernel log\n");
-            puts_("clear           clear the screen\n");
-            puts_("exit            leave Nish (to the kernel console)\n");
-        } else if (streq(line, "nils")) {
-            cmd_nils(arg);
-        } else if (streq(line, "nimkdir")) {
-            cmd_nimkdir(arg);
-        } else if (streq(line, "nirmdir")) {
-            cmd_nirmdir(arg);
-        } else if (streq(line, "cd")) {
-            cmd_cd(arg);
-        } else if (streq(line, "pwd")) {
-            cmd_pwd();
-        } else if (streq(line, "nicat")) {
-            cmd_nicat(arg);
-        } else if (streq(line, "write")) {
-            cmd_write(arg);
-        } else if (streq(line, "nirm")) {
-            cmd_nirm(arg);
-        } else if (streq(line, "chmod")) {
-            cmd_chmod(arg);
-        } else if (streq(line, "run")) {
+        if (streq(cmd, "run")) {
             cmd_run(arg, 1);
-        } else if (streq(line, "jobs")) {
+            continue;
+        }
+        if (streq(cmd, "export")) {
+            cmd_export_argstr(arg);
+            continue;
+        }
+        if (streq(cmd, "unset")) {
+            cmd_unset_argstr(arg);
+            continue;
+        }
+        /* 引数を使う組み込みは、引数文字列全体を展開する。
+         * 空白を含む値もそのまま届く (cd $DIR 等)。
+         * 引数を使わない組み込みは展開しない */
+        if (streq(cmd, "nils") || streq(cmd, "nimkdir") ||
+            streq(cmd, "nirmdir") || streq(cmd, "cd") ||
+            streq(cmd, "nicat") || streq(cmd, "write") ||
+            streq(cmd, "nirm") || streq(cmd, "chmod") ||
+            streq(cmd, "fg") || streq(cmd, "nikill") ||
+            streq(cmd, "set") || streq(cmd, "niecho") ||
+            streq(cmd, "vt")) {
+            int r = expand_string(arg, expanded_arg,
+                                  sizeof(expanded_arg));
+            if (r != 0) {
+                puts_(cmd);
+                puts_(r == -2 ? ": bad substitution\n"
+                              : ": expansion too long\n");
+                continue;
+            }
+            arg = expanded_arg;
+        }
+
+        if (streq(cmd, "help")) {
+            cmd_help();
+        } else if (streq(cmd, "nils")) {
+            cmd_nils(arg);
+        } else if (streq(cmd, "nimkdir")) {
+            cmd_nimkdir(arg);
+        } else if (streq(cmd, "nirmdir")) {
+            cmd_nirmdir(arg);
+        } else if (streq(cmd, "cd")) {
+            cmd_cd(arg);
+        } else if (streq(cmd, "pwd")) {
+            cmd_pwd();
+        } else if (streq(cmd, "nicat")) {
+            cmd_nicat(arg);
+        } else if (streq(cmd, "write")) {
+            cmd_write(arg);
+        } else if (streq(cmd, "nirm")) {
+            cmd_nirm(arg);
+        } else if (streq(cmd, "chmod")) {
+            cmd_chmod(arg);
+        } else if (streq(cmd, "jobs")) {
             cmd_jobs();
-        } else if (streq(line, "fg")) {
+        } else if (streq(cmd, "fg")) {
             cmd_fg(arg);
-        } else if (streq(line, "nikill")) {
+        } else if (streq(cmd, "nikill")) {
             cmd_nikill(arg);
-        } else if (streq(line, "set")) {
+        } else if (streq(cmd, "set")) {
             cmd_set(arg);
-        } else if (streq(line, "niecho")) {
+        } else if (streq(cmd, "niecho")) {
             puts_(arg);
             putc_('\n');
-        } else if (streq(line, "vt")) {
+        } else if (streq(cmd, "vt")) {
             cmd_vt(arg);
-        } else if (streq(line, "ps")) {
+        } else if (streq(cmd, "ps")) {
             cmd_ps();
-        } else if (streq(line, "dmesg")) {
+        } else if (streq(cmd, "dmesg")) {
             cmd_dmesg();
-        } else if (streq(line, "clear")) {
+        } else if (streq(cmd, "clear")) {
             puts_("\033[2J\033[H");
-        } else if (streq(line, "exit")) {
+        } else if (streq(cmd, "exit")) {
             syscall3(SYS_EXIT, 0, 0, 0);
-        } else {
-            /* 組み込みでなければプログラムとして実行する
-             * (sh 風)。line と arg に割ってしまったので、
-             * 並び全体へ戻してから cmd_run へ渡す */
-            char full[LINE_MAX];
-            int n = 0;
-            const char *p;
-            for (p = line; *p != '\0' && n < LINE_MAX - 1; p++) {
-                full[n++] = *p;
-            }
-            if (*arg != '\0' && n < LINE_MAX - 1) {
-                full[n++] = ' ';
-                for (p = arg; *p != '\0' && n < LINE_MAX - 1; p++) {
-                    full[n++] = *p;
-                }
-            }
-            full[n] = '\0';
-            cmd_run(full, 0);
         }
     }
 }

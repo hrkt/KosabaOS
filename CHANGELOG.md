@@ -23,6 +23,42 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-21
+
+環境変数の導入 (入口 ABI a2 = envp、新 syscall
+exec_argv / job_run_argv、Nish の変数と export) を
+受けて真ん中を上げた。実行単位ごとに環境を持ち、
+シェルから子へ設定を渡せるようになった版。
+
+### 追加
+
+- 環境変数の段0・段1 (doc/env-design.md)。
+  入口 ABI に a2 = envp を足し、exec (8) / job_run (20) の
+  a2 を envp 配列として定義 (NULL は起動時環境の引き継ぎ、
+  空配列は空の環境)、exec_argv (26) / job_run_argv (27) を
+  開いた。getty が固定の初期環境 (PATH / HOME / SHELL /
+  TERM / LANG / TMPDIR / PWD。TERM はシリアル・LCD が
+  vt100、OLED が dumb) を常駐と Nish へ渡す。Nish は
+  シェル変数と export 済み環境を分けて持ち、代入・
+  export・unset・$NAME / ${NAME} 展開・コマンド前置き
+  代入を受け付け、cd で PWD / OLDPWD を更新する。
+  PATH による検索と locale 接続は段2
+- IwaC を 8b92569 (libc 0.16.0) へ追随。入口生成が
+  a2 = envp を kosaba_init / __kosaba_env_start と
+  main へ渡し、libc の environ 一族 (getenv /
+  setenv / unsetenv / putenv / clearenv、putenv は
+  写しを取る割り切り) が実体を持った。子起動の口
+  (kosaba_exec / kosaba_job_run 等) は現在の
+  environ を明示的に渡す。外部コマンド env /
+  printenv を Web デモと Docker 版の同梱に追加
+  (`/usr/bin/`、元ソース、man env / getenv、
+  ライセンス文)。主成果物は libc の environ 一族で、
+  コマンドは副産物として薄い。名前は
+  インターフェース互換の自作として素の名前を使う
+  (名前の約束の例外、dc・bc 等と同じ)。
+  ls は COLUMNS を getenv で読めるようになった。
+  QEMU シナリオ CF を追加
+
 ### 変更
 
 - cat と head を OpenBSD 最新版の移植へ差し替えた
