@@ -65,6 +65,13 @@
 
 ### 追加
 
+- IwaC を 5315129 へ追随。decls.c の #include 化
+  (src/decls.c を廃止し、src/iwac.h の extern 宣言を
+  各断片が include する形。共有名前の定義から static
+  を外し、Asari 形式に vare レコードを追加) を取り込んだ。
+  仮定義が未定義シンボルに変わるため iwac の出力配置は
+  変わりうる。素材を組み直し、QEMU virt で関係シナリオ
+  (gzip・diff・patch・tar) を再検証した
 - IwaC を 70837b5 (libc 0.12.0) へ追随。tar の段0として、
   tar 形式の読み書きの核 (`/usr/lib/tarcore.c`、
   `/usr/include/tarcore.h`、512 バイトブロック単位の
