@@ -32,6 +32,9 @@
 #                             libc/tarcore.c。gzip 核と直接つなぐ)
 #   iwac-materials/dc.elf     多倍長電卓 (自前実装、核は
 #                             libc/bignum.c と libc/decnum.c)
+#   iwac-materials/bc.elf     多倍長電卓の言語 (自前実装、核は
+#                             dc と同じ。-l ライブラリ正本は
+#                             iwac-materials/bc.library)
 #   iwac-materials/libc/...   libc のヘッダとソース一式
 #   iwac-materials/examples/  hello 系のサンプル
 #   iwac-materials/userland/  BSD ツール (ports/) と自前実装 (own/) の元ソース
@@ -58,7 +61,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-d6fbf4c2cec5b66cf238e78ccc78abaac6ab0b32}
+IWAC_REV=${IWAC_REV:-7a4a87dd2582807064aea8d8d18912c90b8fb199}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -109,6 +112,7 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
     "$OUT/userland/own/diff" "$OUT/userland/own/patch" \
     "$OUT/userland/own/tar" "$OUT/userland/own/dc" \
+    "$OUT/userland/own/bc" \
     "$OUT/licenses" "$OUT/man"
 cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 
@@ -241,8 +245,7 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     > "$OUT/tar.elf")
 # dc は自前実装。主成果物は libc の核
 # (bignum.c の多倍長整数と decnum.c の10進小数層) で、
-# コマンドは副産物として薄い。bc は段1で同じ10進
-# 小数層の利用者として足す。レシピは
+# コマンドは副産物として薄い。レシピは
 # userland/own/dc/README.md の形 (libc の並びは
 # 構造体メンバ合計上限のため必要なものだけに絞る)
 (cd "$SRC" && "$IWAC" --caps big -I libc userland/own/dc/dc.c \
@@ -251,7 +254,22 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     libc/string.c libc/stdlib.c libc/ctype.c \
     libc/malloc.c libc/file.c libc/kosaba_io.c \
     > "$OUT/dc.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar/dc built"
+# bc も自前実装。段1で、dc と同じ10進小数層
+# (bignum.c / decnum.c) の利用者として足した。
+# -l 数学ライブラリ (s/c/a/l/e) は bc 言語で書いた
+# bc.library が正本で、コマンドは同じ本文を埋め込んで
+# 読むためファイル無しでも -l が使える。同梱では
+# 正本として読めるよう /usr/share/bc.library へも置く。
+# レシピは userland/own/bc/README.md の形 (dc と同じ
+# libc の並び)
+(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/bc/bc.c \
+    libc/bignum.c libc/decnum.c \
+    libc/stdio.c libc/fmt_float.c \
+    libc/string.c libc/stdlib.c libc/ctype.c \
+    libc/malloc.c libc/file.c libc/kosaba_io.c \
+    > "$OUT/bc.elf")
+cp "$SRC/userland/own/bc/bc.library" "$OUT/bc.library"
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar/dc/bc built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -302,6 +320,10 @@ cp "$SRC/userland/own/tar/tar.c" \
 cp "$SRC/userland/own/dc/dc.c" \
    "$SRC/userland/own/dc/README.md" \
    "$OUT/userland/own/dc/"
+cp "$SRC/userland/own/bc/bc.c" \
+   "$SRC/userland/own/bc/bc.library" \
+   "$SRC/userland/own/bc/README.md" \
+   "$OUT/userland/own/bc/"
 cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
@@ -324,6 +346,7 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/patch.md" "$SRC/man/tarcore.md" \
    "$SRC/man/tar.md" "$SRC/man/bignum.md" \
    "$SRC/man/decnum.md" "$SRC/man/dc.md" \
+   "$SRC/man/bc.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -542,6 +565,25 @@ bc ユーティリティ仕様 Operations を、コマンドの
 コードは使っていません。
 DCEOF
 
+# bc も自前実装なので、ライセンス文は
+# その旨を書く。核 (libc/bignum.c と
+# libc/decnum.c) と -l ライブラリ
+# (bc.library) も同じ扱い。
+cat > "$OUT/licenses/bc.txt" <<'BCEOF'
+bc (arbitrary precision calculator language)
+
+bc と、核である libc/bignum.c と libc/decnum.c、
+-l 数学ライブラリ bc.library は IwaC リポジトリ
+(https://github.com/hrkt/IwaC) として書かれた
+自前実装です。文法・字句・scale 規則・-l 関数の
+範囲は POSIX の bc ユーティリティ仕様を基準に
+クリーンルームで作っており、既存の実装の
+コードは使っていません。bc.library は bc 言語で
+書いた級数展開で、コマンドは同じ本文を埋め込んで
+読みます。正本は /usr/share/bc.library にも
+置いてあります。
+BCEOF
+
 # --- 出所とライセンス表記 ---
 cat > "$OUT/NOTICE.md" <<EOF
 # IwaC 素材について
@@ -591,7 +633,7 @@ true と false は public domain です。
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
 
-## fgrep と kod と ktime と gzip と diff と patch と tar と dc
+## fgrep と kod と ktime と gzip と diff と patch と tar と dc と bc
 
 /usr/bin/fgrep は固定文字列検索 (grep -F 相当) の
 自前実装です。元ソースは /usr/share/userland/own/fgrep/、
@@ -657,17 +699,32 @@ Operations)。主成果物は libc の核
 (/usr/lib/bignum.c、/usr/include/bignum.h と
 /usr/lib/decnum.c、/usr/include/decnum.h) で、
 コマンドは副産物として薄く置いています。
-bc は段1で同じ10進小数層の利用者として足す
-予定です。元ソースは
+元ソースは
 /usr/share/userland/own/dc/、表記は
 /usr/share/licenses/dc.txt にあります。
+
+/usr/bin/bc は多倍長電卓の言語の自前実装です。
+段1は C 風の文法 (関数定義・再帰・配列・
+制御文)、任意精度の10進小数と scale 規則
+(POSIX bc の Operations)、ibase/obase、
+-l 数学ライブラリ (s/c/a/l/e、j は無し) を
+持ちます。dc と同じ libc の核
+(/usr/lib/bignum.c、/usr/lib/decnum.c) の
+利用者で、コマンドは副産物として薄く
+置いています。-l ライブラリは bc 言語で書いた
+bc.library が正本で、コマンドは同じ本文を
+埋め込んで読むためファイル無しでも使えます。
+正本は /usr/share/bc.library にも置いて
+あります。元ソースは
+/usr/share/userland/own/bc/、表記は
+/usr/share/licenses/bc.txt にあります。
 
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
 (nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
 time は例外で、
 ktime の別名として同じ実体を置いています。gzip / gunzip / zcat と
-diff と patch と tar と dc も例外で、形式・言語互換で
+diff と patch と tar と dc と bc も例外で、形式・言語互換で
 相互運用できる自作として素の名前を使っています。
 EOF
 echo "iwac-materials: done -> $OUT"
