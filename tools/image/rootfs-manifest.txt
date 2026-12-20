@@ -179,6 +179,8 @@ share/man/decnum.md iwac-materials/man/decnum.md file optional:iwac virt
 share/man/dc.md iwac-materials/man/dc.md file optional:iwac virt
 share/man/bc.md iwac-materials/man/bc.md file optional:iwac virt
 share/man/wc.md iwac-materials/man/wc.md file optional:iwac virt
+share/man/cat.md iwac-materials/man/cat.md file optional:iwac virt
+share/man/head.md iwac-materials/man/head.md file optional:iwac virt
 share/man/setlocale.md iwac-materials/man/setlocale.md file optional:iwac virt
 share/man/mbrtowc.md iwac-materials/man/mbrtowc.md file optional:iwac virt
 share/man/iswspace.md iwac-materials/man/iswspace.md file optional:iwac virt

@@ -25,6 +25,15 @@
 
 ### 変更
 
+- cat と head を OpenBSD 最新版の移植へ差し替えた
+  (IwaC d6e62a3 追随、libc 0.15.0 据え置き)。
+  cat は bin/cat/cat.c v1.34 (2022-02-09、
+  以前は OpenBSD 4.6 の v1.19)、head は
+  usr.bin/head/head.c v1.25 (2026-11-20、
+  以前は v1.10。進捗記録等の rev 1.11 は誤り
+  だった)。どちらも本体無改変で、libc への
+  追加は無かった。man cat / man head を追加
+
 - wc を OpenBSD 最新版 (v1.32、2024-09-11) の移植へ
   差し替えた (IwaC 1cd7404 追随、libc 0.15.0)。
   以前は OpenBSD 4.6 (v1.12) の移植に -m の文字数化を
