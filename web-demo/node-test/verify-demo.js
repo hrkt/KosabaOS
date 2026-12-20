@@ -369,6 +369,19 @@ if (materials.includes('iwac')) {
   send('man setlocale');
   check('man setlocale page',
     out.slice(wcMark).includes('C.UTF-8'));
+  const catHeadMark = out.length;
+  send('cat -n /tmp/jp.txt');
+  check('cat -n Japanese file',
+    out.slice(catHeadMark).includes('あいうえお'));
+  send('head -c 6 /tmp/jp.txt');
+  check('head -c 6 Japanese file',
+    out.slice(catHeadMark).includes('あい'));
+  send('man cat');
+  check('man cat page',
+    out.slice(catHeadMark).includes('ファイルを連結して'));
+  send('man head');
+  check('man head page',
+    out.slice(catHeadMark).includes('ファイルの先頭部分を'));
   // RAM FS の枠 (FS_MAX_FILES=64) が埋まると cp 先を作れない。
   // ここまでの確認で作った一時ファイルを片付けて枠を空ける
   // (locale 同梱で jp.txt が増え、cp 確認が落ちた)
