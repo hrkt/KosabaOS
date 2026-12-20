@@ -65,6 +65,19 @@
 
 ### 追加
 
+- IwaC を c244afc (libc 0.10.0) へ追随。diff の段0として、
+  編集列を求める核 (`/usr/lib/diffseq.c`、
+  `/usr/include/diffseq.h`、Myers の線形空間版で、intern
+  した ID 列を受けて最小の編集列を返す) と `diff` を
+  Web デモと Docker 版の同梱に追加 (`/usr/bin/`、元ソース、
+  man、ライセンス文)。主成果物は libc 相当で OS 層でも
+  使える核であり、コマンドは副産物として薄い (normal /
+  unified `-u`・`-U n` / `-q` / `-a` / `-L` / stdin `-` /
+  片方ディレクトリ / バイナリ判定 / 末尾改行なし、終了
+  ステータス 0・1・2。`-r`・`-c`・`-e` 等は段1以降)。
+  名前は形式互換で相互運用できる自作として素の名前を使う
+  (名前の約束の例外、fgrep・gzip と同じ)。QEMU シナリオ
+  BX を追加
 - IwaC を 615ec1c (libc 0.9.0) へ追随。圧縮・伸長の
   段1として、DEFLATE 圧縮 (固定 Huffman ブロックと
   無圧縮ブロックの逃げ道) と gzip 包みの書き出しを

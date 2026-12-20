@@ -109,7 +109,7 @@ check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
   out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
-  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat') &&
+  out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff') &&
   out.includes('tako + Microsoft BASIC'));
 
 send('nils /');
@@ -147,7 +147,8 @@ if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
-    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*');
+    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
+    'diff*');
 }
 if (materials.includes('tako')) {
   usrBinNames.push('tako*');
@@ -242,6 +243,27 @@ if (materials.includes('iwac')) {
   send('man deflate');
   check('man deflate page',
     out.slice(gunzipMark).includes('deflate_deflate'));
+  const diffMark = out.length;
+  send('echo alpha > /tmp/diff-a.txt');
+  send('echo beta >> /tmp/diff-a.txt');
+  send('echo alpha > /tmp/diff-b.txt');
+  send('echo BETA >> /tmp/diff-b.txt');
+  send('diff /tmp/diff-a.txt /tmp/diff-b.txt');
+  check('diff normal',
+    out.slice(diffMark).includes('2c2') &&
+    out.slice(diffMark).includes('< beta') &&
+    out.slice(diffMark).includes('> BETA'));
+  send('diff -u /tmp/diff-a.txt /tmp/diff-b.txt');
+  check('diff unified',
+    out.slice(diffMark).includes('@@ -1,2 +1,2 @@') &&
+    out.slice(diffMark).includes('-beta') &&
+    out.slice(diffMark).includes('+BETA'));
+  send('man diff');
+  check('man diff page',
+    out.slice(diffMark).includes('diff -'));
+  send('man diffseq');
+  check('man diffseq page',
+    out.slice(diffMark).includes('diffseq_work_words'));
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
