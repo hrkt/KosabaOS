@@ -39,6 +39,10 @@ let out = '';
 // デプロイ失敗の原因)。マルチバイト文字が drain の境界で
 // 割れる場合に備え、stream 復号で途中状態を持ち越す
 const decoder = new TextDecoder('utf-8');
+// 入力もバイト列で渡す。charCodeAt をそのまま put_input へ
+// 渡すと、日本語は下位8ビットだけになって化ける
+// (locale 同梱時の wc -c 確認が落ちた原因)
+const encoder = new TextEncoder();
 function drain() {
   const bytes = [];
   for (;;) {
@@ -66,12 +70,12 @@ function runUntil(cond, deadlineMs) {
 }
 function send(cmd) {
   const before = prompts();
-  for (const ch of cmd + '\r') riscv.put_input(ch.charCodeAt(0));
+  for (const b of encoder.encode(cmd + '\r')) riscv.put_input(b);
   // コマンド実行後の新しいプロンプトを待つ
   return runUntil(() => prompts() > before, 60000);
 }
 function sendRaw(text) {
-  for (const ch of text) riscv.put_input(ch.charCodeAt(0));
+  for (const b of encoder.encode(text)) riscv.put_input(b);
 }
 function waitFor(text, from, deadlineMs) {
   return runUntil(() => out.slice(from || 0).includes(text),
@@ -378,6 +382,12 @@ if (materials.includes('iwac')) {
   send('man head');
   check('man head page',
     out.slice(catHeadMark).includes('ファイルの先頭部分を'));
+  // RAM FS の枠 (FS_MAX_FILES=64) が埋まると cp 先を作れない。
+  // ここまでの確認で作った一時ファイルを片付けて枠を空ける
+  // (locale 同梱で jp.txt が増え、cp 確認が落ちた)
+  send('rm /tmp/jp.txt /tmp/backup.tgz /tmp/bc-prog.txt ' +
+    '/tmp/change.patch /tmp/diff-a.txt /tmp/diff-b.txt ' +
+    '/tmp/fact.bc /tmp/hello.gz');
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
