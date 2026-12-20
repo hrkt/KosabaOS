@@ -27,10 +27,14 @@ if [ "${1:-}" = "--list" ] || [ "${1:-}" = "--only" ]; then
 fi
 
 set -u
-cd "$(dirname "$0")"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+OUT="$REPO/build/riscv64"
+mkdir -p "$OUT"
+cd "$OUT"
 
 # QEMU の選択は build.sh と同じ優先順位
-TOOLS_DIR=$(CDPATH= cd -- "../../../tools" 2>/dev/null && pwd || true)
+TOOLS_DIR=$(CDPATH= cd -- "$REPO/../tools" 2>/dev/null && pwd || true)
 if [ -z "${QEMU:-}" ] && [ -n "$TOOLS_DIR" ] && [ -x "$TOOLS_DIR/qemu/qemu-system-riscv64" ]; then
     QEMU="$TOOLS_DIR/qemu/qemu-system-riscv64"
 fi
@@ -38,7 +42,7 @@ QEMU=${QEMU:-qemu-system-riscv64}
 
 # Ikesu 合流テスト (シナリオ U) の素材。build.sh と同じ解決
 # 方法で、3 点そろっているときだけ U が有効になる
-IKESU_DIR=${IKESU_DIR:-../../../../ikesu}
+IKESU_DIR=${IKESU_DIR:-$REPO/../../ikesu}
 ikesu_have=1
 for f in build/ikesu build/player.wasm testdata/test.mp3; do
     if [ ! -f "$IKESU_DIR/$f" ]; then
@@ -49,7 +53,7 @@ done
 # nami (シナリオ AC) の素材。nami/build-nami.sh の成果物が
 # そろっているときだけ AC が有効になる (U と同じ扱い)
 nami_have=1
-for f in nami/nami nami/wavgen; do
+for f in "$REPO/arch/riscv64/nami/nami" "$REPO/arch/riscv64/nami/wavgen"; do
     if [ ! -f "$f" ]; then
         nami_have=0
     fi
@@ -58,20 +62,20 @@ done
 # recv (シナリオ AL) の素材。recv/build-recv.sh の成果物が
 # あるときだけ AL が有効になる (AC と同じ扱い)
 recv_have=1
-if [ ! -f recv/recv ]; then
+if [ ! -f "$REPO/arch/riscv64/recv/recv" ]; then
     recv_have=0
 fi
 
 # fnv (シナリオ BG) の素材。fnv/build-fnv.sh の成果物が
 # あるときだけ BG が有効になる (AL と同じ扱い)
 fnv_have=1
-if [ ! -f fnv/fnv ]; then
+if [ ! -f "$REPO/arch/riscv64/fnv/fnv" ]; then
     fnv_have=0
 fi
 
 echo "== build == (takes a few seconds; QEMU runs make Ctrl-C"
 echo "   ineffective while they run -- Ctrl-A x ends that QEMU)"
-if ! (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1; then
+if ! (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1; then
     echo "FAIL: build (see build-test.log)"
     exit 1
 fi
@@ -136,7 +140,7 @@ drive() {
     # QEMU 追加引数 (-smp 2 等) は -- の後ろに置く。
     # 無いと test-drive.py の argparse が未知の
     # オプションとして弾く
-    python3 test-drive.py --log "$_log" --timeout "$_tmo" \
+    python3 "$SCRIPT_DIR/test-drive.py" --log "$_log" --timeout "$_tmo" \
         --qemu "$QEMU" -- "$@" || true
 }
 
@@ -1179,7 +1183,7 @@ echo "== scenario AD: screensaver (user program) =="
 #   セッション 2: bg ジョブが走っている間は合図が出ない
 #     (dmesg を実行中に読んで、"saver: on" が 1 件も
 #     無いことを数える)
-if ! (cd ../.. && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
+if ! (cd "$REPO" && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
         > build-test-ad.log 2>&1; then
     echo "FAIL: build for AD (see build-test-ad.log)"
     report "AD screensaver (user program, dmesg order)" 1
@@ -1224,7 +1228,7 @@ EOF
     fi
     report "AD screensaver (user program, dmesg order)" $rc
     # 通常ビルドに戻す (以後の利用にテスト閾値を残さない)
-    (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
+    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
 fi
 
 echo "== scenario AE: perf counters =="
@@ -1410,7 +1414,7 @@ echo "== scenario AL: serial file receive (recv) =="
 # することと、最初の ACK (0x06 0x00) が生ログに出る
 # ことを見る (doc/recv-design.md)
 if [ "$recv_have" -eq 1 ]; then
-    python3 recv/mkstream.py > test-al-stream.bin 2> test-al-expect.txt
+    python3 "$REPO/arch/riscv64/recv/mkstream.py" > test-al-stream.bin 2> test-al-expect.txt
     exp_size=$(sed -n 's/.*size=\([0-9]*\).*/\1/p' test-al-expect.txt)
     exp_fnv=$(sed -n 's/.*fnv=\([0-9a-f]*\).*/\1/p' test-al-expect.txt)
     # このシナリオだけ -nographic を使わない: -nographic の
@@ -2614,7 +2618,7 @@ echo "== scenario BO: kfs stage 0 (VFS + readonly /usr) =="
 # 失敗し、マウント中の KOSABA.IMG 自身も消せないこと。
 # ディスクが無い ramdisk では ls / に usr/ が見えて配下は
 # 失敗し、man は見つからないこと
-if ! python3 make_rootfs.py > test-bo-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bo-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bo-rootfs.log)"
     report "BO kfs stage 0 (VFS + readonly /usr)" 1
 else
@@ -2791,7 +2795,7 @@ echo "== scenario BQ: stat syscalls (fstat/stat) =="
 # stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
 # flags・位置不変・書き込み中 FAT の大きさの差を確かめ、
 # rootfs 付きでは kfs の実モード・uid/gid・inode も見る
-if ! python3 make_rootfs.py > test-bq-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bq-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bq-rootfs.log)"
     report "BQ stat syscalls (fstat/stat)" 1
 else
@@ -3012,7 +3016,7 @@ check_order "$out" "pipetest ok" "sink 100000 12492401" \
     "pipeline: no free job slot" "killed job 3" \
     "/sbin/clock" "/sbin/vtcon" "bs-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 make_rootfs.py > test-bs-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bs-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bs-rootfs.log)"
     rc=1
 else
@@ -3143,7 +3147,7 @@ check_order "$out" "sigtest spin ready" "^C" "after-spin" \
     "sigtest audio ok" "kill: command not found" \
     "sink 19 1820" "bt-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 make_rootfs.py > test-bt-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bt-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bt-rootfs.log)"
     rc=1
 else
@@ -3220,7 +3224,7 @@ check_order "$out" "pid 1: getty" "pid 4: nish" \
     "nikill: no such pid" "terminated by signal 15" \
     "^C" "bu-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 make_rootfs.py > test-bu-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bu-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bu-rootfs.log)"
     rc=1
 else
@@ -3252,7 +3256,7 @@ echo "== scenario BV: pid max wrap (KOSABA_PID_MAX=32) =="
 # 飛ばして 5 に戻ること、背景ジョブが握っている
 # 29 を一周後に飛ばして 30 になること (使用中と
 # 衝突しないこと) を見る。通常ビルドは最後に戻す
-if ! (cd ../.. && KOSABA_PID_MAX=32 BUILD_NO_RUN=1 ./build.sh) \
+if ! (cd "$REPO" && KOSABA_PID_MAX=32 BUILD_NO_RUN=1 ./build.sh) \
         > build-test-bv.log 2>&1; then
     echo "FAIL: build for BV (see build-test-bv.log)"
     report "BV pid max wrap (KOSABA_PID_MAX=32)" 1
@@ -3301,7 +3305,7 @@ PYEOF
         "bv-done" "[kernel] back from user program" || rc=1
     report "BV pid max wrap (KOSABA_PID_MAX=32)" $rc
     # 通常ビルドに戻す (上限 32 のビルドを残さない)
-    (cd ../.. && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
+    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
 fi
 
 echo "== scenario BW: gzip / gunzip / zcat (deflate stage 1) =="
@@ -3318,7 +3322,7 @@ rc=0
 if [ ! -f iwac-materials/gunzip.elf ]; then
     echo "  (iwac materials absent: gunzip skipped)"
 else
-if ! python3 make_rootfs.py > test-bw-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bw-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bw-rootfs.log)"
     rc=1
 else

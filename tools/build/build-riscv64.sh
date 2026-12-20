@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the riscv64 kernel and boot it in QEMU for 5 seconds.
 #
-# Board selection: BOARD=<name> picks boards/<name>/ (board.h,
+# Board selection: BOARD=<name> picks kernel/boards/<name>/ (board.h,
 # kernel.ld, start.S, uart.c). Default is virt (QEMU). Board-specific
 # parts live only in boards/; the common code sees board.h alone.
 # Example: BOARD=k210 ./build.sh   (build only; flashing is separate)
@@ -12,8 +12,13 @@
 #      survives machine refreshes): riscv-gcc (xPack) + bundled QEMU
 #   3. System tools: riscv64-linux-gnu-gcc + qemu-system-riscv64
 set -e
-cd "$(dirname "$0")"
-TOOLS_DIR=$(CDPATH= cd -- "../../../tools" 2>/dev/null && pwd || true)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+OUT="$REPO/build/riscv64"
+SRC="$REPO/arch/riscv64"
+mkdir -p "$OUT"
+cd "$OUT"
+TOOLS_DIR=$(CDPATH= cd -- "$REPO/../tools" 2>/dev/null && pwd || true)
 
 if [ -z "$CC" ] && [ -n "$TOOLS_DIR" ] && [ -x "$TOOLS_DIR/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
     CC="$TOOLS_DIR/riscv-gcc/bin/riscv-none-elf-gcc"
@@ -26,8 +31,8 @@ CC=${CC:-riscv64-linux-gnu-gcc}
 OBJCOPY=${OBJCOPY:-riscv64-linux-gnu-objcopy}
 QEMU=${QEMU:-qemu-system-riscv64}
 BOARD=${BOARD:-virt}
-if [ ! -d "boards/$BOARD" ]; then
-    echo "build: unknown BOARD=$BOARD (no boards/$BOARD/)" >&2
+if [ ! -d "$SRC/boards/$BOARD" ]; then
+    echo "build: unknown BOARD=$BOARD (no kernel/boards/$BOARD/)" >&2
     exit 1
 fi
 echo "build: CC=$CC"
@@ -47,74 +52,74 @@ echo "build: BOARD=$BOARD"
 # addressing instead. -ffreestanding: no libc, no hosted assumptions.
 # User programs first: their ELFs are embedded into the kernel
 # via embed.S and loaded by the kernel's ELF loader (elf.c).
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o user.elf uprog.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o nish.elf nish.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o chain.elf chain.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o eat.elf eat.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uptime.elf uptime.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o perf.elf perf.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o ima.elf ima.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o clock.elf clock.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o saver.elf saverprog.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o getty.elf getty.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o vtcon.elf vtcon.c screen.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o oledcon.elf oledcon.c screen.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o ed.elf ed.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o ptr.elf ptr.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o user.elf "$SRC"/uprog.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o nish.elf "$SRC"/nish.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o chain.elf "$SRC"/chain.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o eat.elf "$SRC"/eat.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uptime.elf "$SRC"/uptime.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o perf.elf "$SRC"/perf.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ima.elf "$SRC"/ima.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o clock.elf "$SRC"/clock.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o saver.elf "$SRC"/saverprog.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o getty.elf "$SRC"/getty.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o vtcon.elf "$SRC"/vtcon.c "$SRC/screen.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o oledcon.elf "$SRC"/oledcon.c "$SRC/screen.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ed.elf "$SRC"/ed.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ptr.elf "$SRC"/ptr.c
 # wm はウィンドウマネージャの最小実装 (WM 段2、fb_claim/fb_flush)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o wm.elf wm.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o wm.elf "$SRC"/wm.c
 # paint はごく簡単なお絵描き (fb_claim/fb_flush + input_event、シナリオ BP)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o paint.elf paint.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o seek.elf seek.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o paint.elf "$SRC"/paint.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o seek.elf "$SRC"/seek.c
 # fdtest は標準 fd (0/1/2) と dup2 / fd_kind の検証用 (シナリオ BA)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o fdtest.elf fdtest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fdtest.elf "$SRC"/fdtest.c
 # redirtest は Nish のリダイレクト検証用 (シナリオ BC)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o redirtest.elf redirtest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o redirtest.elf "$SRC"/redirtest.c
 # stattest は stat 系 syscall (64 / 65) の検証用 (シナリオ BQ)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o stattest.elf stattest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o stattest.elf "$SRC"/stattest.c
 # pipetest はパイプ (pipe 67) の検証用 (シナリオ BS)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o pipetest.elf pipetest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o pipetest.elf "$SRC"/pipetest.c
 # sigtest はシグナル (Ctrl-C / nikill) の検証用 (シナリオ BT)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o sigtest.elf sigtest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sigtest.elf "$SRC"/sigtest.c
 # devtest は /dev デバイスファイル段1の検証用 (シナリオ BM)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o devtest.elf devtest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o devtest.elf "$SRC"/devtest.c
 # mmaptest は匿名 mmap / munmap の検証用 (シナリオ BC)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o mmaptest.elf mmaptest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o mmaptest.elf "$SRC"/mmaptest.c
 # uux はホストブリッジ (syscall 59) の利用者 (シナリオ BD、doc/host-bridge-design.md)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uux.elf uux.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uux.elf "$SRC"/uux.c
 # man はマニュアル表示 (rootfs 段1)。本体もページも
 # ディスク側 (/usr/bin/man、/usr/share/man/) に置くので、
 # ここでは ELF を作るだけで埋め込みには入れない
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o man.elf man.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o man.elf "$SRC"/man.c
 # uname はカーネルのバージョンを出す小さいコマンド
 # (kernel_version syscall 35、シナリオ BH)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o uname.elf uname.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uname.elf "$SRC"/uname.c
 # fattest は FAT 読み位置キャッシュの検証用 (シナリオ BF)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o fattest.elf fattest.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o oled.elf oled.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o vol.elf vol.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o misalign.elf misalign.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o badinsn.elf badinsn.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o atest.elf atest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fattest.elf "$SRC"/fattest.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o oled.elf "$SRC"/oled.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o vol.elf "$SRC"/vol.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o misalign.elf "$SRC"/misalign.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o badinsn.elf "$SRC"/badinsn.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o atest.elf "$SRC"/atest.c
 # fptest だけは浮動小数点の検証用に lp64d (FP レジスタ渡しの ABI)
-"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o fptest.elf fptest.c
+"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fptest.elf "$SRC"/fptest.c
 # tone は I2S 実体 (K210) の検証用 (test-k210.py K21)。
 # サイン波を double の漸化式で作るので fptest と同じ lp64d
-"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o tone.elf tone.c
+"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o tone.elf "$SRC"/tone.c
 # slow / crash はジョブ制御 (段3) の検証用 (test.sh シナリオ X)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o slow.elf slow.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o crash.elf crash.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o slow.elf "$SRC"/slow.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o crash.elf "$SRC"/crash.c
 # nap / keywait は top 段2 (sleep_ms と getc タイムアウト) の検証用 (シナリオ AN)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o nap.elf nap.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o keywait.elf keywait.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o nap.elf "$SRC"/nap.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o keywait.elf "$SRC"/keywait.c
 # top は段3 の本体 (SYS_TASKS を 1 秒ごとに描き直す)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o top.elf top.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o top.elf "$SRC"/top.c
 # copy は SD exec の実機確認用 (ELF を /mnt/sd へ運ぶ道具)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o copy.elf copy.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o copy.elf "$SRC"/copy.c
 # gdemo / gjob は画面表示 (描画 syscall と窓) の検証用
 # (test.sh シナリオ Y / Z、doc/gfx-design.md)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o gdemo.elf gdemo.c
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T user.ld -o gjob.elf gjob.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o gdemo.elf "$SRC"/gdemo.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o gjob.elf "$SRC"/gjob.c
 
 # Ikesu 合流テスト (test.sh シナリオ U) の素材は、Ikesu 側の
 # ビルド成果物を借りてくる。OS リポジトリにはバイナリを
@@ -124,7 +129,7 @@ echo "build: BOARD=$BOARD"
 # 残っていると前回の素材が紛れるので、毎回まず消す)。
 # 埋め込みは virt 向けだけ (ikesu.elf は K210 のデータ
 # 領域には収まらない)。場所は IKESU_DIR で差し替え可能。
-IKESU_DIR=${IKESU_DIR:-../../../../ikesu}
+IKESU_DIR=${IKESU_DIR:-$REPO/../../ikesu}
 IKESU_DEFINE=""
 rm -f ikesu.elf player.wasm test.mp3
 if [ "$BOARD" = virt ] \
@@ -139,16 +144,16 @@ if [ "$BOARD" = virt ] \
 fi
 
 # nami (音声ファイル再生プレーヤー、doc/nami-design.md) の
-# 素材。nami は IwaC 製で、ビルドは nami/build-nami.sh が
+# 素材。nami は IwaC 製で、ビルドは $SRC/nami/build-nami.sh が
 # 担う (iwac --kosaba --elf → nori)。Ikesu と同じ流儀で、
-# 成果物 (nami/nami.elf と nami/wavgen.elf) がそろって
+# 成果物 ($SRC/nami/nami.elf と $SRC/nami/wavgen.elf) がそろって
 # いるときだけ写して取り込み、無いときは従来どおり
 # (test.sh のシナリオ AC は SKIP になる)
 NAMI_DEFINE=""
 rm -f nami.elf wavgen.elf
-if [ -f nami/nami.elf ] && [ -f nami/wavgen.elf ]; then
-    cp nami/nami.elf nami.elf
-    cp nami/wavgen.elf wavgen.elf
+if [ -f $SRC/nami/nami.elf ] && [ -f $SRC/nami/wavgen.elf ]; then
+    cp $SRC/nami/nami.elf nami.elf
+    cp $SRC/nami/wavgen.elf wavgen.elf
     NAMI_DEFINE=-DNAMI_EMBED
     echo "build: nami materials embedded"
 fi
@@ -165,49 +170,49 @@ if [ -f "$IKESU_DIR/testdata/native/st44_128j.mp3" ]; then
 fi
 
 # recv (シリアル経由のファイル受信、doc/recv-design.md)
-# の素材。IwaC 製で、ビルドは recv/build-recv.sh が担う。
-# nami と同じ流儀で、成果物 (recv/recv.elf) があるとき
+# の素材。IwaC 製で、ビルドは $SRC/recv/build-recv.sh が担う。
+# nami と同じ流儀で、成果物 ($SRC/recv/recv.elf) があるとき
 # だけ写して取り込む
 RECV_DEFINE=""
 rm -f recv.elf
-if [ -f recv/recv.elf ]; then
-    cp recv/recv.elf recv.elf
+if [ -f $SRC/recv/recv.elf ]; then
+    cp $SRC/recv/recv.elf recv.elf
     RECV_DEFINE=-DRECV_EMBED
     echo "build: recv materials embedded"
 fi
 
 # fnv (ファイルの FNV-1a-64 を出すコマンド) の素材。
-# IwaC 製で、ビルドは fnv/build-fnv.sh が担う。recv と
-# 同じ流儀で、成果物 (fnv/fnv.elf) があるときだけ
+# IwaC 製で、ビルドは $SRC/fnv/build-fnv.sh が担う。recv と
+# 同じ流儀で、成果物 ($SRC/fnv/fnv.elf) があるときだけ
 # 写して取り込む (無いときは test.sh のシナリオ BG が
 # SKIP になる)
 FNV_DEFINE=""
 rm -f fnv.elf
-if [ -f fnv/fnv.elf ]; then
-    cp fnv/fnv.elf fnv.elf
+if [ -f $SRC/fnv/fnv.elf ]; then
+    cp $SRC/fnv/fnv.elf fnv.elf
     FNV_DEFINE=-DFNV_EMBED
     echo "build: fnv materials embedded"
 fi
 
 # karei (シンセ音源アプリ、doc/karei-design.md) の素材。
-# IwaC 製で、ビルドは karei/build-karei.sh が担う。
-# nami と同じ流儀で、成果物 (karei/karei.elf) があるとき
+# IwaC 製で、ビルドは $SRC/karei/build-karei.sh が担う。
+# nami と同じ流儀で、成果物 ($SRC/karei/karei.elf) があるとき
 # だけ写して取り込む
 KAREI_DEFINE=""
 rm -f karei.elf
-if [ -f karei/karei.elf ]; then
-    cp karei/karei.elf karei.elf
+if [ -f $SRC/karei/karei.elf ]; then
+    cp $SRC/karei/karei.elf karei.elf
     KAREI_DEFINE=-DKAREI_EMBED
     echo "build: karei materials embedded"
 fi
 
 # smfplay (SMF プレーヤー、doc/karei-design.md) の素材。
-# karei と同じ流儀で、成果物 (karei/smfplay.elf) があるとき
+# karei と同じ流儀で、成果物 ($SRC/karei/smfplay.elf) があるとき
 # だけ写して取り込む
 SMFPLAY_DEFINE=""
 rm -f smfplay.elf
-if [ -f karei/smfplay.elf ]; then
-    cp karei/smfplay.elf smfplay.elf
+if [ -f $SRC/karei/smfplay.elf ]; then
+    cp $SRC/karei/smfplay.elf smfplay.elf
     SMFPLAY_DEFINE=-DSMFPLAY_EMBED
     echo "build: smfplay materials embedded"
 fi
@@ -238,29 +243,29 @@ if [ "$BOARD" = virt ]; then
     # SD exec の検証用に user.elf を UPROG.ELF として取り込む
     # (doc/sd-exec-design.md 決め事6)。TEST.WAV は nami の
     # 検証用 (doc/nami-design.md) に生成して取り込む
-    python3 make_test_wav.py test.wav
+    python3 "$REPO/tests/host/make_test_wav.py" test.wav
     SD_FILES="UPROG.ELF=user.elf TEST.WAV=test.wav"
     if [ -f st44.mp3 ]; then
         SD_FILES="$SD_FILES ST44.MP3=st44.mp3"
     fi
-    # smfplay の検証素材 (karei/make_test_mid.py の生成物が
+    # smfplay の検証素材 ($SRC/karei/make_test_mid.py の生成物が
     # あるときだけ。st44 と同じ扱い)
-    if [ -f karei/SONG0.MID ] && [ -f karei/SONG1.MID ]; then
-        SD_FILES="$SD_FILES SONG0.MID=karei/SONG0.MID SONG1.MID=karei/SONG1.MID"
+    if [ -f $SRC/karei/SONG0.MID ] && [ -f $SRC/karei/SONG1.MID ]; then
+        SD_FILES="$SD_FILES SONG0.MID=$SRC/karei/SONG0.MID SONG1.MID=$SRC/karei/SONG1.MID"
         echo "build: smfplay test songs embedded in sd image"
     fi
     for f in SONG2.MID SONG3L.MID SONG3R.MID SONG4.MID SONG5.MID SONG6.MID SONG6B.MID SONG7.MID SONG7Z.MID SONG7B.MID SONG7BZ.MID SONG8.MID SONG9B.MID SONG10.MID SONG11.MID; do
-        if [ -f karei/$f ]; then
-            SD_FILES="$SD_FILES $f=karei/$f"
+        if [ -f $SRC/karei/$f ]; then
+            SD_FILES="$SD_FILES $f=$SRC/karei/$f"
         fi
     done
-    # レパートリー (karei/music/make_repertoire.py の生成物があれば)
+    # レパートリー ($SRC/karei/music/make_repertoire.py の生成物があれば)
     for f in MOZ545.MID MOZ331.MID; do
-        if [ -f karei/music/$f ]; then
-            SD_FILES="$SD_FILES $f=karei/music/$f"
+        if [ -f $SRC/karei/music/$f ]; then
+            SD_FILES="$SD_FILES $f=$SRC/karei/music/$f"
         fi
     done
-    python3 make_sd_image.py sd.img $SD_FILES
+    python3 "$REPO/tools/image/make_sd_image.py" sd.img $SD_FILES
 fi
 
 # カーネルのバージョン文字列 (version.h)。人の呼び名に
@@ -310,7 +315,7 @@ echo "build: KOSABA_BUILD_NUMBER=$KOSABA_BUILD_NUMBER"
 # ハイフンだけの素直な形以外は unknown に落とす
 # (引用符の混入でビルドが壊れるのを避けるため)。
 if [ -z "${KOSABAOS_VERSION:-}" ]; then
-    KOSABAOS_VERSION=$(tr -d ' \t\r\n' < ../../VERSION 2>/dev/null || echo unknown)
+    KOSABAOS_VERSION=$(tr -d ' \t\r\n' < "$REPO/VERSION" 2>/dev/null || echo unknown)
 fi
 case "$KOSABAOS_VERSION" in
     *[!0-9A-Za-z.-]*|"") KOSABAOS_VERSION=unknown ;;
@@ -348,7 +353,7 @@ if [ "$KOSABA_PID_MAX" -lt 32 ]; then
 fi
 echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I. -I"boards/$BOARD" -T "boards/$BOARD/kernel.ld" -o kernel.elf boards/"$BOARD"/*.S kernel.c boards/"$BOARD"/*.c trap.S trap.c vm.c page.c mem.c klog.c time.c user.S embed.S proc.c switch.S elf.c fs.c fat.c vfs.c kfs.c gfx.c saver.c ssd1315.c smp.c input.c bridge.c display.c
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I"$SRC" -I"$SRC/boards/$BOARD" -I"$OUT" -T "$SRC/boards/$BOARD/kernel.ld" -o kernel.elf "$SRC/boards/$BOARD"/*.S "$SRC/kernel.c" "$SRC/boards/$BOARD"/*.c "$SRC/trap.S" "$SRC/trap.c" "$SRC/vm.c" "$SRC/page.c" "$SRC/mem.c" "$SRC/klog.c" "$SRC/time.c" "$SRC/user.S" "$SRC/embed.S" "$SRC/proc.c" "$SRC/switch.S" "$SRC/elf.c" "$SRC/fs.c" "$SRC/fat.c" "$SRC/vfs.c" "$SRC/kfs.c" "$SRC/gfx.c" "$SRC/saver.c" "$SRC/ssd1315.c" "$SRC/smp.c" "$SRC/input.c" "$SRC/bridge.c" "$SRC/display.c"
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes

@@ -8,25 +8,25 @@ test-*.log
 sd.img
 test.wav
 # rootfs 段0の生成物 — make_rootfs.py で再生成できる
-/arch/riscv64/rootfs/
-/arch/riscv64/rootfs.img
+/build/riscv64/rootfs/
+/build/riscv64/rootfs.img
 # Ikesu join-test materials — staged copies made by build.sh
 # from the Ikesu tree (ikesu.elf is covered by *.elf above)
-/arch/riscv64/player.wasm
-/arch/riscv64/test.mp3
-/arch/riscv64/st44.mp3
-arch/riscv64/build-test-ad.log
-arch/riscv64/test-*.log
-arch/riscv64/.test-select-run.sh
+/build/riscv64/player.wasm
+/build/riscv64/test.mp3
+/build/riscv64/st44.mp3
+build/riscv64/build-test-ad.log
+build/riscv64/test-*.log
+tests/host/.test-select-run.sh
 __pycache__/
 test-vblk.img
 test-rootfs.img
 
 # IwaC 素材 (build-iwac-materials.sh の生成物と取得先)
-/arch/riscv64/iwac-materials/
-/arch/riscv64/.iwac-src/
+/build/riscv64/iwac-materials/
+/build/riscv64/.iwac-src/
 # tako 素材 (build-tako-materials.sh の生成物と取得先)
-/arch/riscv64/tako-materials/
-/arch/riscv64/.tako-src/
-/arch/riscv64/.msbasic-src/
-/arch/riscv64/.tako-work/
+/build/riscv64/tako-materials/
+/build/riscv64/.tako-src/
+/build/riscv64/.msbasic-src/
+/build/riscv64/.tako-work/

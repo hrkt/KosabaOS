@@ -2,7 +2,7 @@
 """rootfs イメージを作る (doc/rootfs-design.md、kfs 段0)。
 
 配置の正本は rootfs-manifest.txt。ビルド済みの成果物
-(arch/riscv64/ 直下の *.elf 等) を読み、次を作る:
+(build/riscv64/ 直下の *.elf 等) を読み、次を作る:
 
   rootfs/KOSABA.IMG   kfs イメージ (中身が /usr になる。
                       形式バージョンは make_kfs.py の
@@ -23,7 +23,7 @@ FNV-1a-64 の一覧で、自分自身は含めない。
 
 使い方:
   ./build.sh で成果物を作ってから
-  python3 make_rootfs.py [--board virt|k210]
+  python3 tools/image/make_rootfs.py [--board virt|k210]
                          [--kernel-version HASH]
                          [--size-mib N] [--out-dir DIR]
 """
@@ -40,6 +40,8 @@ import make_kfs
 import make_sd_image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+BUILD = os.path.join(REPO, "build", "riscv64")
 MANIFEST = os.path.join(HERE, "rootfs-manifest.txt")
 FORMAT_VERSION = 2  # 1 = FAT KOSABA/、2 = kfs KOSABA.IMG
 # fs.c の hello.txt と同じ本文 (段0では複製の姿をそろえる)
@@ -99,7 +101,7 @@ def collect(rows):
     skip = set()
     for group, members in sorted(groups.items()):
         present = [a for _, a in members
-                   if os.path.exists(os.path.join(HERE, a))]
+                   if os.path.exists(os.path.join(BUILD, a))]
         if not present:
             skip.update(logical for logical, _ in members)
             print("rootfs: 素材 %s が無いので %d 件を入れない"
@@ -120,7 +122,7 @@ def collect(rows):
             data = gzip.compress(HELLO, compresslevel=9,
                                  mtime=0)
         else:
-            path = os.path.join(HERE, artifact)
+            path = os.path.join(BUILD, artifact)
             if not os.path.exists(path):
                 raise SystemExit(
                     "成果物が無い: %s (%s)。先に ./build.sh を回す"
@@ -141,7 +143,7 @@ def main():
                     help="VERSION.TXT に書くビルド番号 "
                          "(省略時は git rev-list --count HEAD)")
     ap.add_argument("--size-mib", type=int, default=8)
-    ap.add_argument("--out-dir", default=HERE,
+    ap.add_argument("--out-dir", default=BUILD,
                     help="rootfs/ と rootfs.img の置き場所")
     ap.add_argument("--no-check", action="store_true",
                     help="生成直後の独立検証を省略する")
@@ -153,7 +155,7 @@ def main():
     # rootfs が同じ番号を名乗ることで、対応が目で分かる。
     # 読めなければ unknown (生成は壊れない)
     try:
-        with open(os.path.join(HERE, "..", "..", "VERSION"),
+        with open(os.path.join(REPO, "VERSION"),
                   encoding="utf-8") as f:
             number = f.read().strip()
     except OSError:
@@ -168,7 +170,7 @@ def main():
             import subprocess
             build_number = subprocess.check_output(
                 ["git", "rev-list", "--count", "HEAD"],
-                cwd=HERE, text=True,
+                cwd=REPO, text=True,
                 stderr=subprocess.DEVNULL).strip()
         except Exception:
             build_number = "unknown"

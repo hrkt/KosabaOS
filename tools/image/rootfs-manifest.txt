@@ -19,8 +19,8 @@
 # 対象ボード: all = 全ボード、virt = virt のみ
 #   (ikesu 素材は K210 のデータ領域に収まらないため)。
 #
-# 成果物は arch/riscv64/ 直下のビルド生成物か、
-# man/ 配下のページ本文を指す。
+# 成果物は build/riscv64/ 直下のビルド生成物か、
+# そこから辿る share/man/ 配下のページ本文を指す。
 # @hello は fs.c の hello.txt と同じ本文を生成側で作る印。
 # @hello-gz はその gzip 版 (gzip / gunzip / zcat の試し用)。
 #
@@ -90,18 +90,18 @@ share/hello.txt @hello       file required       all
 share/hello.txt.gz @hello-gz file required       all
 # man ページ (段1の試行。まず数件。ページは RAM FS の
 # 枠を使わずディスク側に置く実証を兼ねる)
-share/man/wm.md     man/wm.md    file required all
-share/man/paint.md  man/paint.md file required all
-share/man/fnv.md    man/fnv.md   file required all
-share/man/uname.md  man/uname.md file required all
-share/man/man.md    man/man.md   file required all
-share/man/iwac.md   man/iwac.md  file required all
-share/man/nish.md   man/nish.md  file required all
-share/man/pipe.md   man/pipe.md  file required all
-share/man/signal.md man/signal.md file required all
-share/man/ps.md     man/ps.md     file required all
-share/man/kfs.md    man/kfs.md    file required all
-share/man/tako.md   man/tako.md  file required all
+share/man/wm.md     ../../arch/riscv64/man/wm.md    file required all
+share/man/paint.md  ../../arch/riscv64/man/paint.md file required all
+share/man/fnv.md    ../../arch/riscv64/man/fnv.md   file required all
+share/man/uname.md  ../../arch/riscv64/man/uname.md file required all
+share/man/man.md    ../../arch/riscv64/man/man.md   file required all
+share/man/iwac.md   ../../arch/riscv64/man/iwac.md  file required all
+share/man/nish.md   ../../arch/riscv64/man/nish.md  file required all
+share/man/pipe.md   ../../arch/riscv64/man/pipe.md  file required all
+share/man/signal.md ../../arch/riscv64/man/signal.md file required all
+share/man/ps.md     ../../arch/riscv64/man/ps.md     file required all
+share/man/kfs.md    ../../arch/riscv64/man/kfs.md    file required all
+share/man/tako.md   ../../arch/riscv64/man/tako.md  file required all
 
 # --- IwaC 素材 (build-iwac-materials.sh が用意する) ---
 # iwac 本体と OpenBSD 移植ツール (wc/cat/head/tail/ls と

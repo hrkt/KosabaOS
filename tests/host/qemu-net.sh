@@ -12,8 +12,7 @@
 # 環境変数:
 #   QEMU          qemu-system-riscv64 の場所 (既定: リポジトリの
 #                 tools、~/tools、PATH の順に探す)
-#   KERNEL        起動する kernel.bin (既定: このスクリプトと同じ
-#                 ディレクトリの kernel.bin)
+#   KERNEL        起動する kernel.bin (既定: build/riscv64/kernel.bin)
 #   KOSABA_PORT   待ち受けポート (既定 4321)
 #   KOSABA_BIND   待ち受けアドレス (既定: tailscale の IPv4、
 #                 無ければ 127.0.0.1。認証は無いので、公開網へは
@@ -67,7 +66,7 @@ sd_args() {
         return 0
     fi
     if [ ! -f "$SD_PATH" ]; then
-        mk="$SCRIPT_DIR/make_sd_image.py"
+        mk="$SCRIPT_DIR/../../tools/image/make_sd_image.py"
         if [ -f "$mk" ]; then
             echo "sd イメージを作る: $SD_PATH" >&2
             python3 "$mk" "$SD_PATH" >&2 || return 1
@@ -90,10 +89,10 @@ cmd_start() {
         echo "qemu-system-riscv64 が見つからない (QEMU 環境変数で指定できる)" >&2
         return 1
     fi
-    kernel=${KERNEL:-"$SCRIPT_DIR/kernel.bin"}
+    kernel=${KERNEL:-"$SCRIPT_DIR/../../build/riscv64/kernel.bin"}
     if [ ! -f "$kernel" ]; then
         echo "kernel.bin が無いので BOARD=virt でビルドする"
-        (cd "$SCRIPT_DIR" && BOARD=virt BUILD_NO_RUN=1 ./build.sh) || return 1
+        (cd "$SCRIPT_DIR/../.." && BOARD=virt BUILD_NO_RUN=1 ./build.sh) || return 1
     fi
     bind=$(find_bind)
     mkdir -p "$STATE"

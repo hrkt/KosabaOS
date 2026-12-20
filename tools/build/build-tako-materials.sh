@@ -27,8 +27,10 @@
 #   .iwac-src を使う。basic.bin は cc65 (ca65 / ld65) で
 #   組み立てる。CC65_DIR で bin の場所を指せる。
 set -eu
-cd "$(dirname "$0")"
-ARCH=$(pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+ARCH="$REPO/build/riscv64"
+mkdir -p "$ARCH"
 
 TAKO_REPO=${TAKO_REPO:-https://github.com/hrkt/tako.git}
 TAKO_REV=${TAKO_REV:-61a0639ceee4a743ca34f9d9943aea0c06413187}
@@ -39,8 +41,8 @@ OUT="$ARCH/tako-materials"
 # --- tako の作業木を用意する ---
 if [ -n "${TAKO_DIR:-}" ]; then
     TAKO_SRC=$TAKO_DIR
-elif [ -f "$ARCH/../../../../tako/tako.c" ]; then
-    TAKO_SRC=$(cd "$ARCH/../../../../tako" && pwd)
+elif [ -f "$REPO/../../tako/tako.c" ]; then
+    TAKO_SRC=$(cd "$REPO/../../tako" && pwd)
 else
     TAKO_SRC="$ARCH/.tako-src"
     if [ ! -d "$TAKO_SRC/.git" ]; then
@@ -57,8 +59,8 @@ echo "tako-materials: tako $TAKO_ACTUAL ($TAKO_SRC)"
 # --- msbasic の作業木を用意する ---
 if [ -n "${MSBASIC_DIR:-}" ]; then
     MSBASIC_SRC=$MSBASIC_DIR
-elif [ -f "$ARCH/../../../../tako-scratch/msbasic/msbasic.s" ]; then
-    MSBASIC_SRC=$(cd "$ARCH/../../../../tako-scratch/msbasic" && pwd)
+elif [ -f "$REPO/../../tako-scratch/msbasic/msbasic.s" ]; then
+    MSBASIC_SRC=$(cd "$REPO/../../tako-scratch/msbasic" && pwd)
 else
     MSBASIC_SRC="$ARCH/.msbasic-src"
     if [ ! -d "$MSBASIC_SRC/.git" ]; then
@@ -75,8 +77,8 @@ echo "tako-materials: msbasic $MSBASIC_ACTUAL ($MSBASIC_SRC)"
 # --- IwaC (iwac + nori) を用意する ---
 if [ -n "${IWAC_DIR:-}" ]; then
     IWAC_SRC=$IWAC_DIR
-elif [ -d "$ARCH/../../../../iwac/iwac/src" ]; then
-    IWAC_SRC=$(cd "$ARCH/../../../../iwac/iwac" && pwd)
+elif [ -d "$REPO/../../iwac/iwac/src" ]; then
+    IWAC_SRC=$(cd "$REPO/../../iwac/iwac" && pwd)
 elif [ -d "$ARCH/.iwac-src/src" ]; then
     IWAC_SRC="$ARCH/.iwac-src"
 else

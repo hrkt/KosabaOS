@@ -44,8 +44,10 @@
 # 側でも対象は virt のみ。BSD ツールはホスト版 iwac で
 # 各ソース冒頭のビルド例どおりに訳す。
 set -eu
-cd "$(dirname "$0")"
-ARCH=$(pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+ARCH="$REPO/build/riscv64"
+mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
 IWAC_REV=${IWAC_REV:-615ec1c608c649192fcb513264497e5ecdd61934}
@@ -54,9 +56,9 @@ OUT="$ARCH/iwac-materials"
 # --- IwaC の作業木を用意する ---
 if [ -n "${IWAC_DIR:-}" ]; then
     SRC=$IWAC_DIR
-elif [ -d "$ARCH/../../../../iwac/iwac/src" ]; then
+elif [ -d "$REPO/../../iwac/iwac/src" ]; then
     # 手元の並び (~/workspace/iwac/iwac) があればそれを使う
-    SRC=$(cd "$ARCH/../../../../iwac/iwac" && pwd)
+    SRC=$(cd "$REPO/../../iwac/iwac" && pwd)
 else
     SRC="$ARCH/.iwac-src"
     if [ ! -d "$SRC/.git" ]; then

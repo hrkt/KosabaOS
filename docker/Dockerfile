@@ -39,12 +39,11 @@ COPY . .
 # で受ける (省略すると unknown 表示になる)。
 ARG KERNEL_VERSION=unknown
 ARG KOSABA_BUILD_NUMBER=unknown
-RUN cd arch/riscv64 \
- && sh build-iwac-materials.sh \
- && sh build-tako-materials.sh \
+RUN sh tools/build/build-iwac-materials.sh \
+ && sh tools/build/build-tako-materials.sh \
  && BOARD=virt BUILD_NO_RUN=1 KERNEL_VERSION="$KERNEL_VERSION" \
       KOSABA_BUILD_NUMBER="$KOSABA_BUILD_NUMBER" ./build.sh \
- && python3 make_rootfs.py --board virt \
+ && python3 tools/image/make_rootfs.py --board virt \
       --kernel-version "$KERNEL_VERSION" \
       --build-number "$KOSABA_BUILD_NUMBER"
 
@@ -58,8 +57,8 @@ RUN apt-get update \
       qemu-system-misc \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /src/arch/riscv64/kernel.bin /opt/kosabaos/kernel.bin
-COPY --from=builder /src/arch/riscv64/rootfs.img /opt/kosabaos/rootfs.img
+COPY --from=builder /src/build/riscv64/kernel.bin /opt/kosabaos/kernel.bin
+COPY --from=builder /src/build/riscv64/rootfs.img /opt/kosabaos/rootfs.img
 COPY docker/entrypoint.sh /usr/local/bin/kosabaos-entrypoint
 RUN chmod +x /usr/local/bin/kosabaos-entrypoint
 

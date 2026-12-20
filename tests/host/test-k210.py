@@ -28,6 +28,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+OUT = os.path.join(REPO, "build", "riscv64")
 CLIENT = os.environ.get(
     "BOARD_DAEMON_CLIENT",
     os.path.expanduser(
@@ -103,7 +105,7 @@ def main():
 
     if do_flash:
         print("== build (BOARD=k210) ==")
-        r = subprocess.run(["./build.sh"], cwd=HERE,
+        r = subprocess.run(["./build.sh"], cwd=REPO,
                            env={**os.environ, "BUILD_NO_RUN": "1",
                                 "BOARD": "k210"},
                            capture_output=True, text=True)
@@ -119,7 +121,7 @@ def main():
 
         boot_cursor = log_total()
         print("== flash (SRAM boot) ==")
-        data = open(os.path.join(HERE, "kernel.bin"), "rb").read()
+        data = open(os.path.join(OUT, "kernel.bin"), "rb").read()
         r = call_tool("flash_kflash",
                       {"file_b64": base64.b64encode(data).decode(),
                        "board": "dan", "sram": True, "timeout_sec": 60},
@@ -520,7 +522,7 @@ def main():
     # 復帰した後の dmesg に "saver: on" → "saver: off" の
     # 順で遷移行が並ぶこと。LCD でブロックが実際に漂って
     # 見えるかはシリアルから確認できないので目視の担当
-    r = subprocess.run(["./build.sh"], cwd=HERE,
+    r = subprocess.run(["./build.sh"], cwd=REPO,
                        env={**os.environ, "BUILD_NO_RUN": "1",
                             "BOARD": "k210", "SAVER_TEST": "1"},
                        capture_output=True, text=True)
@@ -529,7 +531,7 @@ def main():
         print(r.stdout[-500:], r.stderr[-500:])
     else:
         boot_cursor = log_total()
-        data = open(os.path.join(HERE, "kernel.bin"), "rb").read()
+        data = open(os.path.join(OUT, "kernel.bin"), "rb").read()
         r = call_tool("flash_kflash",
                       {"file_b64": base64.b64encode(data).decode(),
                        "board": "dan", "sram": True,

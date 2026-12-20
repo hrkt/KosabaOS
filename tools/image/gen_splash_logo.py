@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # gen_splash_logo.py -- スプラッシュのロゴ "KOSABAOS" の
-# ビットマップ (boards/k210/splash_logo.h) を生成する。
+# ビットマップ (kernel/boards/k210/splash_logo.h) を生成する。
 #
 # 設計 (doc/userland-design.md 決定 2): スプラッシュの固定
 # 内容はフォントで描かずビットマップで持つ。ここでは従来の
@@ -8,8 +8,10 @@
 # 1bpp ビットマップとして固め、生成物だけをカーネルへ
 # 入れる (カーネルに字形は残らない)。
 #
-# 使い方: python3 gen_splash_logo.py
-#   -> boards/k210/splash_logo.h を書き直す
+# 使い方: python3 tools/image/gen_splash_logo.py
+#   -> kernel/boards/k210/splash_logo.h を書き直す
+
+import os
 
 SCALE = 4
 TEXT = "KOSABAOS"
@@ -65,7 +67,10 @@ def main():
     out.append("};")
     out.append("")
     out.append("#endif")
-    path = "boards/k210/splash_logo.h"
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    path = os.path.join(repo, "arch", "riscv64", "boards", "k210",
+                        "splash_logo.h")
     with open(path, "w") as f:
         f.write("\n".join(out) + "\n")
     print("wrote %s (%d x %d, %d bytes)" % (path, W, H, W * H // 8))

@@ -16,7 +16,8 @@ set -eu
 cd "$(dirname "$0")"
 WEB_DIR=$(pwd)
 REPO=$(cd .. && pwd)
-ARCH="$REPO/arch/riscv64"
+ARCH="$REPO/build/riscv64"
+TOOLS_BUILD="$REPO/tools/build"
 DEPS="$WEB_DIR/.deps"
 BUILD="$WEB_DIR/.build"
 mkdir -p "$DEPS" "$BUILD"
@@ -30,7 +31,7 @@ case "${1:-}" in
     *) echo "usage: sh build-demo.sh [--publish DIR]" >&2; exit 2 ;;
 esac
 
-# クロスコンパイラは arch/riscv64/build.sh と同じ選び方に寄せる:
+# クロスコンパイラは tools/build/build-riscv64.sh と同じ選び方に寄せる:
 # 環境変数 → リポジトリの隣の tools/riscv-gcc → システムのもの
 if [ -z "${CROSS_COMPILE:-}" ]; then
     if [ -x "$REPO/../tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
@@ -103,14 +104,14 @@ echo "build-demo: KosabaOS HEAD = $MAIN_HASH"
 # リポジトリから固定コミットを取得する。
 # fnv も同じ IwaC で毎回ビルドし直してソースに追随させる
 MATERIALS=iwac,tako
-CROSS_COMPILE="$CROSS_COMPILE" sh "$ARCH/build-iwac-materials.sh"
-sh "$ARCH/build-tako-materials.sh"
+CROSS_COMPILE="$CROSS_COMPILE" sh "$TOOLS_BUILD/build-iwac-materials.sh"
+sh "$TOOLS_BUILD/build-tako-materials.sh"
 if [ -z "${IWAC_DIR:-}" ] && [ ! -d "$REPO/../../iwac/iwac" ]; then
     IWAC_DIR="$ARCH/.iwac-src"
     export IWAC_DIR
 fi
-if [ -f "$ARCH/fnv/build-fnv.sh" ]; then
-    sh "$ARCH/fnv/build-fnv.sh" >/dev/null
+if [ -f "$REPO/arch/riscv64/fnv/build-fnv.sh" ]; then
+    sh "$REPO/arch/riscv64/fnv/build-fnv.sh" >/dev/null
     echo "build-demo: fnv material built"
     MATERIALS="$MATERIALS,fnv"
 fi
@@ -126,7 +127,7 @@ fi
 
 # --- 2. カーネル (virt) をビルド ---
 echo "build-demo: build kernel (virt)"
-(cd "$ARCH" && BUILD_NO_RUN=1 sh build.sh) > "$BUILD/kernel.log" 2>&1
+(cd "$REPO" && BUILD_NO_RUN=1 sh build.sh) > "$BUILD/kernel.log" 2>&1
 grep "materials embedded" "$BUILD/kernel.log" || true
 grep "KERNEL_VERSION" "$BUILD/kernel.log" || true
 KERNEL_BIN="$ARCH/kernel.bin"
@@ -139,7 +140,7 @@ ls -l "$KERNEL_BIN"
 # カーネルビルドの直後にここで生成する
 # (BOARD=k210 ビルドを挟むと素材が消える)
 echo "build-demo: build rootfs.img"
-python3 "$ARCH/make_rootfs.py" --board virt \
+python3 "$REPO/tools/image/make_rootfs.py" --board virt \
     --kernel-version "$MAIN_HASH" \
     --out-dir "$BUILD/rootfs" > "$BUILD/rootfs.log" 2>&1
 tail -n 3 "$BUILD/rootfs.log"
