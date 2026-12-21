@@ -119,6 +119,9 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o keywait.elf "$REPO/tests/guest/keywait.c"
 # top は段3 の本体 (SYS_TASKS を 1 秒ごとに描き直す)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o top.elf "$REPO/userland/apps/top.c"
+# sl は ls と打ち間違えた人のための蒸気機関車 (ジョーク。
+# CSI 最小セットの利用者でもある)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sl.elf "$REPO/userland/apps/sl.c"
 # copy は SD exec の実機確認用 (ELF を /mnt/sd へ運ぶ道具)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o copy.elf "$REPO/userland/apps/copy.c"
 # gdemo / gjob は画面表示 (描画 syscall と窓) の検証用

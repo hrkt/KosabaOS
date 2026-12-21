@@ -4207,6 +4207,47 @@ fi
 fi
 report "CF env / printenv commands" $rc
 
+echo "== scenario CG: CSI screen layer and sl =="
+# 画面層核の CSI 最小セットはホスト側単体テストで、
+# sl は QEMU で小さい機関車が横切ってプロンプトへ
+# 戻ることと、Ctrl-C で止まれることを見る
+rc=0
+if ! cc -I "$REPO/userland/system" -o screen-test \
+        "$REPO/tests/host/screen-test.c" \
+        "$REPO/userland/system/screen.c" > test-cg-host.log 2>&1; then
+    echo "  screen-test build failed (see test-cg-host.log)"
+    rc=1
+elif ! ./screen-test >> test-cg-host.log 2>&1; then
+    echo "  screen-test failed (see test-cg-host.log)"
+    rc=1
+fi
+drive test-cg1.log 60 <<'CG_EOF'
+wait nish>
+send COLUMNS=30 LINES=12 sl -l\n
+wait (__)
+wait nish>
+send niecho cg-after-sl\n
+wait cg-after-sl
+wait nish>
+send sl\n
+sleep 2.5
+send \003
+wait nish>
+send niecho cg-done\n
+wait cg-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+CG_EOF
+out=$(strip_ticks < test-cg1.log)
+check_order "$out" \
+    "(__)" \
+    "cg-after-sl" \
+    "K O S A B A" \
+    "cg-done" \
+    "[kernel] back from user program" || rc=1
+report "CG CSI screen layer and sl" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
