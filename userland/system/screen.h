@@ -9,6 +9,12 @@
  * クライアントの仕事 (LCD は gfx、OLED は syscall 56)。
  * カーソル描画もクライアント側 (LCD は下線、OLED は
  * セル書き換えと、形が違うため)。
+ *
+ * ストリーム解釈は CSI (ESC [ ...) の最小セットを持つ
+ * (2026-12-21、sl 風ジョークソフトのために追加)。
+ * 対応範囲は screen.c の冒頭コメントと
+ * doc/screen-layer-design.md に書く。色 (SGR) はグリッドが
+ * 文字だけを持つため解釈せず読み捨てる。
  */
 #ifndef KOSABAOS_SCREEN_H
 #define KOSABAOS_SCREEN_H
@@ -19,6 +25,10 @@
 #define SCR_MAX_COLS 53
 #define SCR_MAX_ROWS 30
 
+/* CSI のパラメータは最大 4 個まで覚える (位置指定は
+ * 2 個で足りる。余分は読み捨てる) */
+#define SCR_CSI_MAX_PARAMS 4
+
 typedef struct {
     int cols;
     int rows;
@@ -26,7 +36,15 @@ typedef struct {
     unsigned char dirty[SCR_MAX_ROWS];
     int cur_row;
     int cur_col;
-    int esc; /* ESC シーケンスの途中なら 1 */
+    int esc; /* 0 = 通常、1 = ESC の直後、2 = CSI の途中 */
+    /* CSI パラメータ解析の途中状態。csi_params[i] が -1 の
+     * ときは「省略」で、最終バイトごとの既定値を使う */
+    int csi_params[SCR_CSI_MAX_PARAMS];
+    int csi_nparams;
+    int csi_private; /* '?' 等の private marker があった */
+    /* カーソル保存 (CSI s / ESC 7) の置き場 */
+    int saved_row;
+    int saved_col;
 } scr_t;
 
 /* グリッドを空白で初期化し、カーソルを左上に置く */
@@ -36,9 +54,11 @@ void scr_init(scr_t *s, int cols, int rows);
 void scr_mark_all(scr_t *s);
 
 /* ストリーム解釈つきで 1 文字入れる (vtcon が使う)。
- * \n / \r / \b / DEL を処理し、ESC シーケンスは最終
- * バイト (0x40〜0x7E) まで読み飛ばす。満行で折り返し、
- * 末尾ではスクロールする。その他の制御文字は捨てる */
+ * \n / \r / \b / DEL を処理し、CSI 最小セット
+ * (カーソル移動・位置指定・消去・保存/復帰) を解釈する。
+ * 未知の ESC / CSI シーケンスは最終バイトまで読み捨てる。
+ * 満行で折り返し、末尾ではスクロールする。
+ * その他の制御文字は捨てる */
 void scr_putc(scr_t *s, char c);
 
 /* グリッドへ直接 1 文字書く (エディタが使う)。

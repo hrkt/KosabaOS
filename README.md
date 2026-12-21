@@ -47,7 +47,8 @@ KosabaOS virt 版を Wasm 化した RISC-V エミュレータの上で
 https://hrkt.github.io/KosabaOS/
 
 シェル (Nish) がブラウザの中で動き、ターミナルの横に
-LCD の絵も出る。`ls`、`man wm`、`paint`、`uux wiki 富士山`
+LCD の絵も出る。`ls`、`man wm`、`paint`、`uux wiki 富士山`、
+打ち間違えて `sl`
 などがそのまま試せる。手元で生成して試す手順と仕組みは
 [`web-demo/README.md`](web-demo/README.md) にある。
 

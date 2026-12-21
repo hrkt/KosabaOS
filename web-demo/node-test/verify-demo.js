@@ -130,7 +130,7 @@ for (const name of ['hello.txt', 'bin/', 'sbin/',
 }
 
 send('nils /bin');
-const binNames = ['uname*', 'uux*', 'paint*'];
+const binNames = ['uname*', 'uux*', 'paint*', 'sl*'];
 if (materials.includes('fnv')) binNames.push('fnv*');
 if (materials.includes('ikesu')) binNames.push('ikesu*');
 for (const name of binNames) {
@@ -476,6 +476,9 @@ check('man wm page',
 send('man paint');
 check('man paint page',
   out.includes('paint - simple drawing'));
+send('man sl');
+check('man sl page',
+  out.includes('sl - ls'));
 
 send('man nosuchpage');
 check('man error for missing page',

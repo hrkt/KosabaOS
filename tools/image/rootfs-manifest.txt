@@ -42,6 +42,7 @@ bin/uname    uname.elf    exec required        all
 bin/oled     oled.elf     exec required        all
 bin/vol      vol.elf      exec required        all
 bin/top      top.elf      exec required        all
+bin/sl       sl.elf       exec required        all
 bin/copy     copy.elf     exec required        all
 bin/recv     recv.elf     exec optional:recv   all
 bin/fnv      fnv.elf      exec optional:fnv    all
@@ -92,6 +93,7 @@ share/hello.txt.gz @hello-gz file required       all
 # 枠を使わずディスク側に置く実証を兼ねる)
 share/man/wm.md     ../../share/man/wm.md    file required all
 share/man/paint.md  ../../share/man/paint.md file required all
+share/man/sl.md     ../../share/man/sl.md     file required all
 share/man/fnv.md    ../../share/man/fnv.md   file required all
 share/man/uname.md  ../../share/man/uname.md file required all
 share/man/man.md    ../../share/man/man.md   file required all
