@@ -1,8 +1,12 @@
 /* sl.c -- ls と打ち間違えた人のための蒸気機関車
  *
- *   sl [-a] [-l] [-F]
+ *   sl [-a] [-l] [-F] [-s ms]
  *     機関車が画面を右から左へ横切る。-a は事故
  *     (乗客が騒ぐ)、-l は小さい機関車、-F は飛ぶ。
+ *     -s は 1 コマごとの待ちをミリ秒で指定する
+ *     (-s 50 で従来の速さ)。既定は待ちなしの
+ *     最大スピードで、描画が追いつく限りの速さで
+ *     横切る。-s 0 も最大スピード。
  *
  * Unix のジョークソフト sl の「打ち間違いに機関車」
  * という趣向だけを借りた自作で、絵もコードもここで
@@ -20,8 +24,10 @@
  * それ以外は LCD 端末に合わせた 53x24 を既定にする。
  * シリアル先がもっと広いときは COLUMNS を export する。
  *
- * Ctrl-C は捕捉設定にして、sleep_ms の -4 (EINTR) で
- * 気づいて画面を片付けてから終わる。
+ * Ctrl-C は捕捉設定にして画面を片付けてから終わる。
+ * 待ちがあるときは sleep_ms の -4 (EINTR) で気づき、
+ * 最大スピード (待ちなし) のときは毎コマ
+ * sig_disposition の保留確認 (a1 = 3) で気づく。
  */
 
 #define SYS_WRITE 10
@@ -261,12 +267,37 @@ static void exit_(long status)
     }
 }
 
+static void usage(void)
+{
+    out_s("usage: sl [-a] [-l] [-F] [-s ms]\n");
+    exit_(1);
+}
+
+/* -s の値を読む。0〜10000 の十進数だけを受け付け、
+ * それ以外 (空、符号、末尾のごみ、上限超え) は -1 */
+static int parse_ms(const char *s)
+{
+    int n = 0;
+    int i;
+    if (s[0] == '\0')
+        return -1;
+    for (i = 0; s[i] != '\0'; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return -1;
+        n = n * 10 + (s[i] - '0');
+        if (n > 10000)
+            return -1;
+    }
+    return n;
+}
+
 __attribute__((section(".text.start")))
 void _start(int argc, char **argv, char **envp)
 {
     int accident = 0;
     int little = 0;
     int fly = 0;
+    int delay_ms = 0; /* 既定は待ちなし = 最大スピード */
     int i;
     int cols, rows;
     int smoke_rows, train_rows, width;
@@ -276,10 +307,8 @@ void _start(int argc, char **argv, char **envp)
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         int j;
-        if (a[0] != '-' || a[1] == '\0') {
-            out_s("usage: sl [-a] [-l] [-F]\n");
-            exit_(1);
-        }
+        if (a[0] != '-' || a[1] == '\0')
+            usage();
         for (j = 1; a[j] != '\0'; j++) {
             if (a[j] == 'a')
                 accident = 1;
@@ -287,10 +316,21 @@ void _start(int argc, char **argv, char **envp)
                 little = 1;
             else if (a[j] == 'F')
                 fly = 1;
-            else {
-                out_s("usage: sl [-a] [-l] [-F]\n");
-                exit_(1);
-            }
+            else if (a[j] == 's') {
+                /* -s50 でも -s 50 でもよい。繰り返したら
+                 * 後勝ち。値の分だけこの引数は終わり */
+                const char *v = a + j + 1;
+                if (*v == '\0') {
+                    if (i + 1 >= argc)
+                        usage();
+                    v = argv[++i];
+                }
+                delay_ms = parse_ms(v);
+                if (delay_ms < 0)
+                    usage();
+                break;
+            } else
+                usage();
         }
     }
 
@@ -374,9 +414,18 @@ void _start(int argc, char **argv, char **envp)
         }
         out_flush();
 
-        slept = syscall3(SYS_SLEEP_MS, 50, 0, 0);
-        if (slept == -4) {
-            /* Ctrl-C: 画面を片付けて終わる */
+        if (delay_ms > 0) {
+            slept = syscall3(SYS_SLEEP_MS, delay_ms, 0, 0);
+            if (slept == -4) {
+                /* Ctrl-C: 画面を片付けて終わる */
+                out_s("\x1b[2J\x1b[H");
+                exit_(130);
+            }
+        } else if (syscall3(SYS_SIG_DISPOSITION, SIGINT, 3, 0)
+                   == 1) {
+            /* 最大スピードでは待ちが無いので、毎コマ
+             * 保留シグナルを確認する (a1 = 3 は確認と
+             * 消去)。Ctrl-C なら画面を片付けて終わる */
             out_s("\x1b[2J\x1b[H");
             exit_(130);
         }
