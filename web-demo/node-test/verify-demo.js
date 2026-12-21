@@ -81,6 +81,17 @@ function waitFor(text, from, deadlineMs) {
   return runUntil(() => out.slice(from || 0).includes(text),
     deadlineMs || 60000);
 }
+// 一時ファイルの後片付け。RAM FS の枠は FS_MAX_FILES=64 で、
+// 埋め込みプログラムとディレクトリで起動直後から 51 枠ほど
+// 埋まっている (埋め込みが増えるたびに空きは減る)。確認の
+// 節をまたいで一時ファイルを溜めると、後の節のファイル作成が
+// 静かに失敗して無関係な確認が落ちる (locale 同梱時は cp、
+// 環境変数同梱時は envtest/envold の埋め込み追加で bc と
+// 日本語ファイルの作成が落ち、Pages デプロイが止まった)。
+// 一時ファイルを作る節は、節の終わりで自分の分を片付けること
+function cleanupTmp(names) {
+  send('rm -f ' + names);
+}
 
 const checks = [];
 function check(name, ok, detail) {
@@ -254,6 +265,7 @@ if (materials.includes('iwac')) {
   send('man deflate');
   check('man deflate page',
     out.slice(gunzipMark).includes('deflate_deflate'));
+  cleanupTmp('/tmp/hello.gz');
   const diffMark = out.length;
   send('echo alpha > /tmp/diff-a.txt');
   send('echo beta >> /tmp/diff-a.txt');
@@ -292,6 +304,7 @@ if (materials.includes('iwac')) {
   send('man patchcore');
   check('man patchcore page',
     out.slice(patchMark).includes('patch_parse'));
+  cleanupTmp('/tmp/diff-a.txt /tmp/diff-b.txt /tmp/change.patch');
   const tarMark = out.length;
   send('mkdir /tmp/tarsrc');
   send('echo tar-alpha > /tmp/tarsrc/a.txt');
@@ -314,6 +327,9 @@ if (materials.includes('iwac')) {
   send('man tarcore');
   check('man tarcore page',
     out.slice(tarMark).includes('tar_read'));
+  cleanupTmp('/tmp/backup.tgz /tmp/tarsrc/a.txt /tmp/tarsrc/b.txt ' +
+    '/tmp/tarout/tarsrc/a.txt /tmp/tarout/tarsrc/b.txt');
+  send('rmdir /tmp/tarsrc /tmp/tarout/tarsrc /tmp/tarout');
   const dcMark = out.length;
   send('echo 2 100 ^ p | dc');
   check('dc 2^100',
@@ -407,12 +423,9 @@ if (materials.includes('iwac')) {
   send('man getenv');
   check('man getenv page',
     out.slice(envMark).includes('putenv は写しを取る'));
-  // RAM FS の枠 (FS_MAX_FILES=64) が埋まると cp 先を作れない。
-  // ここまでの確認で作った一時ファイルを片付けて枠を空ける
-  // (locale 同梱で jp.txt が増え、cp 確認が落ちた)
-  send('rm /tmp/jp.txt /tmp/backup.tgz /tmp/bc-prog.txt ' +
-    '/tmp/change.patch /tmp/diff-a.txt /tmp/diff-b.txt ' +
-    '/tmp/fact.bc /tmp/hello.gz');
+  // bc と日本語ファイルの分も片付けてから cp 確認へ進む
+  // (枠の話は cleanupTmp のコメント参照)
+  cleanupTmp('/tmp/jp.txt /tmp/bc-prog.txt /tmp/fact.bc');
   const cpMark = out.length;
   send('cp hello.txt /tmp/cp-copy.txt');
   send('cat /tmp/cp-copy.txt');
