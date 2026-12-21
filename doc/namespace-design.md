@@ -76,8 +76,9 @@ rootfs 段0・段1 実装済み (`doc/rootfs-design.md`)、
 | `usr/` | 合成 (マウント点) | FAT 上の `KOSABA/` |
 
 RAM FS の使用は最大で、ファイル 50 件 +
-ディレクトリ 3 件 = 53 件 (`FS_MAX_FILES = 64`、
-残り 11 件)。rootfs 設計メモ時点の 51 件から、
+ディレクトリ 3 件 = 53 件 (`FS_MAX_FILES = 128`、
+残り 75 件。2026-12-22 に 64 件から拡張)。
+rootfs 設計メモ時点の 51 件から、
 paint と stattest の追加で 2 件増えている。
 `/usr` 配下は rootfs マニフェスト
 (`tools/image/rootfs-manifest.txt`) が正本で、

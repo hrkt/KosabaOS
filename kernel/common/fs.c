@@ -24,7 +24,18 @@
 #include "uart.h"
 #include "board.h"  /* arena の大きさはボード依存 */
 
-#define FS_MAX_FILES 64
+/* ファイル表の枠。埋め込みプログラムとディレクトリで
+ * 起動直後から無条件分だけで 52 枠、素材があるときだけ
+ * 入る条件付き分 (recv / fnv / karei / smfplay / nami /
+ * ikesu 等) を全部入れると 61 枠まで埋まる。64 枠の
+ * 時代は利用者の一時ファイルに残りが数枠しかなく、
+ * tar の確認 (シナリオ BZ) や 17 ファイル作成
+ * (シナリオ M) が枠不足で落ちていた。rootfs 段2・段3
+ * (/test と /bin の大半の移行) で埋め込みは減る見込み
+ * だが、それまでは枠を 128 に広げて凌ぐ。1 枠は
+ * struct fs_file で約 152 バイト、64 枠分で約 9.7KB の
+ * BSS 増で、K210 でも問題にならない大きさである */
+#define FS_MAX_FILES 128
 #define FS_ARENA_SIZE BOARD_FS_ARENA_SIZE
 
 #define FS_BLOCK_SIZE 4096ULL
