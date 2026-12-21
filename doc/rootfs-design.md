@@ -65,8 +65,10 @@ Unix 的に整理し、物理トップの入口は `/sd` から
 
 ### RAM FS と埋め込み
 
-- RAM FS のファイル表は `FS_MAX_FILES = 64` 件
-  (`kernel/common/fs.c`)。ディレクトリも 1 件を
+- RAM FS のファイル表は `FS_MAX_FILES = 128` 件
+  (`kernel/common/fs.c`。2026-12-22 に 64 件から拡張。
+  埋め込みの増加で一時ファイルの枠が逼迫したため)。
+  ディレクトリも 1 件を
   使う。データは 4KiB ブロックの鎖で arena に
   置く。arena は virt 8MiB、K210 512KiB
   (`boards/*/board.h`)。
