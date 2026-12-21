@@ -141,7 +141,7 @@ for (const name of ['hello.txt', 'bin/', 'sbin/',
 }
 
 send('nils /bin');
-const binNames = ['uname*', 'uux*', 'paint*', 'sl*'];
+const binNames = ['uname*', 'uux*', 'paint*', 'sl*', 'LS*'];
 if (materials.includes('fnv')) binNames.push('fnv*');
 if (materials.includes('ikesu')) binNames.push('ikesu*');
 for (const name of binNames) {
