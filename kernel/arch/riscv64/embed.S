@@ -251,6 +251,12 @@ top_prog_start:
     .incbin "top.elf"
 top_prog_end:
 
+    .globl sl_prog_start
+    .globl sl_prog_end
+sl_prog_start:
+    .incbin "sl.elf"
+sl_prog_end:
+
     .globl copy_prog_start
     .globl copy_prog_end
 copy_prog_start:

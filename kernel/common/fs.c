@@ -120,6 +120,8 @@ extern unsigned char keywait_prog_start[];
 extern unsigned char keywait_prog_end[];
 extern unsigned char top_prog_start[];
 extern unsigned char top_prog_end[];
+extern unsigned char sl_prog_start[];
+extern unsigned char sl_prog_end[];
 extern unsigned char copy_prog_start[];
 extern unsigned char copy_prog_end[];
 extern unsigned char gdemo_prog_start[];
@@ -764,6 +766,8 @@ void fs_init(void)
            (uint64_t)(keywait_prog_end - keywait_prog_start), FS_MODE_EXEC);
     fs_add("bin/top", top_prog_start,
            (uint64_t)(top_prog_end - top_prog_start), FS_MODE_EXEC);
+    fs_add("bin/sl", sl_prog_start,
+           (uint64_t)(sl_prog_end - sl_prog_start), FS_MODE_EXEC);
     fs_add("bin/copy", copy_prog_start,
            (uint64_t)(copy_prog_end - copy_prog_start), FS_MODE_EXEC);
     fs_add("test/gdemo", gdemo_prog_start,
