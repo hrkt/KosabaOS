@@ -12,6 +12,11 @@
  * 終了してシェルに制御が戻る。キーは自分のものでは
  * ないので、console_ungetc (58) で入力へ押し戻して
  * から終わる。シェルはその文字から読み始める。
+ *
+ * 起動はコンソールへ出さない (画面が暗転するのが
+ * 合図)。遷移の記録はカーネル側の klog の
+ * "saver: on" / "saver: off" で足りる。全画面を
+ * 取れなかったときの知らせだけはコンソールに出す。
  */
 
 #define SYS_PUTC 1
@@ -86,7 +91,6 @@ void _start(int argc, char **argv)
         puts_("saver: fullscreen busy\n");
         exit_(1);
     }
-    puts_("saver: start\n");
     syscall3(SYS_GFX_CLEAR, BG, 0, 0);
     for (;;) {
         long c;

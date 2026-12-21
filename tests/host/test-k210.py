@@ -518,9 +518,12 @@ def main():
     # 要るので、このシナリオ専用にビルドし直して SRAM
     # ブートからやり直す。照合は virt の AD と同じく、
     # Nish の入力待ちで無入力を続けるとシェルが saver.elf
-    # を起こし (コンソールに "saver: start")、捨てキーで
-    # 復帰した後の dmesg に "saver: on" → "saver: off" の
-    # 順で遷移行が並ぶこと。LCD でブロックが実際に漂って
+    # を起こす。起動はコンソールへ出ないので、閾値を十分
+    # 超える間を置いた後でコンソールに "saver: start" が
+    # 無いことを見て、捨てキーで復帰した後の dmesg に
+    # "saver: on" → "saver: off" の順で遷移行が並ぶこと
+    # (起こっていなければ on も off も出ない)。LCD で
+    # ブロックが実際に漂って
     # 見えるかはシリアルから確認できないので目視の担当
     r = subprocess.run(["./build.sh"], cwd=REPO,
                        env={**os.environ, "BUILD_NO_RUN": "1",
@@ -544,7 +547,7 @@ def main():
         if ok:
             time.sleep(18)  # 無入力で閾値 (4 秒) を超える
             r = call_tool("serial_read", {"cursor": boot_cursor})
-            ok = "saver: start" in r.get("text", "") and ok
+            ok = "saver: start" not in r.get("text", "") and ok
             cur = log_total()
             send_chunked("x")   # 復帰キー (saver.elf が消費)
             time.sleep(2)

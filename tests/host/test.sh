@@ -1170,15 +1170,21 @@ echo "== scenario AD: screensaver (user program) =="
 # 閾値を差し替えたビルド (SAVER_TEST: 4 秒) が要るので、
 # このシナリオ専用にビルドし直して 2 つのセッションで
 # 見る (通常ビルドは最後に戻す)。OS は検出と合図だけで、
-# 表示は saver。virt には LCD が無いので、照合は
-# コンソールの "saver: start" と遷移の klog 行
+# 表示は saver。起動はコンソールへ出さず、遷移は
+# klog の "saver: on" / "saver: off" だけに残る。
+# virt には LCD が無いので、照合はその klog 行
 # (両環境で同じ形) の順序と有無で行う:
 #   セッション 1: Nish の入力待ちで無入力を続けると
-#     シェルが saver を起こし ("saver: start")、
-#     dmesg に "saver: on" → "saver: off" の順で残る。
-#     復帰のキーは saver が console_ungetc (58) で
-#     押し戻すので、dmesg そのものを復帰入力として
-#     送る (先頭の d が飲まれずに実行されれば、
+#     シェルが saver を起こす。コンソールに合図は
+#     出ないので、閾値 (4 秒) と Nish の見回り (1 秒)
+#     を十分超える間を置いてから復帰入力を送り、
+#     dmesg に "saver: on" → "saver: off" の順で
+#     残ることを見る (起こっていなければ on も off も
+#     出ないので、確認の強さは変わらない)。あわせて
+#     コンソールに "saver: start" が出ていないことも
+#     数える。復帰のキーは saver が console_ungetc
+#     (58) で押し戻すので、dmesg そのものを復帰入力
+#     として送る (先頭の d が飲まれずに実行されれば、
 #     dmesg の出力に "saver: off" が現れる)
 #   セッション 2: bg ジョブが走っている間は合図が出ない
 #     (dmesg を実行中に読んで、"saver: on" が 1 件も
@@ -1188,11 +1194,11 @@ if ! (cd "$REPO" && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
     echo "FAIL: build for AD (see build-test-ad.log)"
     report "AD screensaver (user program, dmesg order)" 1
 else
-    drive test-ad1.log 26 <<'EOF'
+    drive test-ad1.log 34 <<'EOF'
 wait nish>
 send \n
 wait nish>
-wait saver: start
+sleep 8
 send dmesg\n
 wait saver: off
 wait nish>
@@ -1202,7 +1208,12 @@ EOF
     out=$(strip_ticks < test-ad1.log)
     rc=0
     check_order "$out" "Nish, the KosabaOS shell" \
-        "saver: start" "saver: on" "saver: off" || rc=1
+        "saver: on" "saver: off" || rc=1
+    n_start=$(printf '%s' "$out" | grep -ac 'saver: start' || true)
+    if [ "$n_start" -ne 0 ]; then
+        echo "  console: saver: start x$n_start (want 0)"
+        rc=1
+    fi
     drive test-ad2.log 48 <<'EOF'
 wait nish>
 send \n
