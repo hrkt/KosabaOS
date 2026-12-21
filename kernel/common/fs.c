@@ -768,6 +768,10 @@ void fs_init(void)
            (uint64_t)(top_prog_end - top_prog_start), FS_MODE_EXEC);
     fs_add("bin/sl", sl_prog_start,
            (uint64_t)(sl_prog_end - sl_prog_start), FS_MODE_EXEC);
+    /* Caps Lock のまま ls と打った人向けに、同じ ELF を
+     * 大文字 LS でも登録する (RAM FS の枠を 1 つ使う) */
+    fs_add("bin/LS", sl_prog_start,
+           (uint64_t)(sl_prog_end - sl_prog_start), FS_MODE_EXEC);
     fs_add("bin/copy", copy_prog_start,
            (uint64_t)(copy_prog_end - copy_prog_start), FS_MODE_EXEC);
     fs_add("test/gdemo", gdemo_prog_start,

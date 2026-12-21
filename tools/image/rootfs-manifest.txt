@@ -43,6 +43,7 @@ bin/oled     oled.elf     exec required        all
 bin/vol      vol.elf      exec required        all
 bin/top      top.elf      exec required        all
 bin/sl       sl.elf       exec required        all
+bin/LS       sl.elf       exec required        all
 bin/copy     copy.elf     exec required        all
 bin/recv     recv.elf     exec optional:recv   all
 bin/fnv      fnv.elf      exec optional:fnv    all

@@ -4221,9 +4221,10 @@ report "CF env / printenv commands" $rc
 echo "== scenario CG: CSI screen layer and sl =="
 # 画面層核の CSI 最小セットはホスト側単体テストで、
 # sl は QEMU で、既定の最大スピードで小さい機関車が
-# 横切ってプロンプトへ戻ること、-s で速度を指定
-# できること、不正な -s の値で usage になること、
-# 遅い速度の途中で Ctrl-C で止まれることを見る
+# 横切ってプロンプトへ戻ること、大文字 LS でも同じ
+# 機関車が走ること、-s で速度を指定できること、
+# 不正な -s の値で usage になること、遅い速度の
+# 途中で Ctrl-C で止まれることを見る
 rc=0
 if ! cc -I "$REPO/userland/system" -o screen-test \
         "$REPO/tests/host/screen-test.c" \
@@ -4241,6 +4242,12 @@ wait (__)
 wait nish>
 send niecho cg-after-sl\n
 wait cg-after-sl
+wait nish>
+send COLUMNS=30 LINES=12 LS -l\n
+wait (__)
+wait nish>
+send niecho cg-after-LS\n
+wait cg-after-LS
 wait nish>
 send COLUMNS=30 LINES=12 sl -als 10\n
 wait (__)
@@ -4265,6 +4272,7 @@ out=$(strip_ticks < test-cg1.log)
 check_order "$out" \
     "(__)" \
     "cg-after-sl" \
+    "cg-after-LS" \
     "cg-speed" \
     "usage: sl" \
     "K O S A B A" \
