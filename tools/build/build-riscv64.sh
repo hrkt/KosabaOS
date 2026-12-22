@@ -81,6 +81,8 @@ echo "build: BOARD=$BOARD"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o stattest.elf "$REPO/tests/guest/stattest.c"
 # pipetest はパイプ (pipe 67) の検証用 (シナリオ BS)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o pipetest.elf "$REPO/tests/guest/pipetest.c"
+# iovtest は readv / writev (68 / 69) の検証用 (シナリオ CH)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o iovtest.elf "$REPO/tests/guest/iovtest.c"
 # sigtest はシグナル (Ctrl-C / nikill) の検証用 (シナリオ BT)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sigtest.elf "$REPO/tests/guest/sigtest.c"
 # envtest / envold は環境変数段0・段1の検証用 (シナリオ CE)。envold は古い入口の互換確認

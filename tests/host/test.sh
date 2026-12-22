@@ -4280,6 +4280,46 @@ check_order "$out" \
     "[kernel] back from user program" || rc=1
 report "CG CSI screen layer and sl" $rc
 
+echo "== scenario CH: readv / writev (syscall 68 / 69) =="
+# 分散・集合入出力。iovtest の自己検査 (ファイル往復、
+# 順序、長さ 0、部分読み、iovcnt = 0、無効引数、
+# 向きの誤り、パイプ、容量超えの部分書き込み、
+# 1024 件、/dev/null・/dev/zero、コンソール writev) と、
+# パイプラインでの writev / readv の大量転送
+# (1000 バイト単位の writev はパイプ容量 4096 に対して
+# 全部入るまで待つ経路を通る)、コンソール入力の
+# readv を見る
+rc=0
+drive test-ch1.log 60 <<'CH_EOF'
+wait nish>
+send /test/iovtest\n
+wait iovtest ok
+wait nish>
+send /test/iovtest genv 100000 | /test/iovtest sinkv\n
+wait sinkv 100000 12492401
+wait nish>
+send /test/iovtest conread\n
+wait conread ready
+send abcdef
+wait conread abcdef
+wait nish>
+send niecho ch-done\n
+wait ch-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+CH_EOF
+out=$(strip_ticks < test-ch1.log)
+case "$out" in *"iovtest FAIL"*) echo "  unexpected: iovtest FAIL"; rc=1 ;; esac
+check_order "$out" \
+    "iovtest console ok" \
+    "iovtest ok" \
+    "sinkv 100000 12492401" \
+    "conread abcdef" \
+    "ch-done" \
+    "[kernel] back from user program" || rc=1
+report "CH readv / writev" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"

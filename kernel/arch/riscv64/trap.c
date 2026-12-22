@@ -313,6 +313,8 @@ void trap_init(void)
 #define SYS_STAT 65
 /* 66 は cred_get 候補に予約 (doc/privilege-design.md) */
 #define SYS_PIPE 67
+#define SYS_READV 68
+#define SYS_WRITEV 69
 /* 70〜 は表示バッファ (WM 段2、doc/wm-design.md 案B) */
 #define SYS_FB_CLAIM 70
 #define SYS_FB_FLUSH 71
@@ -3443,6 +3445,177 @@ static void audio_force_close_level(int level)
     kputc('\n');
 }
 
+/* --- readv / writev (68 / 69) ---------------------------------------
+ * 複数のバッファを 1 回で読み書きする分散・集合入出力
+ * (doc/syscalls.md の readv / writev の節)。参照仕様は
+ * POSIX の readv / writev で、並びの順・部分読み書き・
+ * iovcnt と合計長の上限はそこに寄せた (クリーンルーム、
+ * doc/clean-room.md)。
+ *
+ * iovec 配列はカーネルへ写し取らない。検証で 1 件ずつ
+ * 読み、転送でもう一度読みながら進めるので、1024 件
+ * あってもカーネルの作業領域は 1 件分で済む。待ちの
+ * 再開は syscall のやり直しなので、転送を始める前に
+ * だけ待ち、始めたら待たずに終える形を各経路で守る
+ * (再開で二重に転送しないため)。この「始めたら
+ * 待たない」が、パイプとコンソールへの writev で
+ * 他の走者の出力が割り込まない根拠にもなる: 走者の
+ * 切り替えはユーザーモードでのタイマ割り込みと、
+ * 明示の待ち (pipe_wait_block 等) でだけ起きる。 */
+
+#define IOV_MAX_KERNEL 1024  /* libc の IOV_MAX と同じ値 */
+#define IOV_ENTRY_SIZE 16    /* アドレス 8 + バイト数 8 (lp64) */
+
+/* iovec 1 件をユーザーから読む。0 = 読めた、-1 = 範囲外 */
+static int iov_read_entry(uint64_t iov_va, int idx,
+                          uint64_t *base, uint64_t *len)
+{
+    uint64_t ent[2];
+    if (copy_from_user((unsigned char *)ent,
+                       iov_va + (uint64_t)idx * IOV_ENTRY_SIZE,
+                       IOV_ENTRY_SIZE) != 0) {
+        return -1;
+    }
+    *base = ent[0];
+    *len = ent[1];
+    return 0;
+}
+
+/* 引数の検証を転送の前に全部済ませ、合計長を返す。
+ * 不正なら -1。途中のバッファが不正でも前の分だけ
+ * 転送してしまう形を避けるためで、その代わり終端より
+ * 先の不正なバッファでも -1 になる (割り切りは
+ * doc/syscalls.md に明記) */
+static int iov_validate(uint64_t *frame, uint64_t *total_out)
+{
+    int64_t cnt = (int64_t)frame[FRAME_A2];
+    uint64_t total = 0;
+    int i;
+    if (cnt < 0 || cnt > IOV_MAX_KERNEL) {
+        return -1;
+    }
+    if (cnt == 0) {
+        *total_out = 0;  /* 配列は見ない (NULL でもよい) */
+        return 0;
+    }
+    if (!user_range_ok(frame[FRAME_A1],
+                       (uint64_t)cnt * IOV_ENTRY_SIZE)) {
+        return -1;
+    }
+    for (i = 0; i < (int)cnt; i++) {
+        uint64_t base, len;
+        if (iov_read_entry(frame[FRAME_A1], i, &base, &len) != 0) {
+            return -1;
+        }
+        if (len == 0) {
+            continue;  /* 長さ 0 はアドレスを見ない */
+        }
+        /* 合計は SSIZE_MAX (2^63-1) まで (POSIX の上限)。
+         * アドレス + 長さの巻き戻しもここで落とす */
+        if (base == 0 || len > 0x7fffffffffffffffULL - total ||
+            base + len < base ||
+            !user_range_ok(base, len)) {
+            return -1;
+        }
+        total += len;
+    }
+    *total_out = total;
+    return 0;
+}
+
+/* バッファの並びを順に辿る走査子。検証済みの配列を
+ * もう一度 1 件ずつ読みながら、要求された分を
+ * バッファ境界で切って渡す */
+struct iov_iter {
+    uint64_t iov_va;
+    int cnt;
+    int idx;        /* 今のバッファの番号 */
+    uint64_t off;   /* 今のバッファの中の位置 */
+    uint64_t base;  /* 今のバッファのアドレス (読み込み済み) */
+    uint64_t len;   /* 今のバッファの長さ (同上) */
+    int loaded;     /* base / len が有効か */
+};
+
+static void iov_iter_init(struct iov_iter *it, uint64_t *frame)
+{
+    it->iov_va = frame[FRAME_A1];
+    it->cnt = (int)frame[FRAME_A2];
+    it->idx = 0;
+    it->off = 0;
+    it->base = 0;
+    it->len = 0;
+    it->loaded = 0;
+}
+
+/* 次の切れ端を 1 つ取り出す。want バイトまでを
+ * バッファ境界で切り、ユーザーメモリのアドレスと
+ * 長さを返す。長さ 0 のバッファは飛ばす。
+ * 戻り値: 切れ端の長さ (0 = もう無い、-1 = 読めない) */
+static int64_t iov_iter_chunk(struct iov_iter *it, uint64_t want,
+                              uint64_t *user_va)
+{
+    while (it->idx < it->cnt) {
+        uint64_t room, take;
+        if (!it->loaded) {
+            if (iov_read_entry(it->iov_va, it->idx,
+                               &it->base, &it->len) != 0) {
+                return -1;
+            }
+            it->loaded = 1;
+            it->off = 0;
+        }
+        if (it->off >= it->len) {
+            it->idx++;
+            it->loaded = 0;
+            continue;
+        }
+        room = it->len - it->off;
+        take = want < room ? want : room;
+        *user_va = it->base + it->off;
+        it->off += take;
+        return (int64_t)take;
+    }
+    return 0;
+}
+
+/* カーネル側の連続した列を、バッファの並びへ分けて
+ * 書く (readv の配り側)。0 = 全部書けた、-1 = 失敗。
+ * 検証済みなので通常失敗しないが、待ちの間に配列が
+ * 書き換えられた場合に備えて copy の失敗は拾う */
+static int iov_scatter(struct iov_iter *it,
+                       const unsigned char *src, uint64_t n)
+{
+    while (n > 0) {
+        uint64_t user_va;
+        int64_t take = iov_iter_chunk(it, n, &user_va);
+        if (take <= 0 ||
+            copy_to_user(user_va, src, (uint64_t)take) != 0) {
+            return -1;
+        }
+        src += take;
+        n -= (uint64_t)take;
+    }
+    return 0;
+}
+
+/* バッファの並びから、カーネル側の連続した列へ
+ * 集める (writev の集め側)。約束は iov_scatter と同じ */
+static int iov_gather(struct iov_iter *it,
+                      unsigned char *dst, uint64_t n)
+{
+    while (n > 0) {
+        uint64_t user_va;
+        int64_t take = iov_iter_chunk(it, n, &user_va);
+        if (take <= 0 ||
+            copy_from_user(dst, user_va, (uint64_t)take) != 0) {
+            return -1;
+        }
+        dst += take;
+        n -= (uint64_t)take;
+    }
+    return 0;
+}
+
 /* --- パイプの読み書き (doc/pipe-design.md 段0) ----------------------
  * 待ちはコンソール入力・sleep_ms と同じ作法: 文脈を ecall の
  * 位置で保存して他の走者へ番を回し、再開時に syscall を
@@ -3621,6 +3794,141 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
     }
 }
 
+/* パイプから複数バッファへ読む (readv 68)。
+ * 検証と合計長は呼び出し側で済んでいる (total > 0)。
+ * データがあればある分だけ分けて返し、全部埋まるまで
+ * 待たない (read と同じ)。空なら転送を始める前に
+ * 待ち、再開時は syscall ごとやり直す。
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
+static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
+                         uint64_t total)
+{
+    for (;;) {
+        struct pipe *pp = &pipes[e->pipe];
+        unsigned char *ring = (unsigned char *)pp->page;
+        if (pp->count > 0) {
+            uint64_t n = total < (uint64_t)pp->count
+                             ? total : (uint64_t)pp->count;
+            uint64_t done = 0;
+            struct iov_iter it;
+            iov_iter_init(&it, frame);
+            while (done < n) {
+                uint64_t seg = n - done;
+                uint64_t room = (uint64_t)(PIPE_CAPACITY - pp->head);
+                if (seg > room) {
+                    seg = room;
+                }
+                if (iov_scatter(&it, ring + pp->head, seg) != 0) {
+                    /* 検証済みなので通常来ない。来たら
+                     * 進んだ分があればそれを返す */
+                    frame[FRAME_A0] = done > 0 ? done
+                                               : (uint64_t)-1;
+                    if (done > 0) {
+                        pipe_wake(e->pipe, 1);
+                    }
+                    return 0;
+                }
+                pp->head = (pp->head + (int)seg) % PIPE_CAPACITY;
+                pp->count -= (int)seg;
+                done += seg;
+            }
+            pipe_wake(e->pipe, 1);  /* 空きができたので書き手を起こす */
+            frame[FRAME_A0] = n;
+            return 0;
+        }
+        if (pp->writers == 0) {
+            frame[FRAME_A0] = 0;  /* EOF */
+            return 0;
+        }
+        if (pipe_wait_block(frame, e->pipe, 0)) {
+            return 1;
+        }
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            return 0;
+        }
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
+/* パイプへ複数バッファから書く (writev 69)。
+ * 検証と合計長は呼び出し側で済んでいる (total > 0)。
+ *
+ * 原子性: 合計が容量 (4096) 以下なら、全部入る空きが
+ * できるまで転送を始めずに待ち、入るときは待たずに
+ * 一気に入れる。走者の切り替えは待ちでだけ起きる
+ * ので、途中で他の書き手のデータは割り込まない
+ * (POSIX の PIPE_BUF 以下の原子性に相当し、
+ * PIPE_BUF = 容量とみなす)。合計が容量を超える
+ * 場合は原子性を約束せず、空きに入る分だけ書いて
+ * その数を返す (write と同じ部分書き込み)。
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
+static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
+                          uint64_t total)
+{
+    for (;;) {
+        struct pipe *pp = &pipes[e->pipe];
+        unsigned char *ring = (unsigned char *)pp->page;
+        int space;
+        uint64_t need;
+        if (pp->readers == 0) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            return 0;
+        }
+        space = PIPE_CAPACITY - pp->count;
+        /* 容量以下は全部入るまで待つ。それより大きい
+         * ものは 1 バイトでも空きがあれば進む */
+        need = total <= PIPE_CAPACITY ? total : 1;
+        if ((uint64_t)space >= need) {
+            uint64_t n = total < (uint64_t)space
+                             ? total : (uint64_t)space;
+            uint64_t done = 0;
+            struct iov_iter it;
+            iov_iter_init(&it, frame);
+            while (done < n) {
+                uint64_t seg = n - done;
+                uint64_t room = (uint64_t)(PIPE_CAPACITY - pp->tail);
+                if (seg > room) {
+                    seg = room;
+                }
+                if (iov_gather(&it, ring + pp->tail, seg) != 0) {
+                    /* 検証済みなので通常来ない。集めた分は
+                     * まだ数に入れていないので、進んだ分
+                     * だけを確定して返す */
+                    frame[FRAME_A0] = done > 0 ? done
+                                               : (uint64_t)-1;
+                    if (done > 0) {
+                        pipe_wake(e->pipe, 0);
+                    }
+                    return 0;
+                }
+                pp->tail = (pp->tail + (int)seg) % PIPE_CAPACITY;
+                pp->count += (int)seg;
+                done += seg;
+            }
+            pipe_wake(e->pipe, 0);  /* データが入ったので読み手を起こす */
+            frame[FRAME_A0] = n;
+            return 0;
+        }
+        if (pipe_wait_block(frame, e->pipe, 1)) {
+            return 1;
+        }
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            return 0;
+        }
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
 /* コンソール入力の読み (getc syscall と、コンソール入力 fd
  * への read の共通経路。仕様は doc/syscalls.md の 2 番と
  * 5 番)。is_read = 0 は getc: a1 = タイムアウト (ミリ秒、
@@ -3629,11 +3937,17 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
  * (1 以上、範囲確認済みを呼び出し側が保証)。最初の 1 文字
  * が届くまで待ち、届いた時点で手元にある分を最大バイト数
  * までまとめて返し、戻り値はバイト数。タイムアウトは無い。
+ * iov_total > 0 は readv (68) で、a1 = iovec 配列、
+ * 合計長 iov_total 分までをバッファの並びに分けて返す
+ * (検証済みを呼び出し側が保証。1 回の上限 256 バイトは
+ * read と同じ)。待ちと仲裁は read とまったく同じ経路を
+ * 使うため、ここに相乗りさせる。
  * どちらもコンソール仲裁 (doc/jobs-design.md) に従い、
  * 持ち主でないジョブは入力待ちで停止する。
  * 戻り値: 1 = 走者を切り替えた (sepc は処理済み)、
  * 0 = 完了した (frame の a0 に結果が入っている) */
-static int do_console_read(uint64_t *frame, int is_read)
+static int do_console_read(uint64_t *frame, int is_read,
+                           uint64_t iov_total)
 {
     if (sig_take_pending_cur()) {
         frame[FRAME_A0] = (uint64_t)SIG_EINTR;
@@ -3696,8 +4010,10 @@ static int do_console_read(uint64_t *frame, int is_read)
                 /* read: 1 文字目を置き、手元にある分を
                  * 最大バイト数まで待たずに集める */
                 unsigned char buf[256];
-                uint64_t max = frame[FRAME_A2];
+                uint64_t max = iov_total > 0 ? iov_total
+                                             : frame[FRAME_A2];
                 uint64_t n = 0;
+                int copy_failed;
                 buf[n++] = (unsigned char)c;
                 while (n < max && n < sizeof(buf)) {
                     int c2 = input_try_getc();
@@ -3706,7 +4022,15 @@ static int do_console_read(uint64_t *frame, int is_read)
                     }
                     buf[n++] = (unsigned char)c2;
                 }
-                if (copy_to_user(frame[FRAME_A1], buf, n) != 0) {
+                if (iov_total > 0) {
+                    struct iov_iter it;
+                    iov_iter_init(&it, frame);
+                    copy_failed = iov_scatter(&it, buf, n) != 0;
+                } else {
+                    copy_failed =
+                        copy_to_user(frame[FRAME_A1], buf, n) != 0;
+                }
+                if (copy_failed) {
                     frame[FRAME_A0] = (uint64_t)-1;
                 } else {
                     frame[FRAME_A0] = n;
@@ -3910,6 +4234,198 @@ static int do_host_bridge(uint64_t *frame)
     }
 }
 
+/* readv (68) 本体。fd の向きの検査と引数の検証を
+ * 転送前に済ませ、行き先ごとの経路へ振り分ける。
+ * 向きの規則は SYS_READ と同じ。戻り値: 1 = 走者を
+ * 切り替えた、0 = 完了 (a0 に結果) */
+static int do_readv(uint64_t *frame)
+{
+    uint64_t fd = frame[FRAME_A0];
+    uint64_t total;
+    unsigned char buf[256];
+    uint64_t remain, n, done = 0;
+    struct fd_entry *e;
+    struct iov_iter it;
+
+    if (fd >= MAX_FD || !fd_table[fd].used ||
+        fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
+        (fd_table[fd].kind == FD_KIND_DEVICE &&
+         fd_table[fd].access == 1) ||
+        (fd_table[fd].kind == FD_KIND_PIPE &&
+         fd_table[fd].access != 0) ||
+        (fd_table[fd].kind == FD_KIND_FILE &&
+         fd_table[fd].writable)) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    e = &fd_table[fd];
+    if (iov_validate(frame, &total) != 0) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    if (total == 0) {
+        frame[FRAME_A0] = 0;  /* 待たずに 0 (read と同じ) */
+        return 0;
+    }
+    if (e->kind == FD_KIND_PIPE) {
+        return do_pipe_readv(frame, e, total);
+    }
+    if (e->kind == FD_KIND_DEVICE && e->dev != DEV_CONSOLE) {
+        /* /dev/null は常に終端、/dev/zero は 0 の列を
+         * 全バッファへ分けて埋める */
+        if (e->dev == DEV_NULL) {
+            frame[FRAME_A0] = 0;
+            return 0;
+        }
+        {
+            uint64_t k;
+            for (k = 0; k < sizeof(buf); k++) {
+                buf[k] = 0;
+            }
+        }
+        iov_iter_init(&it, frame);
+        while (done < total) {
+            uint64_t chunk = total - done;
+            if (chunk > sizeof(buf)) {
+                chunk = sizeof(buf);
+            }
+            if (iov_scatter(&it, buf, chunk) != 0) {
+                frame[FRAME_A0] = done > 0 ? done
+                                           : (uint64_t)-1;
+                return 0;
+            }
+            done += chunk;
+        }
+        frame[FRAME_A0] = done;
+        return 0;
+    }
+    if (e->kind == FD_KIND_CONSOLE_IN ||
+        e->kind == FD_KIND_DEVICE) {
+        /* 両用 console もここ。待ちと仲裁は read と
+         * 同じ経路 (do_console_read の iov_total) */
+        return do_console_read(frame, 1, total);
+    }
+    /* 通常ファイル: 現在位置から順に埋め、終端で止める */
+    if (e->vn.mnt == &vfs_mounts[0] && e->vn.u.ram != 0) {
+        e->vn.size = e->vn.u.ram->size;
+    }
+    remain = e->pos < e->vn.size ? e->vn.size - e->pos : 0;
+    n = total < remain ? total : remain;
+    iov_iter_init(&it, frame);
+    while (done < n) {
+        uint64_t chunk = n - done;
+        uint64_t got;
+        if (chunk > sizeof(buf)) {
+            chunk = sizeof(buf);
+        }
+        got = e->vn.mnt->ops->read != 0
+                  ? e->vn.mnt->ops->read(&e->vn, e->pos + done,
+                                         buf, chunk)
+                  : 0;
+        if (got == 0) {
+            break;
+        }
+        if (iov_scatter(&it, buf, got) != 0) {
+            frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
+            e->pos += done;
+            return 0;
+        }
+        done += got;
+    }
+    e->pos += done;
+    frame[FRAME_A0] = done;
+    return 0;
+}
+
+/* writev (69) 本体。約束は do_readv と同じで、
+ * 向きの規則は SYS_WRITE と同じ */
+static int do_writev(uint64_t *frame)
+{
+    uint64_t fd = frame[FRAME_A0];
+    uint64_t total, done = 0;
+    unsigned char buf[256];
+    struct fd_entry *e;
+    struct iov_iter it;
+
+    if (fd >= MAX_FD || !fd_table[fd].used ||
+        fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
+        (fd_table[fd].kind == FD_KIND_DEVICE &&
+         fd_table[fd].access == 0) ||
+        (fd_table[fd].kind == FD_KIND_PIPE &&
+         fd_table[fd].access != 1) ||
+        (fd_table[fd].kind == FD_KIND_FILE &&
+         !fd_table[fd].writable)) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    e = &fd_table[fd];
+    if (iov_validate(frame, &total) != 0) {
+        frame[FRAME_A0] = (uint64_t)-1;
+        return 0;
+    }
+    if (total == 0) {
+        frame[FRAME_A0] = 0;  /* 読み手不在でも 0 (write と同じ) */
+        return 0;
+    }
+    if (e->kind == FD_KIND_PIPE) {
+        return do_pipe_writev(frame, e, total);
+    }
+    if (e->kind == FD_KIND_DEVICE && e->dev != DEV_CONSOLE) {
+        /* /dev/null / /dev/zero への書き込みは捨てる */
+        frame[FRAME_A0] = total;
+        return 0;
+    }
+    iov_iter_init(&it, frame);
+    if (e->kind == FD_KIND_CONSOLE_OUT ||
+        e->kind == FD_KIND_DEVICE) {
+        /* 両用 console もここ。転送の途中で待たないので、
+         * 他の走者の出力は割り込まない */
+        while (done < total) {
+            uint64_t chunk = total - done;
+            uint64_t k;
+            if (chunk > sizeof(buf)) {
+                chunk = sizeof(buf);
+            }
+            if (iov_gather(&it, buf, chunk) != 0) {
+                frame[FRAME_A0] = done > 0 ? done
+                                           : (uint64_t)-1;
+                return 0;
+            }
+            for (k = 0; k < chunk; k++) {
+                console_putc((char)buf[k]);
+            }
+            done += chunk;
+        }
+        frame[FRAME_A0] = done;
+        return 0;
+    }
+    /* 通常ファイル: 現在位置へ順に書き、容量いっぱいで
+     * 短く書けたら進んだ分を返す (write と同じ) */
+    while (done < total) {
+        uint64_t chunk = total - done;
+        uint64_t w;
+        if (chunk > sizeof(buf)) {
+            chunk = sizeof(buf);
+        }
+        if (iov_gather(&it, buf, chunk) != 0) {
+            frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
+            e->pos += done;
+            return 0;
+        }
+        w = e->vn.mnt->ops->write != 0
+                ? e->vn.mnt->ops->write(&e->vn, e->pos + done,
+                                        buf, chunk)
+                : 0;
+        done += w;
+        if (w < chunk) {
+            break;  /* 容量いっぱい */
+        }
+    }
+    e->pos += done;
+    frame[FRAME_A0] = done;
+    return 0;
+}
+
 static int do_syscall(uint64_t *frame)
 {
     uint64_t num = frame[FRAME_A7];
@@ -4095,7 +4611,7 @@ static int do_syscall(uint64_t *frame)
         } else if (e->used && (e->kind == FD_KIND_CONSOLE_IN ||
                         (e->kind == FD_KIND_DEVICE &&
                          e->dev == DEV_CONSOLE && e->access != 1))) {
-            if (do_console_read(frame, 0)) {
+            if (do_console_read(frame, 0, 0)) {
                 return 1;  /* 走者切り替え済み */
             }
         } else if (e->used && e->kind == FD_KIND_DEVICE &&
@@ -4270,7 +4786,7 @@ static int do_syscall(uint64_t *frame)
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
-            if (do_console_read(frame, 1)) {
+            if (do_console_read(frame, 1, 0)) {
                 return 1;  /* 走者切り替え済み */
             }
             break;
@@ -4767,6 +5283,22 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         frame[FRAME_A0] = 0;
+        break;
+    }
+    case SYS_READV: {
+        /* readv (68): a0 = fd、a1 = iovec 配列、
+         * a2 = iovcnt。仕様は doc/syscalls.md の
+         * readv / writev の節 */
+        if (do_readv(frame)) {
+            return 1;  /* 走者切り替え済み */
+        }
+        break;
+    }
+    case SYS_WRITEV: {
+        /* writev (69): 引数は readv と同じ形 */
+        if (do_writev(frame)) {
+            return 1;  /* 走者切り替え済み */
+        }
         break;
     }
     case SYS_CREATE: {

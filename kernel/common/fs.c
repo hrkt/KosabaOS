@@ -91,6 +91,8 @@ extern unsigned char stattest_prog_start[];
 extern unsigned char stattest_prog_end[];
 extern unsigned char pipetest_prog_start[];
 extern unsigned char pipetest_prog_end[];
+extern unsigned char iovtest_prog_start[];
+extern unsigned char iovtest_prog_end[];
 extern unsigned char sigtest_prog_start[];
 extern unsigned char sigtest_prog_end[];
 extern unsigned char envtest_prog_start[];
@@ -737,6 +739,8 @@ void fs_init(void)
            (uint64_t)(stattest_prog_end - stattest_prog_start), FS_MODE_EXEC);
     fs_add("test/pipetest", pipetest_prog_start,
            (uint64_t)(pipetest_prog_end - pipetest_prog_start), FS_MODE_EXEC);
+    fs_add("test/iovtest", iovtest_prog_start,
+           (uint64_t)(iovtest_prog_end - iovtest_prog_start), FS_MODE_EXEC);
     fs_add("test/sigtest", sigtest_prog_start,
            (uint64_t)(sigtest_prog_end - sigtest_prog_start), FS_MODE_EXEC);
     fs_add("test/envtest", envtest_prog_start,
