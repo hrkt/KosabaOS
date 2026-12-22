@@ -42,6 +42,13 @@
 
 ### 変更
 
+- 同梱する IwaC を BDB 段1
+  (`__signed` 対応、libc に sys/uio.h と
+  readv/writev を追加、libc 0.17.0、
+  IwaC main `f50a90c`) へ追随した。
+  `man readv` と、ゲストで使うための
+  /usr/include/sys/uio.h・/usr/lib/uio.c も
+  素材として取り込む形にした
 - 同梱する IwaC をプリプロセッサ段2
   (可変長マクロと `__VA_OPT__`、
   IwaC main `89c6aef`) へ追随した

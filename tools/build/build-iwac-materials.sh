@@ -64,7 +64,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-89c6aeffe72764156d8fe6018e09b9fcb2bb9914}
+IWAC_REV=${IWAC_REV:-f50a90ca2dc3bda329d12977a1530d450651d248}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -369,6 +369,7 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/setlocale.md" "$SRC/man/mbrtowc.md" \
    "$SRC/man/iswspace.md" "$SRC/man/getenv.md" \
    "$SRC/man/env.md" "$SRC/man/iwac.md" \
+   "$SRC/man/readv.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'

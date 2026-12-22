@@ -191,6 +191,7 @@ share/man/iswspace.md iwac-materials/man/iswspace.md file optional:iwac virt
 share/man/getenv.md iwac-materials/man/getenv.md file optional:iwac virt
 share/man/env.md iwac-materials/man/env.md file optional:iwac virt
 share/man/iwac.md iwac-materials/man/iwac.md file optional:iwac virt
+share/man/readv.md iwac-materials/man/readv.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
@@ -342,6 +343,8 @@ include/sys/queue.h iwac-materials/libc/sys/queue.h file optional:iwac virt
 include/sys/stat.h iwac-materials/libc/sys/stat.h file optional:iwac virt
 include/sys/time.h iwac-materials/libc/sys/time.h file optional:iwac virt
 include/sys/types.h iwac-materials/libc/sys/types.h file optional:iwac virt
+include/sys/uio.h iwac-materials/libc/sys/uio.h file optional:iwac virt
+lib/uio.c iwac-materials/libc/uio.c file optional:iwac virt
 include/sys/wait.h iwac-materials/libc/sys/wait.h file optional:iwac virt
 lib/time.c iwac-materials/libc/time.c file optional:iwac virt
 include/time.h iwac-materials/libc/time.h file optional:iwac virt

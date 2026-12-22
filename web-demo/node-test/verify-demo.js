@@ -428,6 +428,9 @@ if (materials.includes('iwac')) {
   check('man iwac page',
     out.slice(envMark).includes('# iwac') &&
     out.slice(envMark).includes('N2176'));
+  send('man readv');
+  check('man readv page',
+    out.slice(envMark).includes('# readv / writev'));
   // bc と日本語ファイルの分も片付けてから cp 確認へ進む
   // (枠の話は cleanupTmp のコメント参照)
   cleanupTmp('/tmp/jp.txt /tmp/bc-prog.txt /tmp/fact.bc');
