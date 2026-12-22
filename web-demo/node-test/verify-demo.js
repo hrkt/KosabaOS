@@ -424,6 +424,10 @@ if (materials.includes('iwac')) {
   send('man getenv');
   check('man getenv page',
     out.slice(envMark).includes('putenv は写しを取る'));
+  send('man iwac');
+  check('man iwac page',
+    out.slice(envMark).includes('# iwac') &&
+    out.slice(envMark).includes('N2176'));
   // bc と日本語ファイルの分も片付けてから cp 確認へ進む
   // (枠の話は cleanupTmp のコメント参照)
   cleanupTmp('/tmp/jp.txt /tmp/bc-prog.txt /tmp/fact.bc');
