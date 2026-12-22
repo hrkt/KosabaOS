@@ -98,7 +98,6 @@ share/man/sl.md     ../../share/man/sl.md     file required all
 share/man/fnv.md    ../../share/man/fnv.md   file required all
 share/man/uname.md  ../../share/man/uname.md file required all
 share/man/man.md    ../../share/man/man.md   file required all
-share/man/iwac.md   ../../share/man/iwac.md  file required all
 share/man/nish.md   ../../share/man/nish.md  file required all
 share/man/pipe.md   ../../share/man/pipe.md  file required all
 share/man/signal.md ../../share/man/signal.md file required all
@@ -191,6 +190,7 @@ share/man/mbrtowc.md iwac-materials/man/mbrtowc.md file optional:iwac virt
 share/man/iswspace.md iwac-materials/man/iswspace.md file optional:iwac virt
 share/man/getenv.md iwac-materials/man/getenv.md file optional:iwac virt
 share/man/env.md iwac-materials/man/env.md file optional:iwac virt
+share/man/iwac.md iwac-materials/man/iwac.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
