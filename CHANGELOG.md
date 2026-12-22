@@ -42,6 +42,9 @@
 
 ### 変更
 
+- 同梱する IwaC をプリプロセッサ段2
+  (可変長マクロと `__VA_OPT__`、
+  IwaC main `89c6aef`) へ追随した
 - 同梱する IwaC を man iwac 追加
   (iwac の使い方とプリプロセッサの書き方、
   IwaC main `d44ed17`) へ追随した。
