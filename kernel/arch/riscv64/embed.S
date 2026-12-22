@@ -133,6 +133,12 @@ pipetest_prog_start:
     .incbin "pipetest.elf"
 pipetest_prog_end:
     .balign 8
+    .globl iovtest_prog_start
+    .globl iovtest_prog_end
+iovtest_prog_start:
+    .incbin "iovtest.elf"
+iovtest_prog_end:
+    .balign 8
     .globl sigtest_prog_start
     .globl sigtest_prog_end
 sigtest_prog_start:
