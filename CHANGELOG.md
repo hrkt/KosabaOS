@@ -54,6 +54,16 @@
 
 ### 変更
 
+- 同梱する IwaC を readv/writev の
+  syscall 差し替え (libc の readv / writev が
+  syscall 68 / 69 を 1 回呼ぶ形になり、
+  パイプへの合計 4096 バイト以下の writev の
+  原子性が libc 経由でも効く。libc 0.18.0、
+  IwaC main `44178e2`) へ追随した。
+  旧カーネルへのフォールバックは無く、
+  68 / 69 未定義のカーネルでは -1 / EIO に
+  なる (原子性の約束が黙って消えない形を
+  取った割り切り)
 - 同梱する IwaC を BDB 段1
   (`__signed` 対応、libc に sys/uio.h と
   readv/writev を追加、libc 0.17.0、
