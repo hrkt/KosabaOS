@@ -131,7 +131,7 @@ check('host bridge present',
 check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
-  out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir') &&
+  out.includes('echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir/chmod/basename/dirname/yes/pwd') &&
   out.includes('fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc/env/printenv') &&
   out.includes('tako + Microsoft BASIC'));
 
@@ -170,7 +170,8 @@ if (materials.includes('iwac')) {
   usrBinNames.push('iwac*', 'wc*', 'cat*', 'head*', 'tail*', 'ls*',
     'echo*', 'tee*', 'tr*', 'cut*', 'uniq*', 'true*', 'false*',
     'fgrep*', 'od*', 'kod*', 'kill*', 'ktime*', 'time*',
-    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'gzip*', 'gunzip*', 'zcat*',
+    'cp*', 'mv*', 'rm*', 'mkdir*', 'rmdir*', 'chmod*', 'basename*',
+    'dirname*', 'yes*', 'pwd*', 'gzip*', 'gunzip*', 'zcat*',
     'diff*', 'patch*', 'tar*', 'dc*', 'bc*', 'env*', 'printenv*');
 }
 if (materials.includes('tako')) {
@@ -457,6 +458,43 @@ if (materials.includes('iwac')) {
   send('man cp');
   check('man cp page',
     out.slice(cpMark).includes('cp -'));
+  const chmodMark = out.length;
+  send('cp /usr/bin/true /tmp/chmod-prog');
+  send('chmod -x /tmp/chmod-prog');
+  send('/tmp/chmod-prog');
+  check('chmod -x blocks execution',
+    out.slice(chmodMark).includes('permission denied'));
+  send('chmod +x /tmp/chmod-prog');
+  send('/tmp/chmod-prog');
+  send('echo chmod-run-ok');
+  check('chmod +x allows execution',
+    out.slice(chmodMark).includes('chmod-run-ok'));
+  send('basename /usr/bin/chmod');
+  send('dirname /usr/bin/chmod');
+  check('basename and dirname',
+    out.slice(chmodMark).includes('chmod\r\n') &&
+    out.slice(chmodMark).includes('/usr/bin'));
+  send('cd /tmp');
+  send('pwd');
+  send('cd /');
+  check('pwd prints working directory',
+    out.slice(chmodMark).includes('/tmp'));
+  send('man chmod');
+  check('man chmod page',
+    out.slice(chmodMark).includes('chmod -'));
+  send('man basename');
+  check('man basename page',
+    out.slice(chmodMark).includes('basename -'));
+  send('man dirname');
+  check('man dirname page',
+    out.slice(chmodMark).includes('dirname -'));
+  send('man yes');
+  check('man yes page',
+    out.slice(chmodMark).includes('yes -'));
+  send('man pwd');
+  check('man pwd page',
+    out.slice(chmodMark).includes('pwd -'));
+  cleanupTmp('/tmp/chmod-prog');
 }
 
 if (materials.includes('tako')) {
