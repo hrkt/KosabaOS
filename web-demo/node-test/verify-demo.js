@@ -128,6 +128,16 @@ if (expected) {
 }
 check('host bridge present',
   out.includes('bridge: host bridge present'));
+// Goldfish RTC (0x101000) がホスト時刻を返すので、起動行に
+// 現在の壁時計が出る。時刻そのものは実行時刻依存なので、
+// 形式と年が実行年と合うことだけを見る (年境界の実行でも
+// 落ちないよう前後1年を許す)
+const wm = out.match(
+  /time: wall clock (\d{4})-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
+check('wall clock from Goldfish RTC',
+  !!wm && Math.abs(Number(wm[1]) -
+    new Date().getUTCFullYear()) <= 1,
+  wm && wm[0]);
 check('boot ASCII logo',
   out.includes('########  <o oooo ooooooooo   KosabaOS'));
 check('bundled tools line',
@@ -554,6 +564,11 @@ if (typeof riscv.audio_take_pcm === 'function') {
     send('COLUMNS=30 LINES=12 xmas -n 5'));
   check('xmas draws tree',
     out.slice(xmasMark).includes('Merry Christmas!'));
+  // 終了時に端末リセット (ESC c) を出すこと。xterm.js の
+  // 表示スクロール位置が戻らずプロンプト表示と入力位置が
+  // 縦にずれる問題への手当て (2026-12-25)
+  check('xmas resets terminal on exit',
+    out.slice(xmasMark).includes('\x1bc\x1b[2J\x1b[H'));
   const pcm = riscv.audio_take_pcm(1 << 20);
   let nonzero = 0;
   for (const b of pcm) if (b !== 0) nonzero++;
@@ -569,6 +584,16 @@ if (typeof riscv.audio_take_pcm === 'function') {
     send('COLUMNS=30 LINES=12 xmas -q -n 2 -s 10'));
   check('xmas -q is silent',
     riscv.audio_take_pcm(1 << 20).length === 0);
+}
+
+// sl も終了時に端末リセット (ESC c) を出す (xmas と同じ
+// スクロール位置ずれへの手当て)
+{
+  const slMark = out.length;
+  check('sl returns to prompt',
+    send('COLUMNS=30 LINES=12 sl -l'));
+  check('sl resets terminal on exit',
+    out.slice(slMark).includes('\x1bc\x1b[2J\x1b[H'));
 }
 
 send('man nosuchpage');

@@ -4278,6 +4278,9 @@ check_order "$out" \
     "K O S A B A" \
     "cg-done" \
     "[kernel] back from user program" || rc=1
+# 終了時の端末リセット (ESC c) が出ていること
+# (Web デモのスクロール位置ずれ対策、2026-12-25)
+grep -a -q -F "$(printf '\033c')" test-cg1.log || rc=1
 report "CG CSI screen layer and sl" $rc
 
 echo "== scenario CH: readv / writev (syscall 68 / 69) =="
@@ -4386,6 +4389,9 @@ check_order "$out" \
     "Merry Christmas!" \
     "ci-done" \
     "[kernel] back from user program" || rc=1
+# 終了時の端末リセット (ESC c) が出ていること
+# (Web デモのスクロール位置ずれ対策、2026-12-25)
+grep -a -q -F "$(printf '\033c')" test-ci1.log || rc=1
 fi
 report "CI xmas" $rc
 

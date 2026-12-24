@@ -269,6 +269,19 @@ static void exit_(long status)
     }
 }
 
+/* 画面を片付けて終わる。ESC c (RIS、端末リセット) は
+ * xmas と同じ Web デモ対策: xterm.js の表示スクロール
+ * 位置が画面クリアだけでは戻らず、終了後のプロンプト
+ * 表示と実際に打てる場所が縦にずれて見えるため
+ * (2026-12-25)。LCD / OLED の画面層核 screen.c は
+ * ESC c を読み捨てるので、後ろの画面クリアとカーソル
+ * ホームでそちらも片付く */
+static void cleanup_exit(long status)
+{
+    out_s("\x1b" "c\x1b[2J\x1b[H");
+    exit_(status);
+}
+
 static void usage(void)
 {
     out_s("usage: sl [-a] [-l] [-F] [-s ms]\n");
@@ -420,20 +433,17 @@ void _start(int argc, char **argv, char **envp)
             slept = syscall3(SYS_SLEEP_MS, delay_ms, 0, 0);
             if (slept == -4) {
                 /* Ctrl-C: 画面を片付けて終わる */
-                out_s("\x1b[2J\x1b[H");
-                exit_(130);
+                cleanup_exit(130);
             }
         } else if (syscall3(SYS_SIG_DISPOSITION, SIGINT, 3, 0)
                    == 1) {
             /* 最大スピードでは待ちが無いので、毎コマ
              * 保留シグナルを確認する (a1 = 3 は確認と
              * 消去)。Ctrl-C なら画面を片付けて終わる */
-            out_s("\x1b[2J\x1b[H");
-            exit_(130);
+            cleanup_exit(130);
         }
     }
 
     /* 横切り終わり: 画面を消してプロンプトへ返す */
-    out_s("\x1b[2J\x1b[H");
-    exit_(0);
+    cleanup_exit(0);
 }
