@@ -31,6 +31,7 @@
 #include "input.h"  /* 入力の振り分け (デバイスフレームの横取り) */
 #include "bridge.h" /* ホストブリッジのプローブ (Wasm デモ連携) */
 #include "display.h" /* 仮想ディスプレイのプローブ (Wasm デモ連携) */
+#include "host_audio.h" /* 仮想オーディオのプローブ (Wasm デモ連携) */
 #include "gfx.h"    /* プローブ後のデスクトップ描き直し用 */
 #include "version.h" /* カーネルのバージョン文字列 */
 #if BOARD_FEATURE_LCD
@@ -312,6 +313,8 @@ void kmain(void)
                      * 受け止めるので、スケジューラ開始前に行う) */
     display_probe(); /* 仮想ディスプレイの有無
                       * (doc/wasm-display-design.md。bridge と同じ形) */
+    host_audio_probe(); /* 仮想オーディオの有無
+                         * (doc/wasm-audio-design.md。bridge と同じ形) */
     if (display_present()) {
         /* gfx_init の窓枠はプローブ前に描かれて届いていない
          * ので、デスクトップと枠を描き直す (帯や端末の中身は

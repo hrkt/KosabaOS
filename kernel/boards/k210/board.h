@@ -51,6 +51,7 @@
  * アドレスに触らず不在として振る舞う (display.c)。
  * 表示は実機 LCD (BOARD_FEATURE_LCD) が担う。 */
 #define BOARD_FEATURE_HOST_DISPLAY 0
+#define BOARD_FEATURE_HOST_AUDIO 0
 
 /* vm.c の TLB フラッシュ: K210 に sfence.vma は無いので
  * ドラフト仕様の sfence.vm (x0 = 全フラッシュ) をワードで書く。

@@ -51,6 +51,175 @@ index fd9b8ae..fd62283 100644
  		}
  	}
  	
+diff --git a/src/device/audio.rs b/src/device/audio.rs
+new file mode 100644
+index 0000000..0b36313
+--- /dev/null
++++ b/src/device/audio.rs
+@@ -0,0 +1,163 @@
++// KosabaOS fork: virtual audio device (not in upstream
++// riscv-rust).
++//
++// A minimal PCM FIFO device for the Wasm demo: the guest
++// (KosabaOS virt board) writes signed 16-bit little-endian
++// interleaved samples into the DATA register and the host
++// (JavaScript) takes them out to Web Audio. This is the
++// streaming counterpart of the host bridge and the virtual
++// display. See KosabaOS doc/wasm-audio-design.md.
++//
++// Register map (byte accesses), base 0x1000a000:
++//   +0x00 ID0..ID3  read-only magic "KAU1"
++//   +0x04 STATUS    read-only: bit0 FIFO has space,
++//                   bit1 stream active (started, not stopped),
++//                   bit2 FIFO not empty
++//   +0x05 CONTROL   write-only: bit0 clears the FIFO,
++//                   bit1 starts the stream,
++//                   bit2 stops it (FIFO kept for draining),
++//                   bit3 flushes: clears the FIFO and asks
++//                   the host to drop already-queued playback
++//   +0x06 RATE0..2  read/write sample rate in Hz,
++//                   little endian 24-bit
++//   +0x09 CHANNELS  read/write, 1 or 2
++//   +0x0c DATA0..3  write-only: push PCM bytes. A word
++//                   store here pushes 4 bytes in order
++//                   (the MMU decomposes it low to high),
++//                   so the kernel can push 2 samples per
++//                   store instruction
++//   +0x10 FREE0..2  read-only FIFO free bytes,
++//                   little endian 24-bit
++//
++// The FIFO holds 64KiB of PCM (about 1.5s of 22050Hz mono,
++// 0.74s of 44100Hz stereo). The guest kernel waits for
++// space before writing a chunk, so a full FIFO paces the
++// guest to the host playback rate. The host polls
++// `take_pcm()` between run slices; how much it takes is
++// its own queue policy (see index.html).
++
++use std::collections::VecDeque;
++
++const BASE: u64 = 0x1000a000;
++const MAGIC: [u8; 4] = [b'K', b'A', b'U', b'1'];
++
++const FIFO_CAPACITY: usize = 64 * 1024;
++
++const STATUS_SPACE: u8 = 0x01;
++const STATUS_ACTIVE: u8 = 0x02;
++const STATUS_NOT_EMPTY: u8 = 0x04;
++
++const CONTROL_CLEAR: u8 = 0x01;
++const CONTROL_START: u8 = 0x02;
++const CONTROL_STOP: u8 = 0x04;
++const CONTROL_FLUSH: u8 = 0x08;
++
++pub struct Audio {
++	fifo: VecDeque<u8>,
++	rate: u32,
++	channels: u8,
++	active: bool,
++	flush_pending: bool
++}
++
++impl Audio {
++	pub fn new() -> Self {
++		Audio {
++			fifo: VecDeque::new(),
++			rate: 0,
++			channels: 1,
++			active: false,
++			flush_pending: false
++		}
++	}
++
++	/// Loads register content. `address` is the physical address.
++	pub fn load(&mut self, address: u64) -> u8 {
++		match address - BASE {
++			0x00..=0x03 => MAGIC[(address - BASE) as usize],
++			0x04 => {
++				let mut status = 0;
++				if self.fifo.len() < FIFO_CAPACITY {
++					status |= STATUS_SPACE;
++				}
++				if self.active {
++					status |= STATUS_ACTIVE;
++				}
++				if !self.fifo.is_empty() {
++					status |= STATUS_NOT_EMPTY;
++				}
++				status
++			},
++			0x06..=0x08 => {
++				((self.rate >> ((address - BASE - 0x06) * 8)) & 0xff) as u8
++			},
++			0x09 => self.channels,
++			0x10..=0x12 => {
++				let free = (FIFO_CAPACITY - self.fifo.len()) as u32;
++				((free >> ((address - BASE - 0x10) * 8)) & 0xff) as u8
++			},
++			_ => 0
++		}
++	}
++
++	/// Stores register content. `address` is the physical address.
++	pub fn store(&mut self, address: u64, value: u8) {
++		match address - BASE {
++			0x05 => {
++				if (value & CONTROL_CLEAR) != 0 {
++					self.fifo.clear();
++				}
++				if (value & CONTROL_FLUSH) != 0 {
++					self.fifo.clear();
++					self.active = false;
++					self.flush_pending = true;
++				}
++				if (value & CONTROL_START) != 0 {
++					self.active = true;
++				}
++				if (value & CONTROL_STOP) != 0 {
++					self.active = false;
++				}
++			},
++			0x06..=0x08 => {
++				let shift = (address - BASE - 0x06) * 8;
++				self.rate = (self.rate & !(0xffu32 << shift))
++					| ((value as u32) << shift);
++			},
++			0x09 => {
++				self.channels = value;
++			},
++			0x0c..=0x0f => {
++				if self.fifo.len() < FIFO_CAPACITY {
++					self.fifo.push_back(value);
++				}
++			},
++			_ => {}
++		}
++	}
++
++	/// Host side: takes up to `max_bytes` of pending PCM out.
++	/// The caller keeps the byte count frame-aligned.
++	pub fn take_pcm(&mut self, max_bytes: usize) -> Vec<u8> {
++		let n = std::cmp::min(max_bytes, self.fifo.len());
++		self.fifo.drain(..n).collect()
++	}
++
++	/// Host side: sample rate of the current/last stream.
++	pub fn rate(&self) -> u32 {
++		self.rate
++	}
++
++	/// Host side: channel count of the current/last stream.
++	pub fn channels(&self) -> u8 {
++		self.channels
++	}
++
++	/// Host side: whether the guest asked to drop queued
++	/// playback (forced stop). Consumes the request.
++	pub fn take_flush(&mut self) -> bool {
++		let pending = self.flush_pending;
++		self.flush_pending = false;
++		pending
++	}
++}
 diff --git a/src/device/display.rs b/src/device/display.rs
 new file mode 100644
 index 0000000..fbd9458
@@ -296,15 +465,16 @@ index 0000000..d64c586
 +	}
 +}
 diff --git a/src/device/mod.rs b/src/device/mod.rs
-index caa3739..7db19b4 100644
+index caa3739..30f1cc0 100644
 --- a/src/device/mod.rs
 +++ b/src/device/mod.rs
-@@ -2,3 +2,5 @@ pub mod clint;
+@@ -2,3 +2,6 @@ pub mod clint;
  pub mod plic;
  pub mod uart;
  pub mod virtio_block_disk;
 +pub mod host_bridge;
 +pub mod display;
++pub mod audio;
 diff --git a/src/device/uart.rs b/src/device/uart.rs
 index 9df6473..06e1ed8 100644
 --- a/src/device/uart.rs
@@ -352,10 +522,10 @@ index a78480b..5981644 100644
  			0x1000100c => 0x51,
  			0x1000100d => 0x45,
 diff --git a/src/lib.rs b/src/lib.rs
-index 8c2d644..2b94e93 100644
+index 8c2d644..7c4e69d 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -296,6 +296,34 @@ impl Emulator {
+@@ -296,6 +296,59 @@ impl Emulator {
  		self.cpu.get_mut_terminal()
  	}
  
@@ -387,23 +557,49 @@ index 8c2d644..2b94e93 100644
 +		self.cpu.get_mut_mmu().get_mut_display().take_frame()
 +	}
 +
++	/// KosabaOS fork: takes up to `max_bytes` of pending PCM
++	/// from the virtual audio device (signed 16-bit little
++	/// endian, interleaved). Empty when nothing was written.
++	pub fn audio_take_pcm(&mut self, max_bytes: usize) -> Vec<u8> {
++		self.cpu.get_mut_mmu().get_mut_audio().take_pcm(max_bytes)
++	}
++
++	/// KosabaOS fork: sample rate of the current/last audio
++	/// stream in Hz (0 before the first stream).
++	pub fn audio_rate(&mut self) -> u32 {
++		self.cpu.get_mut_mmu().get_mut_audio().rate()
++	}
++
++	/// KosabaOS fork: channel count of the current/last
++	/// audio stream (1 or 2).
++	pub fn audio_channels(&mut self) -> u8 {
++		self.cpu.get_mut_mmu().get_mut_audio().channels()
++	}
++
++	/// KosabaOS fork: whether the guest asked to drop queued
++	/// playback (forced stop). Consumes the request.
++	pub fn audio_take_flush(&mut self) -> bool {
++		self.cpu.get_mut_mmu().get_mut_audio().take_flush()
++	}
++
  	/// Returns immutable reference to `Cpu`.
  	pub fn get_cpu(&self) -> &Cpu {
  		&self.cpu
 diff --git a/src/mmu.rs b/src/mmu.rs
-index 82104ae..450cc42 100644
+index 82104ae..47b0e44 100644
 --- a/src/mmu.rs
 +++ b/src/mmu.rs
-@@ -14,6 +14,8 @@ use device::virtio_block_disk::VirtioBlockDisk;
+@@ -14,6 +14,9 @@ use device::virtio_block_disk::VirtioBlockDisk;
  use device::plic::Plic;
  use device::clint::Clint;
  use device::uart::Uart;
 +use device::host_bridge::HostBridge;
 +use device::display::Display;
++use device::audio::Audio;
  use terminal::Terminal;
  
  /// Emulates Memory Management Unit. It holds the Main memory and peripheral
-@@ -33,6 +35,11 @@ pub struct Mmu {
+@@ -33,6 +36,13 @@ pub struct Mmu {
  	plic: Plic,
  	clint: Clint,
  	uart: Uart,
@@ -412,24 +608,28 @@ index 82104ae..450cc42 100644
 +	// KosabaOS fork: virtual display device at 0x1000b000
 +	// (registers) + 0x1000c000 (pixel aperture)
 +	display: Display,
++	// KosabaOS fork: virtual audio device at 0x1000a000
++	audio: Audio,
  
  	/// Address translation can be affected `mstatus` (MPRV, MPP in machine mode)
  	/// then `Mmu` has copy of it.
-@@ -105,6 +112,8 @@ impl Mmu {
+@@ -105,6 +115,9 @@ impl Mmu {
  			plic: Plic::new(),
  			clint: Clint::new(),
  			uart: Uart::new(terminal),
 +			host_bridge: HostBridge::new(),
 +			display: Display::new(),
++			audio: Audio::new(),
  			mstatus: 0,
  			page_cache_enabled: false,
  			fetch_page_cache: FnvHashMap::default(),
-@@ -472,7 +481,11 @@ impl Mmu {
+@@ -472,7 +485,12 @@ impl Mmu {
  				0x0C000000..=0x0fffffff => self.plic.load(effective_address),
  				0x10000000..=0x100000ff => self.uart.load(effective_address),
  				0x10001000..=0x10001FFF => self.disk.load(effective_address),
 -				_ => panic!("Unknown memory mapping {:X}.", effective_address)
 +				0x10009000..=0x100090ff => self.host_bridge.load(effective_address),
++				0x1000a000..=0x1000a0ff => self.audio.load(effective_address),
 +				0x1000b000..=0x100317ff => self.display.load(effective_address),
 +				// KosabaOS fork: unimplemented MMIO reads return 0
 +				// (virtio slot scan and RTC probe expect this)
@@ -437,19 +637,20 @@ index 82104ae..450cc42 100644
  			}
  		}
  	}
-@@ -553,7 +566,10 @@ impl Mmu {
+@@ -553,7 +571,11 @@ impl Mmu {
  				0x0c000000..=0x0fffffff => self.plic.store(effective_address, value),
  				0x10000000..=0x100000ff => self.uart.store(effective_address, value),
  				0x10001000..=0x10001FFF => self.disk.store(effective_address, value),
 -				_ => panic!("Unknown memory mapping {:X}.", effective_address)
 +				0x10009000..=0x100090ff => self.host_bridge.store(effective_address, value),
++				0x1000a000..=0x1000a0ff => self.audio.store(effective_address, value),
 +				0x1000b000..=0x100317ff => self.display.store(effective_address, value),
 +				// KosabaOS fork: unimplemented MMIO writes are ignored
 +				_ => {}
  			}
  		};
  	}
-@@ -864,6 +880,16 @@ impl Mmu {
+@@ -864,6 +886,21 @@ impl Mmu {
  	pub fn get_mut_uart(&mut self) -> &mut Uart {
  		&mut self.uart
  	}
@@ -462,6 +663,11 @@ index 82104ae..450cc42 100644
 +	/// Returns mutable reference to `Display` (KosabaOS fork).
 +	pub fn get_mut_display(&mut self) -> &mut Display {
 +		&mut self.display
++	}
++
++	/// Returns mutable reference to `Audio` (KosabaOS fork).
++	pub fn get_mut_audio(&mut self) -> &mut Audio {
++		&mut self.audio
 +	}
  }
  
@@ -509,10 +715,10 @@ index 98c1182..eb435e9 100644
  
  [lib]
 diff --git a/wasm/src/lib.rs b/wasm/src/lib.rs
-index 9a81d1f..cf7d239 100644
+index 9a81d1f..d21142b 100644
 --- a/wasm/src/lib.rs
 +++ b/wasm/src/lib.rs
-@@ -247,6 +247,40 @@ impl WasmRiscv {
+@@ -247,6 +247,68 @@ impl WasmRiscv {
  		self.emulator.get_mut_terminal().put_input(data);
  	}
  
@@ -548,6 +754,34 @@ index 9a81d1f..cf7d239 100644
 +	/// and clears the dirty flag.
 +	pub fn display_take_frame(&mut self) -> Vec<u8> {
 +		self.emulator.display_take_frame()
++	}
++
++	/// KosabaOS fork: takes up to `max_bytes` of pending PCM
++	/// from the virtual audio device (signed 16-bit little
++	/// endian, interleaved). The host is expected to poll
++	/// this between run slices and play it via Web Audio.
++	/// Taking less than the FIFO holds is how the host
++	/// applies backpressure to the guest.
++	pub fn audio_take_pcm(&mut self, max_bytes: usize) -> Vec<u8> {
++		self.emulator.audio_take_pcm(max_bytes)
++	}
++
++	/// KosabaOS fork: sample rate of the current/last audio
++	/// stream in Hz (0 before the first stream).
++	pub fn audio_rate(&mut self) -> u32 {
++		self.emulator.audio_rate()
++	}
++
++	/// KosabaOS fork: channel count of the current/last
++	/// audio stream (1 or 2).
++	pub fn audio_channels(&mut self) -> u8 {
++		self.emulator.audio_channels()
++	}
++
++	/// KosabaOS fork: whether the guest asked to drop queued
++	/// playback (forced stop). Consumes the request.
++	pub fn audio_take_flush(&mut self) -> bool {
++		self.emulator.audio_take_flush()
 +	}
 +
  	/// Enables or disables page cache optimization.

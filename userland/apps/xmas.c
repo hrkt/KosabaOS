@@ -1,11 +1,24 @@
 /* xmas.c -- クリスマスツリーに雪が降るジョークコマンド
  *
- *   xmas [-c] [-s ms] [-n frames]
+ *   xmas [-c] [-q] [-s ms] [-n frames]
  *     画面中央の ASCII art のツリーに雪が降る。
  *     -s は 1 コマごとの待ちをミリ秒で指定する
  *     (既定 100)。-n はコマ数 (既定 150、既定の
- *     速さで約 15 秒)。-c は色なし。Ctrl-C で
- *     画面を片付けて終わる。
+ *     速さで約 15 秒)。-c は色なし。-q は BGM なし。
+ *     Ctrl-C で画面を片付けて終わる。
+ *
+ * BGM は単音のジングルベル (1857年、James Lord
+ * Pierpont 作曲、パブリックドメイン。歌詞・編曲・
+ * 録音・訳詞は使わず、旋律を自前で打ち込んだ) を
+ * 整数演算のサイン波 + 2 倍音で生成し、audio syscall
+ * (40〜42) で流す。11025Hz モノラルで、1 コマごとに
+ * そのコマの時間分の PCM を書くので、絵と音が並行して
+ * 進む。Web デモでは仮想オーディオデバイス経由で
+ * ブラウザが再生し、FIFO が満ちると audio_write が
+ * 待って実時間にペーシングされる。実機 K210 では
+ * I2S 経由で鳴り、デバイスの無い QEMU では無音の
+ * ダミーが受ける (doc/wasm-audio-design.md)。
+ * -s 0 (待ちなし) では音も鳴らさない。
  *
  * sl と同じく、絵もコードもここで書いた自作の
  * ジョークコマンド (既存実装は参照していない)。
@@ -33,6 +46,9 @@
 #define SYS_UPTIME 31
 #define SYS_SLEEP_MS 34
 #define SYS_GETPID 83
+#define SYS_AUDIO_OPEN 40
+#define SYS_AUDIO_WRITE 41
+#define SYS_AUDIO_CLOSE 42
 
 #define SIGINT 2
 #define SIG_CAPTURE 2
@@ -189,7 +205,7 @@ static void exit_(long status)
 
 static void usage(int status)
 {
-    out_s("usage: xmas [-c] [-s ms] [-n frames]\n");
+    out_s("usage: xmas [-c] [-q] [-s ms] [-n frames]\n");
     exit_(status);
 }
 
@@ -216,6 +232,10 @@ static int rng_below(int n)
  * ツリーの後ろを通る形になる */
 static char canvas[MAX_ROWS][MAX_COLS];
 static unsigned char canvas_color[MAX_ROWS][MAX_COLS];
+/* 前コマの絵。差分だけを出すために持つ */
+static char prev_canvas[MAX_ROWS][MAX_COLS];
+static unsigned char prev_color[MAX_ROWS][MAX_COLS];
+static int prev_valid;
 static int cols, rows, use_color;
 static int ground_row; /* 地面の行 (その下がメッセージ) */
 static unsigned char pile[MAX_COLS]; /* 積もった雪の量 */
@@ -320,12 +340,18 @@ static void draw_tree(int frame)
     for (i = 0; i < foliage_h; i++) {
         int half = (foliage_h > 1)
             ? i * max_half / (foliage_h - 1) : 0;
+        int twinkle = frame / 5;
+        int hash, hash2;
         y = foliage_top + i;
+        /* 飾り散らしのハッシュは x が 1 増えるごとに
+         * hash は +4 (37 mod 11)、hash2 は +13 (mod 17)
+         * ずつ進む。セルごとの剰余演算を避ける
+         * (Wasm エミュレータ上では割り算が重い) */
+        hash = ((cx - half) * 37 + y * 17) % 11;
+        hash2 = ((cx - half) * 13 + y * 29) % 17;
         for (x = cx - half; x <= cx + half; x++) {
             char c = '*';
             int color = 32;
-            int hash = (x * 37 + y * 17) % 11;
-            int hash2 = (x * 13 + y * 29) % 17;
             if (half > 0 && x == cx - half)
                 c = '/';
             else if (half > 0 && x == cx + half)
@@ -333,13 +359,19 @@ static void draw_tree(int frame)
             else if (hash == 0) {
                 c = 'o';
                 color = ornament_colors
-                    [(x + y + frame / 5) % 4];
+                    [(x + y + twinkle) & 3];
             } else if (hash2 == 0) {
                 c = '+';
                 color = ornament_colors
-                    [(x * 2 + y + frame / 5 + 1) % 4];
+                    [(x * 2 + y + twinkle + 1) & 3];
             }
             canvas_put(x, y, c, color);
+            hash += 4;
+            if (hash >= 11)
+                hash -= 11;
+            hash2 += 13;
+            if (hash2 >= 17)
+                hash2 -= 17;
         }
     }
 
@@ -410,32 +442,310 @@ static void draw_scene(int frame)
     }
 }
 
-/* キャンバスを 1 フレーム分として出す。行末の
- * 空白は省き、色は変わるときだけ切り替える */
+/* キャンバスを 1 フレーム分として出す。初回は全画面、
+ * 2 コマ目からは前コマとの差分だけを出す (雪と飾りの
+ * 瞬きしか動かないので、全画面を毎コマ送るより
+ * 桁違いに軽い。Wasm エミュレータ上では UART への
+ * 1 バイトごとの書き込みが効くため)。
+ * 差分は行ごとに、変わったセルの連続区間へカーソルを
+ * 飛ばして出す。短い不変区間 (4 セル以下) は飛ばす
+ * よりそのまま出した方が短いので区間に含める */
 static void render_frame(void)
 {
     int x, y;
-    for (y = 0; y < rows; y++) {
-        int last = cols - 1;
-        int color = 0;
-        while (last >= 0 && canvas[y][last] == ' ')
-            last--;
-        out_goto(y, 0);
-        for (x = 0; x <= last; x++) {
-            int c = canvas_color[y][x];
-            if (use_color && c != color) {
-                out_s("\x1b[");
-                out_dec(c);
-                out_c('m');
-                color = c;
+    if (!prev_valid) {
+        for (y = 0; y < rows; y++) {
+            int last = cols - 1;
+            int color = 0;
+            while (last >= 0 && canvas[y][last] == ' ')
+                last--;
+            out_goto(y, 0);
+            for (x = 0; x <= last; x++) {
+                int c = canvas_color[y][x];
+                if (use_color && c != color) {
+                    out_s("\x1b[");
+                    out_dec(c);
+                    out_c('m');
+                    color = c;
+                }
+                out_c(canvas[y][x]);
             }
-            out_c(canvas[y][x]);
+            if (use_color && color != 0)
+                out_s("\x1b[0m");
+            out_s("\x1b[K"); /* 行末までの残りを消す */
         }
-        if (use_color && color != 0)
-            out_s("\x1b[0m");
-        out_s("\x1b[K"); /* 行末までの残りを消す */
+    } else {
+        for (y = 0; y < rows; y++) {
+            int color = -1; /* この行でいま出ている色 */
+            x = 0;
+            while (x < cols) {
+                int start, end, gap;
+                /* 変わったセルを探す */
+                while (x < cols &&
+                       canvas[y][x] == prev_canvas[y][x] &&
+                       canvas_color[y][x] == prev_color[y][x])
+                    x++;
+                if (x >= cols)
+                    break;
+                start = x;
+                end = x;
+                gap = 0;
+                /* 区間を伸ばす。不変が 5 セル続いたら切る */
+                for (x = start + 1; x < cols; x++) {
+                    if (canvas[y][x] == prev_canvas[y][x] &&
+                        canvas_color[y][x] ==
+                            prev_color[y][x]) {
+                        if (++gap > 4)
+                            break;
+                    } else {
+                        gap = 0;
+                        end = x;
+                    }
+                }
+                out_goto(y, start);
+                for (x = start; x <= end; x++) {
+                    int c = canvas_color[y][x];
+                    if (use_color && c != color) {
+                        out_s("\x1b[");
+                        out_dec(c);
+                        out_c('m');
+                        color = c;
+                    }
+                    out_c(canvas[y][x]);
+                }
+                x = end + 1;
+            }
+            if (use_color && color > 0)
+                out_s("\x1b[0m");
+        }
     }
+    /* 次コマの差分用に控える */
+    for (y = 0; y < rows; y++)
+        for (x = 0; x < cols; x++) {
+            prev_canvas[y][x] = canvas[y][x];
+            prev_color[y][x] = canvas_color[y][x];
+        }
+    prev_valid = 1;
     out_flush();
+}
+
+
+/* --- BGM: 単音ジングルベル -----------------------------------
+ * 曲はジングルベルのサビ (1857年、James Lord Pierpont
+ * 作曲、パブリックドメイン。歌詞・編曲・録音・訳詞は
+ * 使っていない)。音符は
+ * MIDI 番号と拍数で持ち、1 拍 230ms で全 64 拍 =
+ * 約 14.7 秒。既定の 150 コマ x 100ms = 15 秒に
+ * ちょうど収まる。長く降らせれば曲は繰り返す。
+ * 音色はサイン波に 2 倍音を少し混ぜた単音で、
+ * 簡易エンベロープ (アタック 5ms、リリース 40ms) を
+ * かける。生成は整数演算だけ (karei の FM 描画とは
+ * 桁が違う)。サンプルレートは単音には十分な
+ * 11025Hz に落としてある: Wasm エミュレータ上では
+ * 生成そのものより、カーネルの送出と MMIO 書き込みの
+ * サンプルあたりコストが効くため
+ * (doc/wasm-audio-design.md の実測参照) */
+#define BGM_RATE 11025
+#define BGM_BEAT_MS 230
+#define BGM_AMP 14000
+
+static const short sine_table[256] = {
+    0, 804, 1608, 2410, 3212, 4011, 4808, 5602,
+    6393, 7179, 7962, 8739, 9512, 10278, 11039, 11793,
+    12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530,
+    18204, 18868, 19519, 20159, 20787, 21403, 22005, 22594,
+    23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790,
+    27245, 27683, 28105, 28510, 28898, 29268, 29621, 29956,
+    30273, 30571, 30852, 31113, 31356, 31580, 31785, 31971,
+    32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757,
+    32767, 32757, 32728, 32678, 32609, 32521, 32412, 32285,
+    32137, 31971, 31785, 31580, 31356, 31113, 30852, 30571,
+    30273, 29956, 29621, 29268, 28898, 28510, 28105, 27683,
+    27245, 26790, 26319, 25832, 25329, 24811, 24279, 23731,
+    23170, 22594, 22005, 21403, 20787, 20159, 19519, 18868,
+    18204, 17530, 16846, 16151, 15446, 14732, 14010, 13279,
+    12539, 11793, 11039, 10278, 9512, 8739, 7962, 7179,
+    6393, 5602, 4808, 4011, 3212, 2410, 1608, 804,
+    0, -804, -1608, -2410, -3212, -4011, -4808, -5602,
+    -6393, -7179, -7962, -8739, -9512, -10278, -11039, -11793,
+    -12539, -13279, -14010, -14732, -15446, -16151, -16846, -17530,
+    -18204, -18868, -19519, -20159, -20787, -21403, -22005, -22594,
+    -23170, -23731, -24279, -24811, -25329, -25832, -26319, -26790,
+    -27245, -27683, -28105, -28510, -28898, -29268, -29621, -29956,
+    -30273, -30571, -30852, -31113, -31356, -31580, -31785, -31971,
+    -32137, -32285, -32412, -32521, -32609, -32678, -32728, -32757,
+    -32767, -32757, -32728, -32678, -32609, -32521, -32412, -32285,
+    -32137, -31971, -31785, -31580, -31356, -31113, -30852, -30571,
+    -30273, -29956, -29621, -29268, -28898, -28510, -28105, -27683,
+    -27245, -26790, -26319, -25832, -25329, -24811, -24279, -23731,
+    -23170, -22594, -22005, -21403, -20787, -20159, -19519, -18868,
+    -18204, -17530, -16846, -16151, -15446, -14732, -14010, -13279,
+    -12539, -11793, -11039, -10278, -9512, -8739, -7962, -7179,
+    -6393, -5602, -4808, -4011, -3212, -2410, -1608, -804,
+};
+
+struct bgm_note {
+    unsigned char midi; /* 60=C4 62=D4 64=E4 65=F4 67=G4 */
+    unsigned char beats;
+};
+static const struct bgm_note bgm_melody[] = {
+    { 64, 1 }, { 64, 1 }, { 64, 2 },
+    { 64, 1 }, { 64, 1 }, { 64, 2 },
+    { 64, 1 }, { 67, 1 }, { 60, 1 }, { 62, 1 },
+    { 64, 4 },
+    { 65, 1 }, { 65, 1 }, { 65, 1 }, { 65, 1 },
+    { 65, 1 }, { 64, 1 }, { 64, 1 }, { 64, 1 },
+    { 64, 1 }, { 62, 1 }, { 62, 1 }, { 64, 1 },
+    { 62, 2 }, { 67, 2 },
+    { 64, 1 }, { 64, 1 }, { 64, 2 },
+    { 64, 1 }, { 64, 1 }, { 64, 2 },
+    { 64, 1 }, { 67, 1 }, { 60, 1 }, { 62, 1 },
+    { 64, 4 },
+    { 65, 1 }, { 65, 1 }, { 65, 1 }, { 65, 1 },
+    { 65, 1 }, { 64, 1 }, { 64, 1 }, { 64, 1 },
+    { 67, 1 }, { 67, 1 }, { 65, 1 }, { 62, 1 },
+    { 60, 4 },
+};
+#define BGM_NOTES (int)(sizeof(bgm_melody) / sizeof(bgm_melody[0]))
+
+static int bgm_on;          /* audio_open できたか */
+static int bgm_note_idx;    /* いまの音符 */
+static int bgm_note_pos;    /* 音符内のサンプル位置 */
+static int bgm_note_len;    /* 音符のサンプル数 */
+static unsigned int bgm_phase;     /* 位相 (32bit 固定小数) */
+static unsigned int bgm_phase_inc; /* 1 サンプル分の位相増分 */
+static int bgm_acc;         /* コマ時間→サンプル数の端数 */
+/* エンベロープは「振幅そのもの」を 16bit 固定小数で
+ * 持ち、サンプルごとに増分を足すだけにする。
+ * 割り算は音符の頭で増分を決めるときだけ
+ * (Wasm エミュレータ上ではサンプルごとの割り算が
+ * 実時間予算を圧迫したため) */
+static int bgm_env;         /* いまの振幅 (16bit 固定小数) */
+static int bgm_env_attack;  /* アタック中の 1 サンプル増分 */
+static int bgm_env_decay;   /* 減衰中の 1 サンプル増分 (負) */
+static int bgm_env_release; /* リリース中の増分 (負) */
+#define BGM_ATTACK (BGM_RATE * 5 / 1000)   /* 5ms */
+#define BGM_RELEASE (BGM_RATE * 40 / 1000) /* 40ms */
+
+/* MIDI 番号から周波数 (centi-Hz)。使う音だけ */
+static int bgm_freq_centi(int midi)
+{
+    switch (midi) {
+    case 60: return 26163; /* C4 */
+    case 62: return 29366; /* D4 */
+    case 64: return 32963; /* E4 */
+    case 65: return 34923; /* F4 */
+    case 67: return 39200; /* G4 */
+    default: return 44000;
+    }
+}
+
+static void bgm_note_start(void)
+{
+    const struct bgm_note *n = &bgm_melody[bgm_note_idx];
+    bgm_note_len = n->beats * BGM_BEAT_MS * BGM_RATE / 1000;
+    bgm_note_pos = 0;
+    bgm_phase = 0;
+    bgm_phase_inc = (unsigned int)(
+        (unsigned long long)bgm_freq_centi(n->midi)
+        * 4294967296ULL / (BGM_RATE * 100));
+    /* エンベロープの増分をここで決める。アタックで
+     * BGM_AMP まで立ち上げ、音符全体で 3 割ほど
+     * ゆるやかに減衰し、終わり 40ms で落とす。
+     * 音符の切れ目が聞こえる形にする */
+    bgm_env = 0;
+    bgm_env_attack = (BGM_AMP << 16) / BGM_ATTACK;
+    bgm_env_decay = -((BGM_AMP * 3 / 10) << 16)
+        / bgm_note_len;
+    bgm_env_release = -((BGM_AMP * 4 / 5) << 16)
+        / BGM_RELEASE;
+}
+
+/* 1 コマ分 (delay_ms) の PCM を生成して流す。
+ * 戻り値: 0 = OK、-1 = Ctrl-C で打ち切られた */
+static int bgm_play_frame(int delay_ms)
+{
+    static short pcm[1024];
+    int total, done = 0;
+
+    if (!bgm_on || delay_ms <= 0)
+        return 0;
+    bgm_acc += delay_ms * BGM_RATE;
+    total = bgm_acc / 1000;
+    bgm_acc %= 1000;
+    while (done < total) {
+        int chunk = total - done;
+        int i, off = 0;
+        if (chunk > 1024)
+            chunk = 1024;
+        /* 区間ごとに生成する。区間は「同じ音符・同じ
+         * エンベロープ相」の範囲に切り、状態は
+         * ローカルに持って回す (グローバルへの
+         * 読み書きと割り算をサンプル単位から追い出す) */
+        i = 0;
+        while (i < chunk) {
+            int seg, env_step;
+            unsigned int phase, phase_inc;
+            int env;
+            if (bgm_note_pos >= bgm_note_len) {
+                bgm_note_idx =
+                    (bgm_note_idx + 1) % BGM_NOTES;
+                bgm_note_start();
+            }
+            seg = chunk - i;
+            if (bgm_note_pos < BGM_ATTACK) {
+                env_step = bgm_env_attack;
+                if (seg > BGM_ATTACK - bgm_note_pos)
+                    seg = BGM_ATTACK - bgm_note_pos;
+            } else if (bgm_note_len - bgm_note_pos
+                       <= BGM_RELEASE) {
+                env_step = bgm_env_release;
+            } else {
+                env_step = bgm_env_decay;
+                if (seg > bgm_note_len - BGM_RELEASE
+                          - bgm_note_pos)
+                    seg = bgm_note_len - BGM_RELEASE
+                        - bgm_note_pos;
+            }
+            if (seg > bgm_note_len - bgm_note_pos)
+                seg = bgm_note_len - bgm_note_pos;
+            phase = bgm_phase;
+            phase_inc = bgm_phase_inc;
+            env = bgm_env;
+            bgm_note_pos += seg;
+            while (seg-- > 0) {
+                int s = sine_table[(phase >> 24) & 0xFF];
+                int h = sine_table[(phase >> 23) & 0xFF];
+                int v;
+                phase += phase_inc;
+                env += env_step;
+                if (env < 0)
+                    env = 0;
+                /* 基音 3 : 2 倍音 1。env は振幅そのもの
+                 * (16bit 固定小数) なので、掛けて
+                 * 32768 で割るだけで済む */
+                v = ((s * 3 + h) >> 2) * (env >> 16);
+                pcm[i++] = (short)(v >> 15);
+            }
+            bgm_phase = phase;
+            bgm_env = env;
+        }
+        while (off < chunk) {
+            long w = syscall3(SYS_AUDIO_WRITE,
+                              (long)(pcm + off),
+                              chunk - off, 0);
+            if (w == -4)
+                return -1; /* Ctrl-C */
+            if (w <= 0) {
+                /* 書けない環境では以後無音で続ける */
+                bgm_on = 0;
+                return 0;
+            }
+            off += (int)w;
+        }
+        done += chunk;
+    }
+    return 0;
 }
 
 /* 画面を片付けて終わる (色とカーソルも戻す) */
@@ -450,6 +760,7 @@ void _start(int argc, char **argv, char **envp)
 {
     int delay_ms = 100; /* 雪らしく、既定はゆっくり */
     int frames = 150;   /* 既定の速さで約 15 秒 */
+    int quiet = 0;      /* -q: BGM なし */
     int i, frame;
     const char *term;
     const char *seed_env;
@@ -463,6 +774,8 @@ void _start(int argc, char **argv, char **envp)
         for (j = 1; a[j] != '\0'; j++) {
             if (a[j] == 'c') {
                 use_color = 0;
+            } else if (a[j] == 'q') {
+                quiet = 1;
             } else if (a[j] == 'h') {
                 usage(0);
             } else if (a[j] == 's' || a[j] == 'n') {
@@ -529,18 +842,41 @@ void _start(int argc, char **argv, char **envp)
     /* Ctrl-C は捕捉して、画面を片付けてから終わる */
     syscall3(SYS_SIG_DISPOSITION, SIGINT, SIG_CAPTURE, 0);
 
+    /* BGM を開く。開けなければ (他が使用中など) 無音で
+     * 続ける。-s 0 では音も鳴らさない */
+    bgm_on = 0;
+    if (!quiet && delay_ms > 0 &&
+        syscall3(SYS_AUDIO_OPEN, BGM_RATE, 1, 0) == 0) {
+        bgm_on = 1;
+        bgm_note_idx = 0;
+        bgm_acc = 0;
+        bgm_note_start();
+    }
+
     out_s("\x1b[2J\x1b[?25l"); /* 画面クリア、カーソル隠し */
     out_flush();
 
     for (frame = 0; frame < frames; frame++) {
+        long frame_start = syscall3(SYS_UPTIME, 0, 0, 0);
         draw_scene(frame);
         render_frame();
         flakes_update(frame);
 
+        /* BGM は 1 コマ分を流す。Web デモや実機では
+         * audio_write が再生に合わせて待つので、その
+         * 分だけ後の sleep を短くして絵と音の速さを
+         * 揃える。Ctrl-C では audio_close せずに
+         * 終わる: カーネルの強制後始末がホスト側の
+         * 再生キューも捨てる */
+        if (bgm_play_frame(delay_ms) != 0)
+            cleanup_exit(130); /* Ctrl-C */
+
         if (delay_ms > 0) {
-            long slept = syscall3(SYS_SLEEP_MS, delay_ms,
-                                  0, 0);
-            if (slept == -4)
+            long elapsed = syscall3(SYS_UPTIME, 0, 0, 0)
+                - frame_start;
+            long remain = delay_ms - elapsed;
+            if (remain > 0 &&
+                syscall3(SYS_SLEEP_MS, remain, 0, 0) == -4)
                 cleanup_exit(130); /* Ctrl-C */
         } else if (syscall3(SYS_SIG_DISPOSITION, SIGINT,
                             3, 0) == 1) {
@@ -550,6 +886,9 @@ void _start(int argc, char **argv, char **envp)
         }
     }
 
-    /* 降り終わり: 画面を消してプロンプトへ返す */
+    /* 降り終わり: 音を閉じて (残りは最後まで再生
+     * される) 画面を消してプロンプトへ返す */
+    if (bgm_on)
+        syscall3(SYS_AUDIO_CLOSE, 0, 0, 0);
     cleanup_exit(0);
 }

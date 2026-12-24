@@ -54,7 +54,9 @@
   キーワードと変数名は大文字、INPUT の区切りはセミコロン、
   終了は ESC)。
   右の画面は LCD の絵で、<code>vt both</code> で端末画面、<code>wm</code> でデスクトップが見えます。
-  <code>paint</code> を起動すると、右の画面の上でマウスやタッチで絵が描けます (色は 1〜8 キー、q で終了)。</header>
+  <code>paint</code> を起動すると、右の画面の上でマウスやタッチで絵が描けます (色は 1〜8 キー、q で終了)。
+  <code>xmas</code> で雪の降るクリスマスツリーと単音 BGM が流れます
+  (音はキー入力かクリックの後に有効、<code>xmas -q</code> で無音)。</header>
 <div id="main">
 <div id="terminal"></div>
 <figure id="screen-wrap">
@@ -138,8 +140,9 @@ function sendInput(data) {
 // Safari. One input path for every browser; xterm only
 // renders. IME composition text arrives via compositionend.
 document.getElementById('terminal').addEventListener('click',
-  () => terminal.focus());
+  () => { terminal.focus(); ensureAudio(); });
 document.addEventListener('keydown', e => {
+  ensureAudio();
   if (e.isComposing) return;
   let data = null;
   if (e.ctrlKey && e.key.length === 1) {
@@ -388,6 +391,89 @@ function animationTick() {
 }
 requestAnimationFrame(animationTick);
 
+
+// --- Virtual audio (doc/wasm-audio-design.md) ---
+// The guest writes PCM (signed 16-bit little endian,
+// interleaved) into a FIFO device via the audio syscalls;
+// we take it out between run slices and play it with Web
+// Audio. Taking is the backpressure: we only take while
+// the scheduled queue is under about a second, so a full
+// FIFO makes the guest's audio_write wait and paces it to
+// real time. AudioBufferSourceNode chaining with an
+// accumulated nextStartTime is enough for demo playback
+// (no AudioWorklet; keyboard latency is not the goal).
+// The AudioContext starts suspended until a user gesture,
+// so keydown/click handlers call ensureAudio(); typing
+// the command itself is the unlock.
+let audioCtx = null;
+let audioGain = null;
+let audioNextStart = 0;
+let audioSources = [];
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    audioGain = audioCtx.createGain();
+    audioGain.gain.value = 0.6;
+    audioGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+}
+
+function stopQueuedAudio() {
+  for (const src of audioSources) {
+    try { src.stop(); } catch (e) { /* already ended */ }
+  }
+  audioSources = [];
+  audioNextStart = 0;
+}
+
+function pollAudio() {
+  if (typeof riscv.audio_take_pcm !== 'function') return;
+  // Forced stop (Ctrl-C in the guest): drop everything
+  // already scheduled, not just the FIFO remainder.
+  if (riscv.audio_take_flush()) stopQueuedAudio();
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const rate = riscv.audio_rate();
+  const channels = riscv.audio_channels();
+  if (!rate || (channels !== 1 && channels !== 2)) return;
+  const frameBytes = channels * 2;
+  const ahead = audioNextStart - audioCtx.currentTime;
+  if (ahead > 1.0) return; // queue full: leave PCM in FIFO
+  let maxBytes = Math.floor(
+    Math.max(0.25, 1.25 - ahead) * rate) * frameBytes;
+  maxBytes -= maxBytes % frameBytes;
+  const pcm = riscv.audio_take_pcm(maxBytes);
+  const frames = Math.floor(pcm.length / frameBytes);
+  if (frames === 0) return;
+  const buffer = audioCtx.createBuffer(channels, frames, rate);
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.length);
+  for (let ch = 0; ch < channels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < frames; i++) {
+      data[i] = view.getInt16((i * channels + ch) * 2, true) / 32768;
+    }
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  src.connect(audioGain);
+  // Start a little in the future when (re)buffering so a
+  // slow emulator slice does not immediately underrun;
+  // pitch is never bent to catch up.
+  const startAt = Math.max(audioNextStart,
+                           audioCtx.currentTime + 0.08);
+  src.start(startAt);
+  audioNextStart = startAt + frames / rate;
+  audioSources.push(src);
+  src.onended = () => {
+    audioSources = audioSources.filter(s => s !== src);
+  };
+}
+
 // Run the emulator in time slices so the page stays responsive.
 function runSlice() {
   const start = performance.now();
@@ -395,6 +481,7 @@ function runSlice() {
     riscv.run_cycles(200000);
     drainOutput();
     pollBridge();
+    pollAudio();
   }
   setTimeout(runSlice, 0);
 }

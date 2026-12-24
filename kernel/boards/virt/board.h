@@ -49,6 +49,15 @@
  * 表示デバイスは有り得る、という区別)。 */
 #define BOARD_FEATURE_HOST_DISPLAY 1
 
+/* 仮想オーディオ (doc/wasm-audio-design.md) のプローブを
+ * するか。virt の未割り当て帯 0x1000a000 に置く約束で、
+ * 本物の QEMU では不在 (プローブ読みが access fault で
+ * 従来のダミー挙動に落ちる)、Wasm デモのエミュレータ
+ * では在る。判定は host_audio.c。BOARD_FEATURE_AUDIO
+ * とは独立 (virt に実デバイスは無いが、ホスト側の
+ * 再生デバイスは有り得る、という区別)。 */
+#define BOARD_FEATURE_HOST_AUDIO 1
+
 /* vm.c の TLB フラッシュ: 現行仕様の sfence.vma */
 #define BOARD_SFENCE_VMA() __asm__ volatile("sfence.vma zero, zero")
 

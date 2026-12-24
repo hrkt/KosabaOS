@@ -4322,9 +4322,11 @@ report "CH readv / writev" $rc
 
 echo "== scenario CI: xmas (snow on a Christmas tree) =="
 # ジョークコマンド xmas。小さい画面で色なし・待ちなしの
-# 3 コマが描けてプロンプトへ戻ること、man xmas が
-# 引けること、不正な値で usage になること、降っている
-# 途中で Ctrl-C で止まれることを見る
+# 3 コマが描けてプロンプトへ戻ること、BGM ありでも
+# デバイス不在の QEMU では無音ダミーで完走して
+# audio close の帳簿が残ること、-q で無音になること、
+# man xmas が引けること、不正な値で usage になること、
+# 降っている途中で Ctrl-C で止まれることを見る
 rc=0
 if ! python3 "$REPO/tools/image/make_rootfs.py" > test-ci-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-ci-rootfs.log)"
@@ -4338,6 +4340,18 @@ wait Merry Christmas!
 wait nish>
 send niecho ci-after-xmas\n
 wait ci-after-xmas
+wait nish>
+send COLUMNS=30 LINES=12 xmas -c -n 3 -s 10\n
+wait Merry Christmas!
+wait nish>
+send dmesg\n
+wait audio: close rate=11025
+wait nish>
+send COLUMNS=30 LINES=12 xmas -q -c -n 2 -s 10\n
+wait Merry Christmas!
+wait nish>
+send niecho ci-after-quiet\n
+wait ci-after-quiet
 wait nish>
 send man xmas\n
 wait xmas - 
@@ -4362,6 +4376,10 @@ out=$(strip_ticks < test-ci1.log)
 check_order "$out" \
     "Merry Christmas!" \
     "ci-after-xmas" \
+    "Merry Christmas!" \
+    "audio: close rate=11025" \
+    "Merry Christmas!" \
+    "ci-after-quiet" \
     "xmas - " \
     "usage: xmas" \
     "usage: xmas" \

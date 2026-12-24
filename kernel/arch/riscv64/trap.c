@@ -37,6 +37,7 @@
 #include "smp.h"     /* hart1 再生係との受け渡し (SMP 段2) */
 #include "bridge.h"  /* ホストブリッジ (syscall 59、Wasm デモ連携) */
 #include "display.h" /* 仮想ディスプレイ (fb_flush の送出先、Wasm デモ連携) */
+#include "host_audio.h" /* 仮想オーディオ (audio syscall の送出先、Wasm デモ連携) */
 #include "version.h" /* カーネルのバージョン文字列 (syscall 35) */
 #if BOARD_FEATURE_LCD
 #include "lcd.h"     /* fb_flush (71) の矩形送出先 (WM 段2) */
@@ -2758,7 +2759,10 @@ static int do_kill_pid(uint64_t *frame)
  * 流れは 1 本だけ。
  *
  * 実体はボードで違う (doc/audio-driver-design.md):
- *   - virt: ダミー。audio_write は待たずに全部受け付ける
+ *   - virt: 仮想オーディオデバイスが居れば (Wasm デモ)
+ *     PCM FIFO へ送り、満杯ではホストの再生に合わせて
+ *     待つ (doc/wasm-audio-design.md)。居なければ
+ *     (本物の QEMU) ダミーで、待たずに全部受け付ける
  *   - K210: kernel/boards/k210/i2s.c の I2S ドライバが実デバイス
  *     へ送る (再生のペーシングで待つ)
  * どちらのボードでも、受けたバイト列の FNV-1a 64bit
@@ -2773,6 +2777,8 @@ static int do_kill_pid(uint64_t *frame)
 #define FNV1A64_PRIME 1099511628211ULL         /* 0x100000001b3 */
 
 static int audio_open_flag;      /* 1 = 開いている */
+static int audio_host_flag;      /* 1 = 仮想オーディオへ送る
+                                  * ストリーム (virt + デモ) */
 static int audio_owner_level = -1;  /* 開いた段 (終了時の
                                      * 強制後始末用。-1 = なし) */
 static uint64_t audio_rate;      /* audio_open の a0 の保持 */
@@ -3434,6 +3440,13 @@ static void audio_force_close_level(int level)
 #if BOARD_FEATURE_AUDIO
     board_audio_close();
 #endif
+    if (audio_host_flag) {
+        /* 強制終了ではホスト側に積まれた再生分も捨てる
+         * (Ctrl-C で音も止める)。通常 close の
+         * 流し切りとは分ける */
+        host_audio_flush();
+        audio_host_flag = 0;
+    }
     kputs("audio: close interrupted rate=");
     kput_dec(audio_rate);
     kputs(" channels=");
@@ -5696,6 +5709,20 @@ static int do_syscall(uint64_t *frame)
             break;
         }
 #endif
+        audio_host_flag = 0;
+#if !BOARD_FEATURE_AUDIO
+        /* 仮想オーディオが居る virt (Wasm デモ) では
+         * そちらへ送る。居なければダミーのまま。
+         * 対応できないレートは open を失敗させる */
+        if (host_audio_present()) {
+            if (host_audio_open(frame[FRAME_A0],
+                                channels) != 0) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            audio_host_flag = 1;
+        }
+#endif
         audio_open_flag = 1;
         audio_owner_level = cur_level();
         audio_rate = frame[FRAME_A0];
@@ -5760,6 +5787,7 @@ static int do_syscall(uint64_t *frame)
         uint64_t nbytes;
         unsigned char buf[256];
         uint64_t done = 0;
+        int interrupted = 0;
         if (!audio_open_flag || nsamples > (uint64_t)-1 / 2) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -5793,9 +5821,64 @@ static int do_syscall(uint64_t *frame)
                 done = (uint64_t)-1;
                 break;
             }
+            if (audio_host_flag) {
+                /* 仮想オーディオの FIFO に塊が入る空きを
+                 * 待つ。これがホスト再生へのペーシングに
+                 * なる。待ちの間は他の周期仕事を回し、
+                 * Ctrl-C は捕捉なら部分受け付け (または
+                 * 0 件なら -4) で、既定なら通常の終了
+                 * 経路で受ける。塊は空きができてから
+                 * 一気に送るので、途中で止まっても
+                 * FNV と受け付け数がずれない */
+                while (host_audio_free() < chunk) {
+                    if (signal_poll_input(frame)) {
+                        return 1; /* 走者切り替え済み */
+                    }
+                    if (sig_take_pending_cur()) {
+                        interrupted = 1;
+                        break;
+                    }
+                    trap_poll_priority();
+                    sched_poll();
+                }
+                if (interrupted) {
+                    break;
+                }
+            }
             for (i = 0; i < chunk; i++) {
                 audio_fnv ^= buf[i];
                 audio_fnv *= FNV1A64_PRIME;
+            }
+            if (audio_host_flag) {
+                /* 音量シフトは K210 の詰め替えと同じく
+                 * 送出側でかける (FNV は元の列で数える) */
+                int mute = (audio_vol_shift == AUDIO_VOL_MUTE);
+                for (i = 0; i + 4 <= chunk; i += 4) {
+                    int16_t v0 = (int16_t)(
+                        (uint16_t)buf[i] |
+                        ((uint16_t)buf[i + 1] << 8));
+                    int16_t v1 = (int16_t)(
+                        (uint16_t)buf[i + 2] |
+                        ((uint16_t)buf[i + 3] << 8));
+                    v0 = mute ? 0
+                              : (int16_t)(v0 >> audio_vol_shift);
+                    v1 = mute ? 0
+                              : (int16_t)(v1 >> audio_vol_shift);
+                    host_audio_push_word(
+                        (uint32_t)(uint16_t)v0 |
+                        ((uint32_t)(uint16_t)v1 << 16));
+                }
+                for (; i < chunk; i += 2) {
+                    int16_t v = (int16_t)(
+                        (uint16_t)buf[i] |
+                        ((uint16_t)buf[i + 1] << 8));
+                    v = mute ? 0
+                             : (int16_t)(v >> audio_vol_shift);
+                    host_audio_push(
+                        (unsigned char)(v & 0xFF));
+                    host_audio_push(
+                        (unsigned char)((v >> 8) & 0xFF));
+                }
             }
 #if BOARD_FEATURE_AUDIO
             /* 同じ塊をリングへ入れる。供給は汲み手 (DMA
@@ -5816,8 +5899,13 @@ static int do_syscall(uint64_t *frame)
         }
 #endif
         if (done != (uint64_t)-1) {
-            audio_samples += nsamples;
-            frame[FRAME_A0] = nsamples;
+            /* 部分受け付け (シグナル打ち切り) では
+             * 受け付けた分だけを数えて返す。呼び出し側が
+             * 残りを再送する契約 (doc/syscalls.md 41)。
+             * 1 件も受け付けていない打ち切りは -4 */
+            audio_samples += done / 2;
+            frame[FRAME_A0] = (interrupted && done == 0)
+                ? (uint64_t)SIG_EINTR : done / 2;
         }
         break;
     }
@@ -5896,6 +5984,12 @@ static int do_syscall(uint64_t *frame)
 #if BOARD_FEATURE_AUDIO
         board_audio_close();  /* ドライバ側の要約行を先に出す */
 #endif
+        if (audio_host_flag) {
+            /* 通常終了は停止だけ。FIFO の残りはホストが
+             * 最後まで再生する */
+            host_audio_close();
+            audio_host_flag = 0;
+        }
         kputs("audio: close rate=");
         kput_dec(audio_rate);
         kputs(" channels=");
@@ -6322,7 +6416,8 @@ void trap_handler(uint64_t *frame, int from_user)
      * 命令長は先頭半ワードの下位 2 ビットで分かる
      * (11 でなければ圧縮命令で 2 バイト) */
     if (!from_user && (bridge_probe_fault(code, r_stval()) ||
-                       display_probe_fault(code, r_stval()))) {
+                       display_probe_fault(code, r_stval()) ||
+                       host_audio_probe_fault(code, r_stval()))) {
         uint64_t sepc = r_sepc();
         uint16_t insn = *(volatile uint16_t *)sepc;
         w_sepc(sepc + ((insn & 3) != 3 ? 2 : 4));
