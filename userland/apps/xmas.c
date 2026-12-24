@@ -540,9 +540,14 @@ static void render_frame(void)
  * 曲はジングルベルのサビ (1857年、James Lord Pierpont
  * 作曲、パブリックドメイン。歌詞・編曲・録音・訳詞は
  * 使っていない)。音符は
- * MIDI 番号と拍数で持ち、1 拍 230ms で全 64 拍 =
- * 約 14.7 秒。既定の 60 コマ x 250ms = 15 秒に
- * ちょうど収まる。長く降らせれば曲は繰り返す。
+ * MIDI 番号と拍数で持ち、1 拍 1875 サンプル
+ * (8000Hz で 234.375ms) で全 64 拍 = 120000
+ * サンプル = ちょうど 15 秒。既定の 60 コマ x
+ * 250ms = 15 秒とぴったり合うので、既定では曲の
+ * 最後の音 (ド) で終わる。1 拍 230ms だった頃は
+ * 曲が 280ms 短く、終わり際に頭へ戻って最初の
+ * 「ミミ」が余計に鳴っていた (2026-12-25)。
+ * 長く降らせれば曲は繰り返す。
  * 音色は 2 オペレータ FM の鈴っぽい単音で、
  * 簡易エンベロープ (アタック 3ms、リリース 50ms) を
  * かける。変調器は搬送波の 3.01 倍の周波数で、
@@ -554,7 +559,7 @@ static void render_frame(void)
  * 送出と MMIO 書き込みのサンプルあたりコストが
  * 効くため (doc/wasm-audio-design.md の実測参照) */
 #define BGM_RATE 8000
-#define BGM_BEAT_MS 230
+#define BGM_BEAT_SAMPLES 1875 /* 64 拍でちょうど 15 秒 */
 #define BGM_AMP 15000
 
 static const short sine_table[256] = {
@@ -654,7 +659,7 @@ static int bgm_freq_centi(int midi)
 static void bgm_note_start(void)
 {
     const struct bgm_note *n = &bgm_melody[bgm_note_idx];
-    bgm_note_len = n->beats * BGM_BEAT_MS * BGM_RATE / 1000;
+    bgm_note_len = n->beats * BGM_BEAT_SAMPLES;
     bgm_note_pos = 0;
     bgm_phase = 0;
     bgm_phase_inc = (unsigned int)(
