@@ -54,6 +54,12 @@
 
 ### 変更
 
+- 同梱する IwaC を BDB 段3
+  (匿名 enum の typedef、
+  `typedef enum { ... } 名前;` と
+  タグ付きの形を受ける。
+  IwaC main `14cb7b0`) へ追随した。
+  libc は 0.18.0 のまま
 - 同梱する IwaC を BDB 段2
   (typedef の再定義を名目上の型で判定し、
   同じ型への再 typedef を通す形。C17 6.7.3、
