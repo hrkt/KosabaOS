@@ -30,6 +30,7 @@
 #define REG_CHANNELS 0x09
 #define REG_DATA     0x0c
 #define REG_FREE     0x10
+#define REG_PLAYED   0x14
 
 #define CONTROL_CLEAR 0x01
 #define CONTROL_START 0x02
@@ -117,6 +118,14 @@ uint64_t host_audio_free(void)
         | ((uint64_t)audio_regs[REG_FREE + 2] << 16);
 }
 
+uint64_t host_audio_played(void)
+{
+    return (uint64_t)audio_regs[REG_PLAYED]
+        | ((uint64_t)audio_regs[REG_PLAYED + 1] << 8)
+        | ((uint64_t)audio_regs[REG_PLAYED + 2] << 16)
+        | ((uint64_t)audio_regs[REG_PLAYED + 3] << 24);
+}
+
 void host_audio_push(unsigned char c)
 {
     audio_regs[REG_DATA] = c;
@@ -171,6 +180,11 @@ int host_audio_open(uint64_t rate, uint64_t channels)
 }
 
 uint64_t host_audio_free(void)
+{
+    return 0;
+}
+
+uint64_t host_audio_played(void)
 {
     return 0;
 }

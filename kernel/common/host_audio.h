@@ -27,6 +27,14 @@
  *                   ワード書きで 4 バイト (2 サンプル)
  *                   を順に積める
  *   +0x10 FREE0..2  FIFO 空きバイト数 (24bit LE)
+ *   +0x14 PLAYED0..3 ホストが実際に再生したフレーム数
+ *                   (32bit LE、読み専用。ホストが Web
+ *                   Audio の進行に合わせて書き戻す。
+ *                   音声時計 syscall 53 の材料)
+ *   +0x18 GEN0..3   ストリーム世代 (32bit LE、読み専用。
+ *                   開始のたびに増え、ホストが新しい
+ *                   ストリームに気づいて再生済み数の
+ *                   数え直しをするための合図)
  *
  * PCM は符号付き 16bit LE インターリーブのまま運び、
  * Float32 変換と再生はホスト側 (Web Audio) が担う。
@@ -47,6 +55,10 @@ int host_audio_open(uint64_t rate, uint64_t channels);
 /* FIFO の空きバイト数 */
 uint64_t host_audio_free(void);
 
+/* ホストが実際に再生したフレーム数 (このストリーム分)。
+ * ホストが書き戻していない間は 0 */
+uint64_t host_audio_played(void);
+
 /* PCM を FIFO へ。空き確認は呼び出し側
  * (満杯なら捨てられるだけなので、待つ判断は上位)。
  * push_word は 2 サンプル分を 1 回のワード書きで積む
@@ -55,7 +67,9 @@ void host_audio_push(unsigned char c);
 void host_audio_push_word(uint32_t w);
 
 /* 通常終了: 停止だけして FIFO の残りはホストに
- * 最後まで再生させる */
+ * 最後まで再生させる。流し切りの待ちは呼び出し側
+ * (trap.c の audio_close) が host_audio_played() を
+ * 見て行う */
 void host_audio_close(void);
 
 /* 強制終了: FIFO を捨て、ホスト側に積まれた再生分も

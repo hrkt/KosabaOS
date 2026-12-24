@@ -69,10 +69,10 @@ index fd9b8ae..fd62283 100644
  	
 diff --git a/src/device/audio.rs b/src/device/audio.rs
 new file mode 100644
-index 0000000..0b36313
+index 0000000..dae11e6
 --- /dev/null
 +++ b/src/device/audio.rs
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,200 @@
 +// KosabaOS fork: virtual audio device (not in upstream
 +// riscv-rust).
 +//
@@ -103,6 +103,19 @@ index 0000000..0b36313
 +//                   store instruction
 +//   +0x10 FREE0..2  read-only FIFO free bytes,
 +//                   little endian 24-bit
++//   +0x14 PLAYED0..3 read-only frames the host has
++//                   actually played in this stream,
++//                   little endian 32-bit. The host writes
++//                   it back through `set_played()` as its
++//                   Web Audio queue advances, so the guest
++//                   can tell how much sound is still
++//                   queued ahead of the speaker and keep
++//                   its picture up until the sound ends
++//                   (audio clock, KosabaOS syscall 53)
++//   +0x18 GEN0..3   read-only stream generation, little
++//                   endian 32-bit. Increments on every
++//                   START so the host can notice a new
++//                   stream and reset its played counter
 +//
 +// The FIFO holds 64KiB of PCM (about 1.5s of 22050Hz mono,
 +// 0.74s of 44100Hz stereo). The guest kernel waits for
@@ -132,7 +145,9 @@ index 0000000..0b36313
 +	rate: u32,
 +	channels: u8,
 +	active: bool,
-+	flush_pending: bool
++	flush_pending: bool,
++	played: u32,
++	generation: u32
 +}
 +
 +impl Audio {
@@ -142,7 +157,9 @@ index 0000000..0b36313
 +			rate: 0,
 +			channels: 1,
 +			active: false,
-+			flush_pending: false
++			flush_pending: false,
++			played: 0,
++			generation: 0
 +		}
 +	}
 +
@@ -171,6 +188,12 @@ index 0000000..0b36313
 +				let free = (FIFO_CAPACITY - self.fifo.len()) as u32;
 +				((free >> ((address - BASE - 0x10) * 8)) & 0xff) as u8
 +			},
++			0x14..=0x17 => {
++				((self.played >> ((address - BASE - 0x14) * 8)) & 0xff) as u8
++			},
++			0x18..=0x1b => {
++				((self.generation >> ((address - BASE - 0x18) * 8)) & 0xff) as u8
++			},
 +			_ => 0
 +		}
 +	}
@@ -181,14 +204,17 @@ index 0000000..0b36313
 +			0x05 => {
 +				if (value & CONTROL_CLEAR) != 0 {
 +					self.fifo.clear();
++					self.played = 0;
 +				}
 +				if (value & CONTROL_FLUSH) != 0 {
 +					self.fifo.clear();
 +					self.active = false;
 +					self.flush_pending = true;
++					self.played = 0;
 +				}
 +				if (value & CONTROL_START) != 0 {
 +					self.active = true;
++					self.generation = self.generation.wrapping_add(1);
 +				}
 +				if (value & CONTROL_STOP) != 0 {
 +					self.active = false;
@@ -226,6 +252,17 @@ index 0000000..0b36313
 +	/// Host side: channel count of the current/last stream.
 +	pub fn channels(&self) -> u8 {
 +		self.channels
++	}
++
++	/// Host side: reports how many frames of this stream
++	/// have actually been played (audio clock write-back).
++	pub fn set_played(&mut self, frames: u32) {
++		self.played = frames;
++	}
++
++	/// Host side: stream generation (increments on START).
++	pub fn generation(&self) -> u32 {
++		self.generation
 +	}
 +
 +	/// Host side: whether the guest asked to drop queued
@@ -624,10 +661,10 @@ index a78480b..5981644 100644
  			0x1000100c => 0x51,
  			0x1000100d => 0x45,
 diff --git a/src/lib.rs b/src/lib.rs
-index 8c2d644..7c4e69d 100644
+index 8c2d644..2246079 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -296,6 +296,59 @@ impl Emulator {
+@@ -296,6 +296,71 @@ impl Emulator {
  		self.cpu.get_mut_terminal()
  	}
  
@@ -682,6 +719,18 @@ index 8c2d644..7c4e69d 100644
 +	/// playback (forced stop). Consumes the request.
 +	pub fn audio_take_flush(&mut self) -> bool {
 +		self.cpu.get_mut_mmu().get_mut_audio().take_flush()
++	}
++
++	/// KosabaOS fork: reports frames actually played in
++	/// the current audio stream (audio clock write-back).
++	pub fn audio_set_played(&mut self, frames: u32) {
++		self.cpu.get_mut_mmu().get_mut_audio().set_played(frames)
++	}
++
++	/// KosabaOS fork: audio stream generation (increments
++	/// on every guest audio_open).
++	pub fn audio_generation(&mut self) -> u32 {
++		self.cpu.get_mut_mmu().get_mut_audio().generation()
 +	}
 +
  	/// Returns immutable reference to `Cpu`.
@@ -823,10 +872,10 @@ index 98c1182..eb435e9 100644
  
  [lib]
 diff --git a/wasm/src/lib.rs b/wasm/src/lib.rs
-index 9a81d1f..d21142b 100644
+index 9a81d1f..c7e9345 100644
 --- a/wasm/src/lib.rs
 +++ b/wasm/src/lib.rs
-@@ -247,6 +247,68 @@ impl WasmRiscv {
+@@ -247,6 +247,79 @@ impl WasmRiscv {
  		self.emulator.get_mut_terminal().put_input(data);
  	}
  
@@ -890,6 +939,17 @@ index 9a81d1f..d21142b 100644
 +	/// playback (forced stop). Consumes the request.
 +	pub fn audio_take_flush(&mut self) -> bool {
 +		self.emulator.audio_take_flush()
++	}
++
++	/// KosabaOS fork: reports frames actually played in
++	/// the current audio stream (audio clock write-back).
++	pub fn audio_set_played(&mut self, frames: u32) {
++		self.emulator.audio_set_played(frames)
++	}
++
++	/// KosabaOS fork: audio stream generation.
++	pub fn audio_generation(&mut self) -> u32 {
++		self.emulator.audio_generation()
 +	}
 +
  	/// Enables or disables page cache optimization.
