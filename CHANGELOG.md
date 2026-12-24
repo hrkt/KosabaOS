@@ -54,6 +54,11 @@
 
 ### 変更
 
+- 同梱する IwaC を BDB 段2
+  (typedef の再定義を名目上の型で判定し、
+  同じ型への再 typedef を通す形。C17 6.7.3、
+  IwaC main `133038a`) へ追随した。
+  libc は 0.18.0 のまま
 - 同梱する IwaC を readv/writev の
   syscall 差し替え (libc の readv / writev が
   syscall 68 / 69 を 1 回呼ぶ形になり、
