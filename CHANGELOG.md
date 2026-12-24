@@ -91,6 +91,12 @@
 
 ### 変更
 
+- 同梱する IwaC を BDB 段5
+  (前方構造体 typedef、未完成タグの登録と
+  後からの完成。C17 6.7.2.3。UINT_MAX の
+  0xffffffffU への修正も含む。
+  IwaC main `092406a`) へ追随した。
+  libc は 0.19.0 のまま
 - 同梱する IwaC を chmod 束移植
   (OpenBSD chmod / basename / dirname / yes / pwd、
   libc に libgen.h と basename / dirname、
