@@ -263,6 +263,12 @@ sl_prog_start:
     .incbin "sl.elf"
 sl_prog_end:
 
+    .globl xmas_prog_start
+    .globl xmas_prog_end
+xmas_prog_start:
+    .incbin "xmas.elf"
+xmas_prog_end:
+
     .globl copy_prog_start
     .globl copy_prog_end
 copy_prog_start:

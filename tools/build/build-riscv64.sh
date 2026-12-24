@@ -124,6 +124,9 @@ echo "build: BOARD=$BOARD"
 # sl は ls と打ち間違えた人のための蒸気機関車 (ジョーク。
 # CSI 最小セットの利用者でもある)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sl.elf "$REPO/userland/apps/sl.c"
+# xmas はクリスマスツリーに雪が降るジョークコマンド
+# (sl と同じく CSI 最小セット + 任意の ANSI カラー)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o xmas.elf "$REPO/userland/apps/xmas.c"
 # copy は SD exec の実機確認用 (ELF を /mnt/sd へ運ぶ道具)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o copy.elf "$REPO/userland/apps/copy.c"
 # gdemo / gjob は画面表示 (描画 syscall と窓) の検証用

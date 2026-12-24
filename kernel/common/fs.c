@@ -135,6 +135,8 @@ extern unsigned char top_prog_start[];
 extern unsigned char top_prog_end[];
 extern unsigned char sl_prog_start[];
 extern unsigned char sl_prog_end[];
+extern unsigned char xmas_prog_start[];
+extern unsigned char xmas_prog_end[];
 extern unsigned char copy_prog_start[];
 extern unsigned char copy_prog_end[];
 extern unsigned char gdemo_prog_start[];
@@ -787,6 +789,8 @@ void fs_init(void)
      * 大文字 LS でも登録する (RAM FS の枠を 1 つ使う) */
     fs_add("bin/LS", sl_prog_start,
            (uint64_t)(sl_prog_end - sl_prog_start), FS_MODE_EXEC);
+    fs_add("bin/xmas", xmas_prog_start,
+           (uint64_t)(xmas_prog_end - xmas_prog_start), FS_MODE_EXEC);
     fs_add("bin/copy", copy_prog_start,
            (uint64_t)(copy_prog_end - copy_prog_start), FS_MODE_EXEC);
     fs_add("test/gdemo", gdemo_prog_start,

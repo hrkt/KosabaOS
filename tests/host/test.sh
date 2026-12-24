@@ -4320,6 +4320,57 @@ check_order "$out" \
     "[kernel] back from user program" || rc=1
 report "CH readv / writev" $rc
 
+echo "== scenario CI: xmas (snow on a Christmas tree) =="
+# ジョークコマンド xmas。小さい画面で色なし・待ちなしの
+# 3 コマが描けてプロンプトへ戻ること、man xmas が
+# 引けること、不正な値で usage になること、降っている
+# 途中で Ctrl-C で止まれることを見る
+rc=0
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-ci-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-ci-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-ci1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'CI_EOF'
+wait nish>
+send COLUMNS=30 LINES=12 XMAS_SEED=42 xmas -c -n 3 -s 0\n
+wait Merry Christmas!
+wait nish>
+send niecho ci-after-xmas\n
+wait ci-after-xmas
+wait nish>
+send man xmas\n
+wait xmas - 
+wait nish>
+send xmas -n abc\n
+wait usage: xmas
+wait nish>
+send xmas -x\n
+wait usage: xmas
+wait nish>
+send COLUMNS=30 LINES=12 xmas -s 50 -n 1000\n
+sleep 1
+send \003
+wait nish>
+send niecho ci-done\n
+wait ci-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+CI_EOF
+out=$(strip_ticks < test-ci1.log)
+check_order "$out" \
+    "Merry Christmas!" \
+    "ci-after-xmas" \
+    "xmas - " \
+    "usage: xmas" \
+    "usage: xmas" \
+    "Merry Christmas!" \
+    "ci-done" \
+    "[kernel] back from user program" || rc=1
+fi
+report "CI xmas" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
