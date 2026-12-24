@@ -66,7 +66,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-894602f1f6ec9858bc57326eb51f6551d54e56a6}
+IWAC_REV=${IWAC_REV:-1110e02f36dc90e13cf9dac9ebab5ecd66609581}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
