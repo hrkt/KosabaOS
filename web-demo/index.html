@@ -425,6 +425,17 @@ let audioPending = [];      // PCM chunks not yet scheduled
 let audioPendingSec = 0;    // their total duration
 let audioPendingSince = 0;  // wall time of last chunk
 let audioNeedSec = 2.0;     // prebuffer target
+// Audio clock write-back: the guest can ask how much of
+// the stream has actually played (syscall 53) and keep
+// its picture up until the sound ends. Without it the
+// queued seconds (prebuffer + scheduled + FIFO) made
+// the picture finish well before the sound (xmas,
+// 2026-12-25: about 5.6s early). Segments remember when
+// each scheduled chunk starts/ends on the AudioContext
+// clock and its cumulative frame count.
+let audioGeneration = -1;   // guest stream generation
+let audioSegs = [];         // {start, end, cumEnd} seconds/frames
+let audioCumFrames = 0;     // frames scheduled this stream
 
 function ensureAudio() {
   if (!audioCtx) {
@@ -449,6 +460,8 @@ function stopQueuedAudio() {
   audioPending = [];
   audioPendingSec = 0;
   audioNeedSec = 2.0;
+  audioSegs = [];
+  audioCumFrames = 0;
 }
 
 function schedulePcm(pcm, rate, channels, fadeIn) {
@@ -465,6 +478,13 @@ function schedulePcm(pcm, rate, channels, fadeIn) {
   }
   const src = audioCtx.createBufferSource();
   src.buffer = buffer;
+  const segStart = fadeIn
+    ? Math.max(audioNextStart, audioCtx.currentTime + 0.05)
+    : audioNextStart;
+  audioCumFrames += frames;
+  audioSegs.push({ start: segStart,
+                   end: segStart + frames / rate,
+                   cumEnd: audioCumFrames });
   if (fadeIn) {
     // Segment head: 10ms fade-in so a mid-waveform start
     // does not click.
@@ -488,11 +508,44 @@ function schedulePcm(pcm, rate, channels, fadeIn) {
   };
 }
 
+function reportPlayed() {
+  if (typeof riscv.audio_set_played !== 'function') return;
+  if (!audioCtx) return;
+  const rate = riscv.audio_rate();
+  if (!rate) return;
+  const now = audioCtx.currentTime;
+  while (audioSegs.length > 1 && audioSegs[0].end <= now)
+    audioSegs.shift();
+  let played = 0;
+  const seg = audioSegs[0];
+  if (seg) {
+    if (now >= seg.end) played = seg.cumEnd;
+    else if (now > seg.start)
+      played = seg.cumEnd - (seg.end - now) * rate;
+    else played = seg.cumEnd - (seg.end - seg.start) * rate;
+  }
+  riscv.audio_set_played(Math.max(0, Math.floor(played)));
+}
+
 function pollAudio() {
   if (typeof riscv.audio_take_pcm !== 'function') return;
+  // New guest stream: reset counters so the played count
+  // is per-stream (the device generation increments on
+  // every audio_open). Any tail of the previous stream
+  // is dropped: the guest opened a new one over it.
+  if (typeof riscv.audio_generation === 'function') {
+    const gen = riscv.audio_generation();
+    if (gen !== audioGeneration) {
+      audioGeneration = gen;
+      stopQueuedAudio();
+      if (typeof riscv.audio_set_played === 'function')
+        riscv.audio_set_played(0);
+    }
+  }
   // Forced stop (Ctrl-C in the guest): drop everything
   // already scheduled, not just the FIFO remainder.
   if (riscv.audio_take_flush()) stopQueuedAudio();
+  reportPlayed();
   if (!audioCtx || audioCtx.state !== 'running') return;
   const rate = riscv.audio_rate();
   const channels = riscv.audio_channels();

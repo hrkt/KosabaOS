@@ -23,6 +23,9 @@
  * doc/wasm-audio-design.md)。デバイスの無い QEMU では
  * 無音のダミーが即座に受けるので、絵は速く進む。
  * -s 0 (待ちなし) では音も鳴らさない。
+ * 終わりは音声時計 (syscall 53) でまだ鳴っていない
+ * 分を見ながら雪を降らせ続け、画面と音の終わりを
+ * 合わせる (ホスト側キューに溜まった分だけ長く降る)。
  *
  * sl と同じく、絵もコードもここで書いた自作の
  * ジョークコマンド (既存実装は参照していない)。
@@ -53,6 +56,7 @@
 #define SYS_AUDIO_OPEN 40
 #define SYS_AUDIO_WRITE 41
 #define SYS_AUDIO_CLOSE 42
+#define SYS_AUDIO_CLOCK 53
 
 #define SIGINT 2
 #define SIG_CAPTURE 2
@@ -930,9 +934,43 @@ void _start(int argc, char **argv, char **envp)
         }
     }
 
-    /* 降り終わり: 音を閉じて (残りは最後まで再生
-     * される) 画面を消してプロンプトへ返す */
-    if (bgm_on)
-        syscall3(SYS_AUDIO_CLOSE, 0, 0, 0);
+    /* 降り終わり。ただし音はまだ鳴っていることがある:
+     * Web デモではホスト側の再生キューに数秒分溜まる
+     * ため、書き終わりと鳴り終わりがずれて画面が先に
+     * 終わっていた (2026-12-25 実測で約5.6秒)。
+     * 音声時計 (syscall 53) でまだ鳴っていない分を
+     * 見ながら、雪を降らせ続けて音の終わりに合わせる。
+     * 残り 0.25 秒分を切ったら audio_close へ渡す
+     * (close 自体も流し切りを待つので、最後は
+     * ぴったり合う)。再生が進まない環境 (音の出口が
+     * 無い、ホストが止まっている) では残りが減らない
+     * ので、進みが止まったら諦めて閉じる。ダミー
+     * (QEMU) では残り 0 が返るので何もしない */
+    if (bgm_on) {
+        long prev_remain = -1;
+        int still = 0;
+        for (;;) {
+            long remain = syscall3(SYS_AUDIO_CLOCK, 1, 0, 0);
+            if (remain < 0 || remain <= BGM_RATE / 4)
+                break;
+            if (remain == prev_remain) {
+                if (++still >= 6)
+                    break; /* 再生が進んでいない */
+            } else {
+                still = 0;
+                prev_remain = remain;
+            }
+            draw_scene(frame);
+            render_frame();
+            flakes_update(frame);
+            frame++;
+            if (syscall3(SYS_SLEEP_MS, delay_ms, 0, 0) == -4)
+                cleanup_exit(130); /* Ctrl-C */
+        }
+        /* 音を閉じる (残りは流し切ってから返る。
+         * Ctrl-C で打ち切られたらその旨で終わる) */
+        if (syscall3(SYS_AUDIO_CLOSE, 0, 0, 0) == -4)
+            cleanup_exit(130);
+    }
     cleanup_exit(0);
 }

@@ -580,6 +580,17 @@ if (typeof riscv.audio_take_pcm === 'function') {
     riscv.audio_rate() === 8000 &&
     riscv.audio_channels() === 1,
     riscv.audio_rate() + 'Hz ' + riscv.audio_channels() + 'ch');
+  // 音声時計の書き戻し口 (画面と音の終わりを合わせる
+  // ための再生済みフレーム数とストリーム世代)。
+  // Node では再生する者が居ないので、xmas は進み停止を
+  // 検出して諦め、close も待たずに返る形で上の確認が
+  // 通っていること自体がその経路の確認になる
+  check('audio clock write-back bindings',
+    typeof riscv.audio_set_played === 'function' &&
+    typeof riscv.audio_generation === 'function' &&
+    riscv.audio_generation() >= 1,
+    'generation=' + (typeof riscv.audio_generation === 'function'
+      ? riscv.audio_generation() : 'n/a'));
   check('xmas -q returns to prompt',
     send('COLUMNS=30 LINES=12 xmas -q -n 2 -s 10'));
   check('xmas -q is silent',

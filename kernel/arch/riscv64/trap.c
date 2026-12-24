@@ -298,7 +298,7 @@ void trap_init(void)
 #define SYS_AUDIO_SET_VOLUME 50
 #define SYS_GFX_LAYOUT 51
 #define SYS_SAVER_QUERY 52
-/* 53 は音声時計用に予約 (doc/syscalls.md) */
+#define SYS_AUDIO_CLOCK 53
 #define SYS_CONSOLE_SET_OUT 54
 #define SYS_CONSOLE_READ 55
 #define SYS_OLED_LINE 56
@@ -3352,6 +3352,43 @@ static void ring_enqueue_packed(const unsigned char *buf, uint64_t chunk)
 
 #endif /* BOARD_FEATURE_AUDIO */
 
+/* 音声時計 (syscall 53、doc/realtime-audio-design.md 段3)
+ * の材料。書いたフレーム数と、実際に再生された
+ * フレーム数。アプリの描画ループが音の進みに同期する
+ * ための口で、xmas が「画面が音より先に終わる」問題
+ * (2026-12-25) の手当てに使う: ホスト側の再生キューに
+ * 数秒分溜まるため、書き終わりと鳴り終わりがずれる。
+ *   - 仮想オーディオ (Wasm デモ): ホストが書き戻す
+ *     再生済みフレーム数 (host_audio_played)
+ *   - K210: リングの残りを引いた分 (DMA で装填中の
+ *     ブロック分だけ実際より先行する近似)
+ *   - ダミー (QEMU): 音の出口が無いので即座に全部
+ *     再生されたものとする (残り 0) */
+static uint64_t audio_written_frames(void)
+{
+    if (audio_channels == 0) {
+        return 0;
+    }
+    return audio_samples / audio_channels;
+}
+
+static uint64_t audio_played_frames(void)
+{
+    uint64_t written = audio_written_frames();
+    uint64_t played;
+    if (audio_host_flag) {
+        played = host_audio_played();
+    } else {
+#if BOARD_FEATURE_AUDIO
+        uint64_t queued = ring_used() / 8; /* 1 フレーム 8 バイト */
+        played = (written > queued) ? written - queued : 0;
+#else
+        played = written;
+#endif
+    }
+    return (played > written) ? written : played;
+}
+
 #if !BOARD_FEATURE_AUDIO
 /* 音の実体の無いボード (virt) では供給係の仕事は無い。
  * hart1 はハートビートだけを回す */
@@ -5979,17 +6016,83 @@ static int do_syscall(uint64_t *frame)
         kput_dec(audio_step_gap_max_us);
         kputc('\n');
 #endif
+        if (audio_host_flag) {
+            /* 仮想オーディオでも K210 と同じく流し切って
+             * から閉じる。ホスト側の再生キュー (プリ
+             * バッファ約2秒+予約約3秒+FIFO) に数秒分
+             * 溜まるため、待たずに閉じると画面が終わった
+             * 後も音だけ鳴り続ける (2026-12-25、xmas)。
+             * ホストが書き戻す再生済みフレーム数が
+             * 書いた分に追いつくまで待つ。
+             * ただしホストが一切消費していない形
+             * (再生済み 0 かつ FIFO に残り。AudioContext
+             * が止まっている、Node ハーネス等) では待たない:
+             * その音は後で鳴るか鳴らないかで、close を
+             * 止めても合わせようがない。再生が始まって
+             * いても、進みが 2 秒止まったら諦める
+             * (close は必ず完了させる)。Ctrl-C では
+             * フラッシュして -4 を返す */
+            uint64_t written = audio_written_frames();
+            uint64_t played = host_audio_played();
+            int interrupted = 0;
+            if (written > 0 && played < written &&
+                !(played == 0 &&
+                  host_audio_free() < 64u * 1024u)) {
+                uint64_t last_played = played;
+                uint64_t last_move = r_time();
+                uint64_t deadline = r_time()
+                    + ((written - played) /
+                       (audio_rate ? audio_rate : 8000) + 10)
+                      * (uint64_t)TIMER_HZ;
+                while (played < written) {
+                    if (signal_poll_input(frame)) {
+                        return 1; /* 走者切り替え済み */
+                    }
+                    if (sig_take_pending_cur()) {
+                        interrupted = 1;
+                        break;
+                    }
+                    trap_poll_priority();
+                    sched_poll();
+                    played = host_audio_played();
+                    if (played != last_played) {
+                        last_played = played;
+                        last_move = r_time();
+                    } else if (r_time() - last_move >
+                               (uint64_t)TIMER_HZ * 2) {
+                        break; /* ホストが止まった */
+                    }
+                    if (r_time() > deadline) {
+                        break;
+                    }
+                }
+            }
+            audio_open_flag = 0;
+            audio_owner_level = -1;
+            if (interrupted) {
+                host_audio_flush();
+            } else {
+                host_audio_close();
+            }
+            audio_host_flag = 0;
+            kputs("audio: close rate=");
+            kput_dec(audio_rate);
+            kputs(" channels=");
+            kput_dec(audio_channels);
+            kputs(" samples=");
+            kput_dec(audio_samples);
+            kputs(" fnv=");
+            kput_hex16(audio_fnv);
+            kputc('\n');
+            frame[FRAME_A0] = interrupted
+                ? (uint64_t)SIG_EINTR : 0;
+            break;
+        }
         audio_open_flag = 0;
         audio_owner_level = -1;
 #if BOARD_FEATURE_AUDIO
         board_audio_close();  /* ドライバ側の要約行を先に出す */
 #endif
-        if (audio_host_flag) {
-            /* 通常終了は停止だけ。FIFO の残りはホストが
-             * 最後まで再生する */
-            host_audio_close();
-            audio_host_flag = 0;
-        }
         kputs("audio: close rate=");
         kput_dec(audio_rate);
         kputs(" channels=");
@@ -6090,6 +6193,34 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)saver_query();
         }
         break;
+    case SYS_AUDIO_CLOCK: {
+        /* 音声時計 (doc/realtime-audio-design.md 段3)。
+         * a0 = 種類: 0 = 再生済みフレーム数、
+         * 1 = まだ鳴っていないフレーム数 (書いた分 -
+         * 再生済み)、2 = 実効レート (Hz)。
+         * 開いていないときと知らない種類は -1。
+         * 仕様は doc/syscalls.md の 53 番 */
+        if (!audio_open_flag) {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        if (frame[FRAME_A0] == 0) {
+            frame[FRAME_A0] = audio_played_frames();
+        } else if (frame[FRAME_A0] == 1) {
+            frame[FRAME_A0] = audio_written_frames()
+                - audio_played_frames();
+        } else if (frame[FRAME_A0] == 2) {
+#if BOARD_FEATURE_AUDIO
+            uint64_t rate = board_audio_actual_rate();
+            frame[FRAME_A0] = rate ? rate : audio_rate;
+#else
+            frame[FRAME_A0] = audio_rate;
+#endif
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;
+        }
+        break;
+    }
     case SYS_CONSOLE_SET_OUT: {
         /* セッションの putc の行き先 (VT 週末版 W1)。
          * a0 = 0/1/2 で設定、負なら問い合わせのみ。
