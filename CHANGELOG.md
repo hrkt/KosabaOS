@@ -25,6 +25,16 @@
 
 ### 追加
 
+- OpenBSD 移植の `chmod` / `basename` / `dirname` /
+  `yes` / `pwd` を同梱した (chmod v1.45、
+  basename v1.14、dirname v1.17、yes v1.9、
+  pwd v1.14。libc 0.19.0)。実行ビットを立てる
+  手段が外部コマンドとして揃った。あわせて Nish
+  組み込みの `chmod` / `pwd` を `nichmod` / `nipwd`
+  へ改名した (素の名前は本物の移植、ni* は組み込み
+  という約束に合わせた。cp 束の nirm 等と同じ。
+  ディスクが無いときの最低限の手段は ni* 側に残る)
+
 - Web デモで音が鳴るようになった。riscv-rust fork に
   仮想オーディオデバイス (PCM FIFO、0x1000a000) を
   足し、カーネル virt バックエンドが audio syscall
@@ -77,6 +87,16 @@
 
 ### 変更
 
+- 同梱する IwaC を chmod 束移植
+  (OpenBSD chmod / basename / dirname / yes / pwd、
+  libc に libgen.h と basename / dirname、
+  strtoul / strtoull、getcwd(NULL, 0)、
+  fchownat、uid_from_user / gid_from_group、
+  strtofflags 等を追加。libc 0.19.0、
+  IwaC main `f8cc807`) へ追随した。
+  `man chmod` ほか 5 ページと、ゲストで使うための
+  /usr/include/libgen.h・/usr/lib/libgen.c・
+  /usr/lib/pwcache.c も素材として取り込む形にした
 - 同梱する IwaC を BDB 段4
   (関数ポインタの構造体メンバ、
   `戻り値 (*名前) (引数の型の並び);` と

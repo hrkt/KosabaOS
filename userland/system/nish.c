@@ -17,7 +17,8 @@
  *   write <名前> <本文>  ファイルを作って本文を書く
  *   nirm <名前>     ファイルを消す (組み込み。素の rm は
  *                   外部版の名前なので ni 接頭辞)
- *   chmod <+x|-x|8進> <名前>  ファイルのモードを変える
+ *   nichmod <+x|-x|8進> <名前>  ファイルのモードを変える
+ *                   (組み込み。同上。素の chmod は外部版)
  *   nimkdir <名前>  ディレクトリを作る (組み込み。同上)
  *   nirmdir <名前>  空のディレクトリを消す (組み込み。同上)
  *   cd [名前]       ディレクトリを移る (省略時は $HOME、
@@ -30,7 +31,8 @@
  *                   再分割しない。引用符はまだ無い)
  *   NAME=value <名前> [引数..]
  *                   そのコマンドの環境だけを上書きする
- *                   (パイプラインでは段ごと) *   pwd             現在のディレクトリを表示
+ *                   (パイプラインでは段ごと)
+ *   nipwd           現在のディレクトリを表示 (組み込み。同上)
  *   <名前> [引数..]  プログラムを実行 (終わると戻ってくる)。
  *     Unix の sh 風に run は省略できる。名前の解決は
  *     「組み込みコマンドが優先。次に実行ビットのある
@@ -2132,7 +2134,7 @@ static int is_builtin(const char *name)
 {
     static const char *const names[] = {
         "help", "nils", "nicat", "niecho", "write", "nirm",
-        "chmod", "nimkdir", "nirmdir", "cd", "pwd", "vt",
+        "nichmod", "nimkdir", "nirmdir", "cd", "nipwd", "vt",
         "ps", "dmesg", "clear", "jobs", "fg", "nikill",
         "set", "exit", "export", "unset", 0
     };
@@ -2200,7 +2202,7 @@ static void run_builtin_argv(int argc, char **argv)
         cmd_nirmdir(arg);
     } else if (streq(name, "cd")) {
         cmd_cd(arg);
-    } else if (streq(name, "pwd")) {
+    } else if (streq(name, "nipwd")) {
         cmd_pwd();
     } else if (streq(name, "nicat")) {
         cmd_nicat(arg);
@@ -2208,7 +2210,7 @@ static void run_builtin_argv(int argc, char **argv)
         cmd_write(arg);
     } else if (streq(name, "nirm")) {
         cmd_nirm(arg);
-    } else if (streq(name, "chmod")) {
+    } else if (streq(name, "nichmod")) {
         cmd_chmod(arg);
     } else if (streq(name, "jobs")) {
         cmd_jobs();
@@ -2758,7 +2760,7 @@ static void cmd_pipeline(char *line)
     }
 }
 
-/* chmod <+x|-x|8進> <名前>: ファイルのモードを変える
+/* nichmod <+x|-x|8進> <名前>: ファイルのモードを変える
  * (chmod 60 / file_mode 61、doc/syscalls.md のモードの
  * 節)。コンパイラの出力に実行ビットを立てるのが主な
  * 用途。FAT 配下 (/mnt/sd・/etc・/usr) はモードが無いので失敗する */
@@ -2772,7 +2774,7 @@ static void cmd_chmod(char *arg)
         name++;
     }
     if (*name != ' ') {
-        puts_("usage: chmod <+x|-x|mode> <name>\n");
+        puts_("usage: nichmod <+x|-x|mode> <name>\n");
         return;
     }
     *name = '\0';
@@ -2781,13 +2783,13 @@ static void cmd_chmod(char *arg)
         name++;
     }
     if (*name == '\0') {
-        puts_("usage: chmod <+x|-x|mode> <name>\n");
+        puts_("usage: nichmod <+x|-x|mode> <name>\n");
         return;
     }
     if (streq(arg, "+x") || streq(arg, "-x")) {
         mode = syscall3(SYS_FILE_MODE, (long)name, 0, 0);
         if (mode < 0) {
-            puts_("chmod: no such file\n");
+            puts_("nichmod: no such file\n");
             return;
         }
         mode = arg[0] == '+' ? (mode | 0111) : (mode & ~0111);
@@ -2796,18 +2798,18 @@ static void cmd_chmod(char *arg)
         mode = 0;
         for (i = 0; arg[i] != '\0'; i++) {
             if (arg[i] < '0' || arg[i] > '7') {
-                puts_("usage: chmod <+x|-x|mode> <name>\n");
+                puts_("usage: nichmod <+x|-x|mode> <name>\n");
                 return;
             }
             mode = mode * 8 + (arg[i] - '0');
         }
         if (i == 0 || mode > 0777) {
-            puts_("usage: chmod <+x|-x|mode> <name>\n");
+            puts_("usage: nichmod <+x|-x|mode> <name>\n");
             return;
         }
     }
     if (syscall3(SYS_CHMOD, (long)name, mode, 0) < 0) {
-        puts_("chmod: cannot change mode\n");
+        puts_("nichmod: cannot change mode\n");
     }
 }
 
@@ -2884,11 +2886,11 @@ static void cmd_help(void)
     puts_("nicat <name>    show a file (builtin; no disk needed)\n");
     puts_("write <n> <t>   create a file with text\n");
     puts_("nirm <name>     remove a file (builtin; no disk needed)\n");
-    puts_("chmod <+x|-x|mode> <name>  change file mode\n");
+    puts_("nichmod <+x|-x|mode> <name>  change file mode (builtin; no disk needed)\n");
     puts_("nimkdir <name>  make a directory (builtin; no disk needed)\n");
     puts_("nirmdir <name>  remove an empty directory (builtin; no disk needed)\n");
     puts_("cd [name]       change directory (default: $HOME, or /)\n");
-    puts_("pwd             print working directory\n");
+    puts_("nipwd           print working directory (builtin; no disk needed)\n");
     puts_("NAME=value      set a shell variable\n");
     puts_("export [NAME[=value] ...]  export variables (no args: list)\n");
     puts_("unset NAME ...  remove variables\n");
@@ -2991,12 +2993,12 @@ void _start(int argc, char **argv, char **envp)
         }
         if (fd >= 0 && td >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir/chmod/basename/dirname/yes/pwd (OpenBSD ports), "
                   "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc/env/printenv (own), tako + Microsoft BASIC (msbasic). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (fd >= 0) {
             puts_("Bundled: iwac (C compiler), wc/cat/head/tail/ls/"
-                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir (OpenBSD ports), "
+                  "echo/tee/tr/cut/uniq/true/false/od/kill/cp/mv/rm/mkdir/rmdir/chmod/basename/dirname/yes/pwd (OpenBSD ports), "
                   "fgrep/kod/ktime/time/gzip/gunzip/zcat/diff/patch/tar/dc/bc/env/printenv (own). "
                   "Licenses: /usr/share/licenses/\n");
         } else if (td >= 0) {
@@ -3078,7 +3080,7 @@ void _start(int argc, char **argv, char **envp)
         if (streq(cmd, "nils") || streq(cmd, "nimkdir") ||
             streq(cmd, "nirmdir") || streq(cmd, "cd") ||
             streq(cmd, "nicat") || streq(cmd, "write") ||
-            streq(cmd, "nirm") || streq(cmd, "chmod") ||
+            streq(cmd, "nirm") || streq(cmd, "nichmod") ||
             streq(cmd, "fg") || streq(cmd, "nikill") ||
             streq(cmd, "set") || streq(cmd, "niecho") ||
             streq(cmd, "vt")) {
@@ -3103,7 +3105,7 @@ void _start(int argc, char **argv, char **envp)
             cmd_nirmdir(arg);
         } else if (streq(cmd, "cd")) {
             cmd_cd(arg);
-        } else if (streq(cmd, "pwd")) {
+        } else if (streq(cmd, "nipwd")) {
             cmd_pwd();
         } else if (streq(cmd, "nicat")) {
             cmd_nicat(arg);
@@ -3111,7 +3113,7 @@ void _start(int argc, char **argv, char **envp)
             cmd_write(arg);
         } else if (streq(cmd, "nirm")) {
             cmd_nirm(arg);
-        } else if (streq(cmd, "chmod")) {
+        } else if (streq(cmd, "nichmod")) {
             cmd_chmod(arg);
         } else if (streq(cmd, "jobs")) {
             cmd_jobs();

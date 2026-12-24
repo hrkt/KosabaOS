@@ -448,7 +448,7 @@ wait memo.txt
 wait nish>
 send cd work\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /work
 wait nish>
 send nicat memo.txt\n
@@ -2332,17 +2332,17 @@ wait nish>
 send bjprog\n
 wait bjprog: permission denied
 wait nish>
-send chmod +x bjprog\n
+send nichmod +x bjprog\n
 wait nish>
 send bjprog\n
 wait KosabaOS
 wait nish>
-send chmod -x bjprog\n
+send nichmod -x bjprog\n
 wait nish>
 send bjprog\n
 wait bjprog: permission denied
 wait nish>
-send chmod 755 bjprog\n
+send nichmod 755 bjprog\n
 wait nish>
 send bjprog\n
 wait KosabaOS
@@ -2359,8 +2359,8 @@ wait nish>
 send run /mnt/sd/BJPROG.ELF\n
 wait KosabaOS
 wait nish>
-send chmod +x /mnt/sd/BJPROG\n
-wait chmod: cannot change mode
+send nichmod +x /mnt/sd/BJPROG\n
+wait nichmod: cannot change mode
 wait nish>
 send nils /mnt/sd\n
 wait BJPROG.ELF*
@@ -2382,7 +2382,7 @@ check_order "$out" "Nish, the KosabaOS shell" \
     "bjprog: permission denied" "KosabaOS" \
     "bjprog: permission denied" "KosabaOS" \
     "run: permission denied" "KosabaOS" \
-    "chmod: cannot change mode" "BJPROG.ELF*" \
+    "nichmod: cannot change mode" "BJPROG.ELF*" \
     "bj-done" "[kernel] back from user program" || rc=1
 report "BJ execute bit + chmod (mode)" $rc
 
@@ -2516,7 +2516,7 @@ wait redir-err
 wait nish>
 send cd /dev\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /dev
 wait nish>
 send /test/redirtest > null\n
@@ -2533,8 +2533,8 @@ wait nish>
 send nirm /dev/null\n
 wait rm: cannot remove
 wait nish>
-send chmod +x /dev/null\n
-wait chmod: cannot change mode
+send nichmod +x /dev/null\n
+wait nichmod: cannot change mode
 wait nish>
 send exit\n
 wait [kernel] back from user program
@@ -2702,12 +2702,12 @@ wait redir-err
 wait nish>
 send cd /usr/bin\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /usr/bin
 wait nish>
 send cd ../..\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait nish>
 send nimkdir /usr\n
 wait mkdir: cannot create
@@ -2891,17 +2891,17 @@ wait nish>
 send nirm /tmp\n
 wait rm: cannot remove
 wait nish>
-send chmod +x /tmp\n
-wait chmod: cannot change mode
+send nichmod +x /tmp\n
+wait nichmod: cannot change mode
 wait nish>
 send cd /mnt/sd\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /mnt/sd
 wait nish>
 send cd ../..\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait nish>
 send niecho br-done\n
 wait br-done
@@ -2915,7 +2915,7 @@ check_order "$out" "hello.txt" "mnt/" "tmp/" "dev/" "etc/" \
     "usr/" "sd/" "HELLO.TXT" "SUB/" "ETC/" \
     "nils: no such directory" "br-tmp" \
     "mkdir: cannot create" "rm: cannot remove" \
-    "chmod: cannot change mode" "/mnt/sd" "br-done" \
+    "nichmod: cannot change mode" "/mnt/sd" "br-done" \
     "[kernel] back from user program" || rc=1
 report "BR namespace (/mnt/sd, /etc, /tmp)" $rc
 
@@ -4019,7 +4019,7 @@ wait created sp dir
 wait nish>
 send cd sp dir\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /sp dir
 wait nish>
 send /test/envtest show $PWD\n
@@ -4035,7 +4035,7 @@ wait envget FOO=/sp dir
 wait nish>
 send cd\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait nish>
 send niecho $OLDPWD\n
 wait /sp dir
@@ -4069,7 +4069,7 @@ send HOME=/test\n
 wait nish>
 send cd\n
 wait nish>
-send pwd\n
+send nipwd\n
 wait /test
 wait nish>
 send cd /\n
@@ -4388,6 +4388,120 @@ check_order "$out" \
     "[kernel] back from user program" || rc=1
 fi
 report "CI xmas" $rc
+
+echo "== scenario CJ: chmod bundle (chmod/basename/dirname/yes/pwd) =="
+# OpenBSD chmod v1.45 と小物の束の移植 (libc 0.19.0)。
+# 素の chmod / pwd は外部版が解決され、Nish 組み込みは
+# nichmod / nipwd へ改名した。chmod -x で実行が止まり
+# +x / u+x で戻ること、basename / dirname / pwd の
+# 基本動作、yes が Ctrl-C で止まること、man 5 ページを
+# 見る。IwaC 素材が無い環境では飛ばす
+rc=0
+if [ ! -f iwac-materials/chmod.elf ]; then
+    echo "  (iwac materials absent: chmod bundle skipped)"
+else
+if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cj-rootfs.log 2>&1; then
+    echo "  rootfs image generation failed (see test-cj-rootfs.log)"
+    rc=1
+else
+cp rootfs.img test-rootfs.img
+drive test-cj1.log 60 -drive file=test-rootfs.img,format=raw,if=none,id=vblk0 -device virtio-blk-device,drive=vblk0 <<'CJ_EOF'
+wait nish>
+send cp /usr/bin/true /tmp/cjprog\n
+wait nish>
+send chmod -x /tmp/cjprog\n
+wait nish>
+send /tmp/cjprog\n
+wait permission denied
+wait nish>
+send chmod +x /tmp/cjprog\n
+wait nish>
+send /tmp/cjprog\n
+wait nish>
+send niecho cj-run-ok\n
+wait cj-run-ok
+wait nish>
+send nichmod -x /tmp/cjprog\n
+wait nish>
+send /tmp/cjprog\n
+wait permission denied
+wait nish>
+send chmod u+x /tmp/cjprog\n
+wait nish>
+send /tmp/cjprog\n
+wait nish>
+send niecho cj-ux-ok\n
+wait cj-ux-ok
+wait nish>
+send basename foo/bar/baz.qux .qux\n
+wait baz
+wait nish>
+send dirname foo/bar/baz.qux\n
+wait foo/bar
+wait nish>
+send cd /tmp\n
+wait nish>
+send pwd\n
+wait /tmp
+wait nish>
+send pwd -P\n
+wait /tmp
+wait nish>
+send nipwd\n
+wait /tmp
+wait nish>
+send cd /\n
+wait nish>
+send yes cj-yes\n
+wait cj-yes
+sleep 0.3
+send \003
+wait nish>
+send niecho cj-after-yes\n
+wait cj-after-yes
+wait nish>
+send man chmod\n
+wait chmod -
+wait nish>
+send man basename\n
+wait basename -
+wait nish>
+send man dirname\n
+wait dirname -
+wait nish>
+send man yes\n
+wait yes -
+wait nish>
+send man pwd\n
+wait pwd -
+wait nish>
+send niecho cj-done\n
+wait cj-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+CJ_EOF
+out=$(strip_ticks < test-cj1.log)
+check_order "$out" \
+    "permission denied" \
+    "cj-run-ok" \
+    "permission denied" \
+    "cj-ux-ok" \
+    "baz" \
+    "foo/bar" \
+    "/tmp" \
+    "cj-yes" \
+    "cj-after-yes" \
+    "chmod -" \
+    "basename -" \
+    "dirname -" \
+    "yes -" \
+    "pwd -" \
+    "cj-done" \
+    "[kernel] back from user program" || rc=1
+fi
+fi
+report "CJ chmod bundle" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

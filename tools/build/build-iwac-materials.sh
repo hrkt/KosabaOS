@@ -22,6 +22,8 @@
 #                             (time の別名も同じ実体を置く)
 #   iwac-materials/cp.elf     OpenBSD cp の移植 (ほか mv/rm/
 #                             mkdir/rmdir)
+#   iwac-materials/chmod.elf  OpenBSD chmod の移植 (ほか
+#                             basename/dirname/yes/pwd)
 #   iwac-materials/gunzip.elf gzip 圧縮・伸長 (自前実装、核は
 #                             libc/deflate.c。gzip/zcat も同じ実体)
 #   iwac-materials/diff.elf   差分表示 (自前実装、核は
@@ -64,7 +66,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-753d7705b10633726c7ff821b96a5d6f4f33e182}
+IWAC_REV=${IWAC_REV:-f8cc807b6c215e20cd8d3fa7996cad9a73fb48ed}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -110,7 +112,9 @@ mkdir -p "$OUT/libc/sys" "$OUT/examples" \
     "$OUT/userland/ports/od" "$OUT/userland/ports/kill" \
     "$OUT/userland/ports/cp" "$OUT/userland/ports/mv" \
     "$OUT/userland/ports/rm" "$OUT/userland/ports/mkdir" \
-    "$OUT/userland/ports/rmdir" \
+    "$OUT/userland/ports/rmdir" "$OUT/userland/ports/chmod" \
+    "$OUT/userland/ports/basename" "$OUT/userland/ports/dirname" \
+    "$OUT/userland/ports/yes" "$OUT/userland/ports/pwd" \
     "$OUT/userland/own/fgrep" "$OUT/userland/own/kod" \
     "$OUT/userland/own/ktime" "$OUT/userland/own/gunzip" \
     "$OUT/userland/own/diff" "$OUT/userland/own/patch" \
@@ -201,7 +205,10 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
 (cd "$SRC" && "$IWAC" -I libc -I userland/ports/cp \
     userland/ports/cp/cp.c userland/ports/cp/utils.c \
     $LIBC_FILE libc/dirent.c libc/fts.c > "$OUT/cp.elf")
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/mv \
+# mv は libc 0.19.0 の追加 (strtoul 等) で関数の
+# 署名表 (128) を超えるようになったため --caps big
+# が要る (実測)
+(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/mv \
     userland/ports/mv/mv.c userland/ports/mv/cp.c \
     userland/ports/mv/rm.c \
     $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
@@ -214,6 +221,46 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     userland/ports/mkdir/mkdir.c $LIBC_FILE > "$OUT/mkdir.elf")
 (cd "$SRC" && "$IWAC" -I libc -I userland/ports/rmdir \
     userland/ports/rmdir/rmdir.c $LIBC_FILE > "$OUT/rmdir.elf")
+# chmod と小物の束 (basename/dirname/yes/pwd) は OpenBSD
+# bin/chmod・usr.bin/basename ほかの移植。chmod は実行
+# ビットを立てる手段として入れた (Nish 組み込みは
+# nichmod / nipwd へ改名し、素の名前はこの外部版が
+# 解決される。cp 束の nirm 等と同じ約束)。
+# レシピは各 README の形。不足分は libc 0.19.0 で
+# 足した (libgen.h と basename/dirname、strtoul、
+# getcwd(NULL, 0)、fchownat、uid_from_user /
+# gid_from_group、strtofflags 等)。chmod に locale.c を
+# 入れると関数の署名表を超えるのでこの束では入れない
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/chmod \
+    userland/ports/chmod/chmod.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c \
+    libc/stdlib.c libc/ctype.c libc/errno.c \
+    libc/err.c libc/getopt.c libc/stat.c \
+    libc/malloc.c libc/file.c libc/dirent.c \
+    libc/fts.c libc/util.c libc/pwcache.c \
+    libc/kosaba_io.c > "$OUT/chmod.elf")
+for tool in basename dirname; do
+    (cd "$SRC" && "$IWAC" -I libc -I "userland/ports/$tool" \
+        "userland/ports/$tool/$tool.c" \
+        libc/stdio.c libc/fmt_float.c libc/string.c \
+        libc/stdlib.c libc/ctype.c libc/errno.c \
+        libc/err.c libc/getopt.c libc/stat.c \
+        libc/malloc.c libc/libgen.c libc/kosaba_io.c \
+        > "$OUT/$tool.elf")
+done
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/yes \
+    userland/ports/yes/yes.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c \
+    libc/stdlib.c libc/ctype.c libc/errno.c \
+    libc/err.c libc/getopt.c libc/stat.c \
+    libc/malloc.c libc/kosaba_io.c > "$OUT/yes.elf")
+(cd "$SRC" && "$IWAC" -I libc -I userland/ports/pwd \
+    userland/ports/pwd/pwd.c \
+    libc/stdio.c libc/fmt_float.c libc/string.c \
+    libc/stdlib.c libc/ctype.c libc/errno.c \
+    libc/err.c libc/getopt.c libc/stat.c \
+    libc/malloc.c libc/file.c libc/env.c \
+    libc/kosaba_io.c > "$OUT/pwd.elf")
 # gzip / gunzip / zcat は自前実装。主成果物は
 # libc の核 (deflate.c) で、コマンドは副産物
 # として薄い。gzip / zcat は生成時に同じ実体を
@@ -284,7 +331,7 @@ cp "$SRC/userland/own/bc/bc.library" "$OUT/bc.library"
     libc/errno.c libc/err.c libc/getopt.c \
     libc/locale.c libc/stat.c libc/malloc.c \
     libc/kosaba_io.c > "$OUT/env.elf")
-echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/gzip/gunzip/diff/patch/tar/dc/bc/env/printenv built"
+echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/od/kod/kill/ktime/cp/mv/rm/mkdir/rmdir/chmod/basename/dirname/yes/pwd/gzip/gunzip/diff/patch/tar/dc/bc/env/printenv built"
 
 # --- libc とサンプルソース ---
 # KosabaOS 上で iwac を使ってコンパイルするのに要る一式。
@@ -346,7 +393,7 @@ cp "$SRC"/userland/ports/cp/*.c "$SRC"/userland/ports/cp/*.h \
    "$SRC/userland/ports/cp/README.md" "$OUT/userland/ports/cp/"
 cp "$SRC"/userland/ports/mv/*.c \
    "$SRC/userland/ports/mv/README.md" "$OUT/userland/ports/mv/"
-for tool in rm mkdir rmdir; do
+for tool in rm mkdir rmdir chmod basename dirname yes pwd; do
     cp "$SRC/userland/ports/$tool/$tool.c" \
        "$SRC/userland/ports/$tool/README.md" \
        "$OUT/userland/ports/$tool/"
@@ -369,7 +416,9 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/setlocale.md" "$SRC/man/mbrtowc.md" \
    "$SRC/man/iswspace.md" "$SRC/man/getenv.md" \
    "$SRC/man/env.md" "$SRC/man/iwac.md" \
-   "$SRC/man/readv.md" \
+   "$SRC/man/readv.md" "$SRC/man/chmod.md" \
+   "$SRC/man/basename.md" "$SRC/man/dirname.md" \
+   "$SRC/man/yes.md" "$SRC/man/pwd.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
@@ -432,6 +481,13 @@ tools = {
     'rm':   [('OpenBSD bin/rm', ['userland/ports/rm/rm.c'])],
     'mkdir': [('OpenBSD bin/mkdir', ['userland/ports/mkdir/mkdir.c'])],
     'rmdir': [('OpenBSD bin/rmdir', ['userland/ports/rmdir/rmdir.c'])],
+    'chmod': [('OpenBSD bin/chmod', ['userland/ports/chmod/chmod.c'])],
+    'basename': [('OpenBSD usr.bin/basename',
+                  ['userland/ports/basename/basename.c'])],
+    'dirname': [('OpenBSD usr.bin/dirname',
+                 ['userland/ports/dirname/dirname.c'])],
+    'yes': [('OpenBSD usr.bin/yes', ['userland/ports/yes/yes.c'])],
+    'pwd': [('OpenBSD bin/pwd', ['userland/ports/pwd/pwd.c'])],
     'od':   [('OpenBSD usr.bin/hexdump',
               ['userland/ports/od/hexdump.c', 'userland/ports/od/conv.c',
                'userland/ports/od/display.c', 'userland/ports/od/hexsyntax.c',
@@ -639,7 +695,8 @@ cat > "$OUT/NOTICE.md" <<EOF
 ## BSD ツール
 
 /usr/bin/wc、cat、head、tail、ls、echo、tee、tr、cut、
-uniq、true、false、od、kill、cp、mv、rm、mkdir、rmdir は
+uniq、true、false、od、kill、cp、mv、rm、mkdir、rmdir、
+chmod、basename、dirname、yes、pwd は
 OpenBSD のユーティリティを
 IwaC + libc へ移植したものです。元ソースは
 /usr/share/userland/ports/ にあり、各ファイル冒頭の著作権表示と
@@ -647,7 +704,8 @@ BSD 3 条項ライセンスをそのまま保持しています。ライセン�
 写しは /usr/share/licenses/ 配下 (wc.txt、cat.txt、head.txt、
 tail.txt、ls.txt、echo.txt、tee.txt、tr.txt、cut.txt、
 uniq.txt、true.txt、false.txt、od.txt、kill.txt、cp.txt、
-mv.txt、rm.txt、mkdir.txt、rmdir.txt) にも
+mv.txt、rm.txt、mkdir.txt、rmdir.txt、chmod.txt、
+basename.txt、dirname.txt、yes.txt、pwd.txt) にも
 置いてあります。
 true と false は public domain です。
 
@@ -670,6 +728,11 @@ true と false は public domain です。
 - rm: OpenBSD bin/rm (rm.c v1.45)
 - mkdir: OpenBSD bin/mkdir (mkdir.c v1.31)
 - rmdir: OpenBSD bin/rmdir (rmdir.c v1.15)
+- chmod: OpenBSD bin/chmod (chmod.c v1.45)
+- basename: OpenBSD usr.bin/basename (basename.c v1.14)
+- dirname: OpenBSD usr.bin/dirname (dirname.c v1.17、ISC)
+- yes: OpenBSD usr.bin/yes (yes.c v1.9)
+- pwd: OpenBSD bin/pwd (pwd.c v1.14)
 
 ## fgrep と kod と ktime と gzip と diff と patch と tar と dc と bc と env
 
@@ -769,7 +832,8 @@ putenv / clearenv) で、コマンドは副産物として
 
 名前の約束: 素の名前 (od 等) は本物の移植、k で始まる
 名前 (kod、ktime) は自作の別実装、ni で始まる名前
-(nils、nirm、nimkdir、nirmdir 等) は Nish 組み込みです。
+(nils、nirm、nimkdir、nirmdir、nichmod、nipwd 等) は
+Nish 組み込みです。
 time は例外で、
 ktime の別名として同じ実体を置いています。gzip / gunzip / zcat と
 diff と patch と tar と dc と bc と env / printenv も例外で、
