@@ -505,6 +505,34 @@ send('man xmas');
 check('man xmas page',
   out.includes('xmas - '));
 
+// xmas の BGM: 仮想オーディオデバイスへ PCM が流れること。
+// 5 コマ x 100ms x 11025Hz = 5512 サンプル x 2 バイト
+// = 11024 バイトが
+// FIFO (64KiB) に収まるので、吸い出しは実行後でよい
+if (typeof riscv.audio_take_pcm === 'function') {
+  riscv.audio_take_pcm(1 << 20); // 残りがあれば捨てる
+  const xmasMark = out.length;
+  check('xmas returns to prompt',
+    send('COLUMNS=30 LINES=12 xmas -n 5'));
+  check('xmas draws tree',
+    out.slice(xmasMark).includes('Merry Christmas!'));
+  const pcm = riscv.audio_take_pcm(1 << 20);
+  let nonzero = 0;
+  for (const b of pcm) if (b !== 0) nonzero++;
+  check('xmas BGM PCM bytes', pcm.length === 11024,
+    pcm.length + ' bytes');
+  check('xmas BGM PCM not silent', nonzero > pcm.length / 2,
+    nonzero + '/' + pcm.length + ' nonzero');
+  check('xmas BGM rate/channels',
+    riscv.audio_rate() === 11025 &&
+    riscv.audio_channels() === 1,
+    riscv.audio_rate() + 'Hz ' + riscv.audio_channels() + 'ch');
+  check('xmas -q returns to prompt',
+    send('COLUMNS=30 LINES=12 xmas -q -n 2 -s 10'));
+  check('xmas -q is silent',
+    riscv.audio_take_pcm(1 << 20).length === 0);
+}
+
 send('man nosuchpage');
 check('man error for missing page',
   out.includes('man: no manual entry for nosuchpage'));

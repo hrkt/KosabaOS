@@ -77,9 +77,15 @@ if [ -n "$MISSING" ]; then
     exit 1
 fi
 # Wasm エミュレータ生成が要る場合だけ Rust 側の前提も先に見る。
-# pkg が既にあれば Rust 無しでもデモ生成は通る
+# pkg が既にあれば Rust 無しでもデモ生成は通る。ただし
+# fork パッチが pkg より新しければ作り直す (古い pkg のまま
+# 新しいカーネルを走らせると、デバイス仕様の食い違いで
+# 静かに壊れる。仮想オーディオの FREE レジスタ追加時に
+# 実際に踏んだ)
 if [ ! -f "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ] || \
-   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ]; then
+   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ] || \
+   [ "$WEB_DIR/riscv-rust-fork.patch" -nt \
+     "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ]; then
     sh "$WEB_DIR/build-wasm.sh" --check
 fi
 
@@ -167,7 +173,9 @@ make -C "$DEPS/opensbi-0.8" PLATFORM=generic \
 
 # --- 5. Wasm エミュレータ (pkg) ---
 if [ ! -f "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ] || \
-   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ]; then
+   [ ! -f "$WEB_DIR/node-test/pkg/riscv_emu_rust_wasm_bg.wasm" ] || \
+   [ "$WEB_DIR/riscv-rust-fork.patch" -nt \
+     "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ]; then
     sh "$WEB_DIR/build-wasm.sh"
 fi
 

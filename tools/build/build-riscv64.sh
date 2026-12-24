@@ -125,8 +125,11 @@ echo "build: BOARD=$BOARD"
 # CSI 最小セットの利用者でもある)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sl.elf "$REPO/userland/apps/sl.c"
 # xmas はクリスマスツリーに雪が降るジョークコマンド
-# (sl と同じく CSI 最小セット + 任意の ANSI カラー)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o xmas.elf "$REPO/userland/apps/xmas.c"
+# (sl と同じく CSI 最小セット + 任意の ANSI カラー)。
+# BGM の PCM 生成とアニメーションを Wasm エミュレータ
+# 上でも実時間に近づけるため、ここだけ -O2 で組む
+# (doc/wasm-audio-design.md の実測参照)
+"$CC" -O2 -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o xmas.elf "$REPO/userland/apps/xmas.c"
 # copy は SD exec の実機確認用 (ELF を /mnt/sd へ運ぶ道具)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o copy.elf "$REPO/userland/apps/copy.c"
 # gdemo / gjob は画面表示 (描画 syscall と窓) の検証用
@@ -366,7 +369,7 @@ if [ "$KOSABA_PID_MAX" -lt 32 ]; then
 fi
 echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
 
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I"$KCOMMON" -I"$KARCH" -I"$KBOARDS/$BOARD" -I"$OUT" -T "$KBOARDS/$BOARD/kernel.ld" -o kernel.elf "$KBOARDS/$BOARD"/*.S "$KCOMMON/kernel.c" "$KBOARDS/$BOARD"/*.c "$KARCH/trap.S" "$KARCH/trap.c" "$KARCH/vm.c" "$KCOMMON/page.c" "$KCOMMON/mem.c" "$KCOMMON/klog.c" "$KCOMMON/time.c" "$KARCH/user.S" "$KARCH/embed.S" "$KCOMMON/proc.c" "$KARCH/switch.S" "$KCOMMON/elf.c" "$KCOMMON/fs.c" "$KCOMMON/fat.c" "$KCOMMON/vfs.c" "$KCOMMON/kfs.c" "$KCOMMON/gfx.c" "$KCOMMON/saver.c" "$KCOMMON/ssd1315.c" "$KARCH/smp.c" "$KCOMMON/input.c" "$KCOMMON/bridge.c" "$KCOMMON/display.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -DKERNEL_VERSION="\"$KERNEL_VERSION\"" -DKOSABAOS_VERSION="\"$KOSABAOS_VERSION\"" -DKOSABA_BUILD_NUMBER="\"$KOSABA_BUILD_NUMBER\"" -DKOSABA_PID_MAX=$KOSABA_PID_MAX -DKOSABA_KERNEL_MAJOR=$KOSABA_KERNEL_MAJOR -DKOSABA_KERNEL_MINOR=$KOSABA_KERNEL_MINOR -DKOSABA_KERNEL_PATCH=$KOSABA_KERNEL_PATCH $IKESU_DEFINE $NAMI_DEFINE $RECV_DEFINE $FNV_DEFINE $KAREI_DEFINE $SMFPLAY_DEFINE $SAVER_DEFINE $WDT_DEFINE -I"$KCOMMON" -I"$KARCH" -I"$KBOARDS/$BOARD" -I"$OUT" -T "$KBOARDS/$BOARD/kernel.ld" -o kernel.elf "$KBOARDS/$BOARD"/*.S "$KCOMMON/kernel.c" "$KBOARDS/$BOARD"/*.c "$KARCH/trap.S" "$KARCH/trap.c" "$KARCH/vm.c" "$KCOMMON/page.c" "$KCOMMON/mem.c" "$KCOMMON/klog.c" "$KCOMMON/time.c" "$KARCH/user.S" "$KARCH/embed.S" "$KCOMMON/proc.c" "$KARCH/switch.S" "$KCOMMON/elf.c" "$KCOMMON/fs.c" "$KCOMMON/fat.c" "$KCOMMON/vfs.c" "$KCOMMON/kfs.c" "$KCOMMON/gfx.c" "$KCOMMON/saver.c" "$KCOMMON/ssd1315.c" "$KARCH/smp.c" "$KCOMMON/input.c" "$KCOMMON/bridge.c" "$KCOMMON/display.c" "$KCOMMON/host_audio.c"
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 # Boot check can be skipped with BUILD_NO_RUN=1 (test.sh does this:
 # its scenarios cover the boot, and QEMU's raw terminal mode makes
