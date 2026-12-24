@@ -25,6 +25,16 @@
 
 ### 追加
 
+- Web デモに Goldfish RTC (0x101000、読み専用) を
+  足した。riscv-rust fork のデバイスがホスト時刻
+  (`Date.now()`) を epoch ナノ秒で返すので、デモでも
+  起動行に壁時計が出て時計が合うようになった
+  (doc/time.md)。あわせて `xmas` と `sl` は終了時に
+  端末リセット (ESC c) を出す形にした。Web デモの
+  xterm.js では画面クリアだけでは表示のスクロール
+  位置が戻らず、終了後のプロンプト表示と実際に
+  打てる場所が縦にずれて見えたため。スクロール
+  バックも消える割り切り
 - OpenBSD 移植の `chmod` / `basename` / `dirname` /
   `yes` / `pwd` を同梱した (chmod v1.45、
   basename v1.14、dirname v1.17、yes v1.9、

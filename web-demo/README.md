@@ -129,7 +129,7 @@ sh build-demo.sh --publish ~/workspace/hrkt.github.com/kosabaos
    現行 rustc でビルド可能にするため。
 2. `src/mmu.rs`: 未実装 MMIO の読みは 0 を返し、書きは無視する
    （従来は panic）。KosabaOS の virtio スロット走査
-   （0x10001000 から8スロット）と RTC 参照がこれを前提にする。
+   （0x10001000 から8スロット）がこれを前提にする。
 3. `src/device/virtio_block_disk.rs`: ディスク内容が未設定なら
    DeviceID=0（デバイス無し）を返す。ゲストが埋め込み ramdisk に
    フォールバックする。設定すれば従来どおり virtio-blk として見える。
@@ -148,6 +148,18 @@ sh build-demo.sh --publish ~/workspace/hrkt.github.com/kosabaos
    `get_input` を `Option<u8>` 化し、占有判定を LSR ビットに
    変え、ゲストが読んだら即補充する形にした
    （入力が数十バイト/秒しか入らない問題も同時に解消）。
+8. 仮想オーディオデバイス追加: `src/device/audio.rs` 新規、
+   `src/mmu.rs` のディスパッチに 0x1000a000 帯、
+   `src/lib.rs` と `wasm/src/lib.rs` に audio_take_pcm /
+   audio_rate / audio_channels / audio_take_flush。
+   設計は `../doc/wasm-audio-design.md`。
+9. Goldfish RTC 追加: `src/device/rtc.rs` 新規、
+   `src/mmu.rs` のディスパッチに 0x101000 帯。QEMU virt と
+   同じ読み専用の壁時計で、TIME_LOW 読みでホスト時刻
+   （Wasm では `Date.now()`、js-sys 経由）をラッチして
+   epoch ナノ秒で返す。js-sys は wasm32 向けだけの依存で、
+   ライセンスは MIT / Apache-2.0（wasm-bindgen と同じ系統）。
+   設計は `../doc/time.md`。
 
 ## 起動方式の判断記録
 

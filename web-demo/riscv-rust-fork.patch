@@ -1,3 +1,19 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 75bb96c..0442325 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,4 +20,9 @@ members = [".", "cli", "wasm"]
+ travis-ci = { repository = "takahirox/riscv-rust" }
+ 
+ [dependencies]
+-fnv = "1.0.7"
+\ No newline at end of file
++fnv = "1.0.7"
++
++# KosabaOS fork: the Goldfish RTC reads the host clock
++# (Date.now()) on Wasm; native builds use std::time.
++[target.'cfg(target_arch = "wasm32")'.dependencies]
++js-sys = "0.3"
 diff --git a/cli/src/dummy_terminal.rs b/cli/src/dummy_terminal.rs
 index fa5c13a..c4ff622 100644
 --- a/cli/src/dummy_terminal.rs
@@ -465,16 +481,102 @@ index 0000000..d64c586
 +	}
 +}
 diff --git a/src/device/mod.rs b/src/device/mod.rs
-index caa3739..30f1cc0 100644
+index caa3739..182a83d 100644
 --- a/src/device/mod.rs
 +++ b/src/device/mod.rs
-@@ -2,3 +2,6 @@ pub mod clint;
+@@ -2,3 +2,7 @@ pub mod clint;
  pub mod plic;
  pub mod uart;
  pub mod virtio_block_disk;
 +pub mod host_bridge;
 +pub mod display;
 +pub mod audio;
++pub mod rtc;
+diff --git a/src/device/rtc.rs b/src/device/rtc.rs
+new file mode 100644
+index 0000000..22b780b
+--- /dev/null
++++ b/src/device/rtc.rs
+@@ -0,0 +1,79 @@
++// KosabaOS fork: Goldfish RTC device (not in upstream
++// riscv-rust).
++//
++// Read-only wall clock compatible with the Goldfish RTC
++// that QEMU's virt machine provides at 0x101000, so the
++// guest kernel's virt board driver (kernel/boards/virt/
++// rtc.c in KosabaOS) reads the host's current time in the
++// Wasm demo too instead of getting 0 (no wall clock).
++// See KosabaOS doc/time.md.
++//
++// Register map (byte accesses), base 0x101000:
++//   +0x00 TIME_LOW   read-only: low 32 bits of the Unix
++//                    epoch time in nanoseconds. Reading
++//                    the first byte latches the current
++//                    time, so the following bytes and
++//                    TIME_HIGH form one consistent value
++//   +0x04 TIME_HIGH  read-only: high 32 bits of the
++//                    latched value
++//
++// Writes are ignored: the host owns the clock, as in QEMU.
++// The MMU decomposes word loads low byte first, so the
++// latch on the +0x00 byte is what a 32-bit TIME_LOW read
++// triggers first.
++
++const BASE: u64 = 0x101000;
++
++pub struct Rtc {
++	latched_ns: u64
++}
++
++impl Rtc {
++	pub fn new() -> Self {
++		Rtc {
++			latched_ns: 0
++		}
++	}
++
++	/// Loads register content. `address` is the physical address.
++	pub fn load(&mut self, address: u64) -> u8 {
++		match address - BASE {
++			0x00 => {
++				self.latched_ns = now_epoch_ns();
++				(self.latched_ns & 0xff) as u8
++			},
++			0x01..=0x07 => {
++				let shift = (address - BASE) * 8;
++				((self.latched_ns >> shift) & 0xff) as u8
++			},
++			_ => 0
++		}
++	}
++
++	/// Stores register content. `address` is the physical address.
++	/// The clock is host-owned, so writes do nothing.
++	pub fn store(&mut self, _address: u64, _value: u8) {
++	}
++}
++
++/// Current Unix epoch time in nanoseconds. On Wasm this is
++/// the host's `Date.now()` (millisecond resolution, which
++/// is all a wall clock needs); elsewhere the system clock.
++#[cfg(target_arch = "wasm32")]
++fn now_epoch_ns() -> u64 {
++	let ms = js_sys::Date::now();
++	if ms <= 0.0 {
++		0
++	} else {
++		(ms as u64).saturating_mul(1_000_000)
++	}
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++fn now_epoch_ns() -> u64 {
++	use std::time::{SystemTime, UNIX_EPOCH};
++	match SystemTime::now().duration_since(UNIX_EPOCH) {
++		Ok(d) => d.as_nanos() as u64,
++		Err(_) => 0
++	}
++}
 diff --git a/src/device/uart.rs b/src/device/uart.rs
 index 9df6473..06e1ed8 100644
 --- a/src/device/uart.rs
@@ -586,20 +688,21 @@ index 8c2d644..7c4e69d 100644
  	pub fn get_cpu(&self) -> &Cpu {
  		&self.cpu
 diff --git a/src/mmu.rs b/src/mmu.rs
-index 82104ae..47b0e44 100644
+index 82104ae..8bf70a3 100644
 --- a/src/mmu.rs
 +++ b/src/mmu.rs
-@@ -14,6 +14,9 @@ use device::virtio_block_disk::VirtioBlockDisk;
+@@ -14,6 +14,10 @@ use device::virtio_block_disk::VirtioBlockDisk;
  use device::plic::Plic;
  use device::clint::Clint;
  use device::uart::Uart;
 +use device::host_bridge::HostBridge;
 +use device::display::Display;
 +use device::audio::Audio;
++use device::rtc::Rtc;
  use terminal::Terminal;
  
  /// Emulates Memory Management Unit. It holds the Main memory and peripheral
-@@ -33,6 +36,13 @@ pub struct Mmu {
+@@ -33,6 +37,15 @@ pub struct Mmu {
  	plic: Plic,
  	clint: Clint,
  	uart: Uart,
@@ -610,20 +713,23 @@ index 82104ae..47b0e44 100644
 +	display: Display,
 +	// KosabaOS fork: virtual audio device at 0x1000a000
 +	audio: Audio,
++	// KosabaOS fork: Goldfish RTC at 0x101000
++	rtc: Rtc,
  
  	/// Address translation can be affected `mstatus` (MPRV, MPP in machine mode)
  	/// then `Mmu` has copy of it.
-@@ -105,6 +115,9 @@ impl Mmu {
+@@ -105,6 +118,10 @@ impl Mmu {
  			plic: Plic::new(),
  			clint: Clint::new(),
  			uart: Uart::new(terminal),
 +			host_bridge: HostBridge::new(),
 +			display: Display::new(),
 +			audio: Audio::new(),
++			rtc: Rtc::new(),
  			mstatus: 0,
  			page_cache_enabled: false,
  			fetch_page_cache: FnvHashMap::default(),
-@@ -472,7 +485,12 @@ impl Mmu {
+@@ -472,7 +489,13 @@ impl Mmu {
  				0x0C000000..=0x0fffffff => self.plic.load(effective_address),
  				0x10000000..=0x100000ff => self.uart.load(effective_address),
  				0x10001000..=0x10001FFF => self.disk.load(effective_address),
@@ -631,13 +737,14 @@ index 82104ae..47b0e44 100644
 +				0x10009000..=0x100090ff => self.host_bridge.load(effective_address),
 +				0x1000a000..=0x1000a0ff => self.audio.load(effective_address),
 +				0x1000b000..=0x100317ff => self.display.load(effective_address),
++				0x00101000..=0x001010ff => self.rtc.load(effective_address),
 +				// KosabaOS fork: unimplemented MMIO reads return 0
-+				// (virtio slot scan and RTC probe expect this)
++				// (the virtio slot scan expects this)
 +				_ => 0
  			}
  		}
  	}
-@@ -553,7 +571,11 @@ impl Mmu {
+@@ -553,7 +576,12 @@ impl Mmu {
  				0x0c000000..=0x0fffffff => self.plic.store(effective_address, value),
  				0x10000000..=0x100000ff => self.uart.store(effective_address, value),
  				0x10001000..=0x10001FFF => self.disk.store(effective_address, value),
@@ -645,12 +752,13 @@ index 82104ae..47b0e44 100644
 +				0x10009000..=0x100090ff => self.host_bridge.store(effective_address, value),
 +				0x1000a000..=0x1000a0ff => self.audio.store(effective_address, value),
 +				0x1000b000..=0x100317ff => self.display.store(effective_address, value),
++				0x00101000..=0x001010ff => self.rtc.store(effective_address, value),
 +				// KosabaOS fork: unimplemented MMIO writes are ignored
 +				_ => {}
  			}
  		};
  	}
-@@ -864,6 +886,21 @@ impl Mmu {
+@@ -864,6 +892,21 @@ impl Mmu {
  	pub fn get_mut_uart(&mut self) -> &mut Uart {
  		&mut self.uart
  	}
