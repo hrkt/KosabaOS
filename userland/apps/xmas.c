@@ -3,21 +3,25 @@
  *   xmas [-c] [-q] [-s ms] [-n frames]
  *     画面中央の ASCII art のツリーに雪が降る。
  *     -s は 1 コマごとの待ちをミリ秒で指定する
- *     (既定 100)。-n はコマ数 (既定 150、既定の
+ *     (既定 250)。-n はコマ数 (既定 60、既定の
  *     速さで約 15 秒)。-c は色なし。-q は BGM なし。
  *     Ctrl-C で画面を片付けて終わる。
  *
  * BGM は単音のジングルベル (1857年、James Lord
  * Pierpont 作曲、パブリックドメイン。歌詞・編曲・
  * 録音・訳詞は使わず、旋律を自前で打ち込んだ) を
- * 整数演算のサイン波 + 2 倍音で生成し、audio syscall
- * (40〜42) で流す。11025Hz モノラルで、1 コマごとに
- * そのコマの時間分の PCM を書くので、絵と音が並行して
- * 進む。Web デモでは仮想オーディオデバイス経由で
- * ブラウザが再生し、FIFO が満ちると audio_write が
- * 待って実時間にペーシングされる。実機 K210 では
- * I2S 経由で鳴り、デバイスの無い QEMU では無音の
- * ダミーが受ける (doc/wasm-audio-design.md)。
+ * 整数演算の 2 オペレータ FM (鈴っぽい音) で生成し、
+ * audio syscall (40〜42) で流す。8000Hz モノラルで、
+ * 1 コマごとにそのコマの時間分の PCM を書くので、
+ * 絵と音が並行して進む。BGM が鳴っている間は
+ * sleep せず、audio_write の待ち (Web デモの FIFO
+ * 満杯、実機 K210 の I2S リング満杯) が実時間への
+ * ペーシングになる。ゲストの sleep は Wasm
+ * エミュレータ上では実時間より遅く進むため、sleep で
+ * 律速すると音の供給が再生に追いつかず、途切れが
+ * 繰り返して「ケロケロ」聞こえた (2026-12-25 実測、
+ * doc/wasm-audio-design.md)。デバイスの無い QEMU では
+ * 無音のダミーが即座に受けるので、絵は速く進む。
  * -s 0 (待ちなし) では音も鳴らさない。
  *
  * sl と同じく、絵もコードもここで書いた自作の
@@ -270,7 +274,7 @@ static void flakes_init(void)
         /* 最初から画面全体に降っている形にする */
         flakes[i].y = rng_below(ground_row);
         flakes[i].phase = rng_below(3);
-        flakes[i].divisor = 2 + rng_below(2);
+        flakes[i].divisor = 1 + (rng_below(3) == 0);
         flakes[i].ch = (rng_below(4) == 0) ? '*' : '.';
     }
 }
@@ -301,7 +305,7 @@ static void flakes_update(int frame)
             f->x = rng_below(cols);
             f->y = 0;
             f->phase = rng_below(3);
-            f->divisor = 2 + rng_below(2);
+            f->divisor = 1 + (rng_below(3) == 0);
             f->ch = (rng_below(4) == 0) ? '*' : '.';
         }
     }
@@ -329,7 +333,7 @@ static void draw_tree(int frame)
 
     /* 星。両脇の点が瞬く */
     canvas_put(cx, star_row, '*', 93);
-    if ((frame % 8) < 4) {
+    if ((frame % 4) < 2) {
         canvas_put(cx - 2, star_row, '.', 93);
         canvas_put(cx + 2, star_row, '.', 93);
     }
@@ -340,7 +344,6 @@ static void draw_tree(int frame)
     for (i = 0; i < foliage_h; i++) {
         int half = (foliage_h > 1)
             ? i * max_half / (foliage_h - 1) : 0;
-        int twinkle = frame / 5;
         int hash, hash2;
         y = foliage_top + i;
         /* 飾り散らしのハッシュは x が 1 増えるごとに
@@ -358,12 +361,11 @@ static void draw_tree(int frame)
                 c = '\\';
             else if (hash == 0) {
                 c = 'o';
-                color = ornament_colors
-                    [(x + y + twinkle) & 3];
+                color = ornament_colors[(x + y) & 3];
             } else if (hash2 == 0) {
                 c = '+';
                 color = ornament_colors
-                    [(x * 2 + y + twinkle + 1) & 3];
+                    [(x * 2 + y + 1) & 3];
             }
             canvas_put(x, y, c, color);
             hash += 4;
@@ -535,19 +537,21 @@ static void render_frame(void)
  * 作曲、パブリックドメイン。歌詞・編曲・録音・訳詞は
  * 使っていない)。音符は
  * MIDI 番号と拍数で持ち、1 拍 230ms で全 64 拍 =
- * 約 14.7 秒。既定の 150 コマ x 100ms = 15 秒に
+ * 約 14.7 秒。既定の 60 コマ x 250ms = 15 秒に
  * ちょうど収まる。長く降らせれば曲は繰り返す。
- * 音色はサイン波に 2 倍音を少し混ぜた単音で、
- * 簡易エンベロープ (アタック 5ms、リリース 40ms) を
- * かける。生成は整数演算だけ (karei の FM 描画とは
- * 桁が違う)。サンプルレートは単音には十分な
- * 11025Hz に落としてある: Wasm エミュレータ上では
- * 生成そのものより、カーネルの送出と MMIO 書き込みの
- * サンプルあたりコストが効くため
- * (doc/wasm-audio-design.md の実測参照) */
-#define BGM_RATE 11025
+ * 音色は 2 オペレータ FM の鈴っぽい単音で、
+ * 簡易エンベロープ (アタック 3ms、リリース 50ms) を
+ * かける。変調器は搬送波の 3.01 倍の周波数で、
+ * 変調の深さは音符の頭で最大、指数的に減衰する
+ * (鈴の倍音が先に消える形)。生成は整数演算だけ
+ * (karei の FM 描画とは桁が違う)。サンプルレートは
+ * 単音には十分な 8000Hz に落としてある: Wasm
+ * エミュレータ上では生成そのものより、カーネルの
+ * 送出と MMIO 書き込みのサンプルあたりコストが
+ * 効くため (doc/wasm-audio-design.md の実測参照) */
+#define BGM_RATE 8000
 #define BGM_BEAT_MS 230
-#define BGM_AMP 14000
+#define BGM_AMP 15000
 
 static const short sine_table[256] = {
     0, 804, 1608, 2410, 3212, 4011, 4808, 5602,
@@ -612,8 +616,11 @@ static int bgm_on;          /* audio_open できたか */
 static int bgm_note_idx;    /* いまの音符 */
 static int bgm_note_pos;    /* 音符内のサンプル位置 */
 static int bgm_note_len;    /* 音符のサンプル数 */
-static unsigned int bgm_phase;     /* 位相 (32bit 固定小数) */
+static unsigned int bgm_phase;     /* 搬送波の位相 (32bit 固定小数) */
 static unsigned int bgm_phase_inc; /* 1 サンプル分の位相増分 */
+static unsigned int bgm_mod_phase; /* 変調器の位相 */
+static unsigned int bgm_mod_inc;   /* 変調器の位相増分 (搬送波の 3.01 倍) */
+static int bgm_mod_amp;            /* 変調の深さ (位相単位 >> 16) */
 static int bgm_acc;         /* コマ時間→サンプル数の端数 */
 /* エンベロープは「振幅そのもの」を 16bit 固定小数で
  * 持ち、サンプルごとに増分を足すだけにする。
@@ -624,8 +631,8 @@ static int bgm_env;         /* いまの振幅 (16bit 固定小数) */
 static int bgm_env_attack;  /* アタック中の 1 サンプル増分 */
 static int bgm_env_decay;   /* 減衰中の 1 サンプル増分 (負) */
 static int bgm_env_release; /* リリース中の増分 (負) */
-#define BGM_ATTACK (BGM_RATE * 5 / 1000)   /* 5ms */
-#define BGM_RELEASE (BGM_RATE * 40 / 1000) /* 40ms */
+#define BGM_ATTACK (BGM_RATE * 3 / 1000)   /* 3ms */
+#define BGM_RELEASE (BGM_RATE * 50 / 1000) /* 50ms */
 
 /* MIDI 番号から周波数 (centi-Hz)。使う音だけ */
 static int bgm_freq_centi(int midi)
@@ -649,15 +656,22 @@ static void bgm_note_start(void)
     bgm_phase_inc = (unsigned int)(
         (unsigned long long)bgm_freq_centi(n->midi)
         * 4294967296ULL / (BGM_RATE * 100));
+    /* 変調器は搬送波の 3.01 倍。整数倍から少しずらすと
+     * 鈴らしい非調和な倍音になる。深さの初期値は
+     * 位相で約 2.9e8 (約 0.45 ラジアン) 分で、
+     * >> 16 した形で持つ */
+    bgm_mod_phase = 0;
+    bgm_mod_inc = bgm_phase_inc * 3 + bgm_phase_inc / 100;
+    bgm_mod_amp = 4500;
     /* エンベロープの増分をここで決める。アタックで
-     * BGM_AMP まで立ち上げ、音符全体で 3 割ほど
-     * ゆるやかに減衰し、終わり 40ms で落とす。
+     * BGM_AMP まで立ち上げ、音符全体で 5 割ほど
+     * 減衰し (鈴の余韻)、終わり 50ms で落とす。
      * 音符の切れ目が聞こえる形にする */
     bgm_env = 0;
     bgm_env_attack = (BGM_AMP << 16) / BGM_ATTACK;
-    bgm_env_decay = -((BGM_AMP * 3 / 10) << 16)
+    bgm_env_decay = -((BGM_AMP / 2) << 16)
         / bgm_note_len;
-    bgm_env_release = -((BGM_AMP * 4 / 5) << 16)
+    bgm_env_release = -((BGM_AMP * 11 / 20) << 16)
         / BGM_RELEASE;
 }
 
@@ -714,17 +728,26 @@ static int bgm_play_frame(int delay_ms)
             env = bgm_env;
             bgm_note_pos += seg;
             while (seg-- > 0) {
-                int s = sine_table[(phase >> 24) & 0xFF];
-                int h = sine_table[(phase >> 23) & 0xFF];
+                /* 2 オペレータ FM: 変調器のサインで
+                 * 搬送波の位相をずらす。深さ bgm_mod_amp は
+                 * サンプルごとに 1/512 ずつ指数減衰する
+                 * (時定数 512 サンプル = 64ms) */
+                int m = sine_table[(bgm_mod_phase >> 24)
+                                   & 0xFF];
+                int off = (m * bgm_mod_amp) << 1;
+                int s = sine_table[((phase
+                                     + (unsigned int)off)
+                                    >> 24) & 0xFF];
                 int v;
+                bgm_mod_phase += bgm_mod_inc;
+                bgm_mod_amp -= bgm_mod_amp >> 9;
                 phase += phase_inc;
                 env += env_step;
                 if (env < 0)
                     env = 0;
-                /* 基音 3 : 2 倍音 1。env は振幅そのもの
-                 * (16bit 固定小数) なので、掛けて
-                 * 32768 で割るだけで済む */
-                v = ((s * 3 + h) >> 2) * (env >> 16);
+                /* env は振幅そのもの (16bit 固定小数)
+                 * なので、掛けて 32768 で割るだけで済む */
+                v = s * (env >> 16);
                 pcm[i++] = (short)(v >> 15);
             }
             bgm_phase = phase;
@@ -758,8 +781,8 @@ static void cleanup_exit(long status)
 __attribute__((section(".text.start")))
 void _start(int argc, char **argv, char **envp)
 {
-    int delay_ms = 100; /* 雪らしく、既定はゆっくり */
-    int frames = 150;   /* 既定の速さで約 15 秒 */
+    int delay_ms = 250; /* 雪らしく、既定はゆっくり */
+    int frames = 60;    /* 既定の速さで約 15 秒 */
     int quiet = 0;      /* -q: BGM なし */
     int i, frame;
     const char *term;
@@ -862,16 +885,25 @@ void _start(int argc, char **argv, char **envp)
         render_frame();
         flakes_update(frame);
 
-        /* BGM は 1 コマ分を流す。Web デモや実機では
-         * audio_write が再生に合わせて待つので、その
-         * 分だけ後の sleep を短くして絵と音の速さを
-         * 揃える。Ctrl-C では audio_close せずに
-         * 終わる: カーネルの強制後始末がホスト側の
-         * 再生キューも捨てる */
+        /* BGM は 1 コマ分を流す。鳴っている間は
+         * sleep しない: audio_write の待ち (Web デモの
+         * FIFO 満杯、実機の I2S リング満杯) が実時間への
+         * ペーシングになる。ゲストの sleep で律速すると
+         * Wasm エミュレータ上では音の供給が再生に
+         * 追いつかず、途切れが繰り返してケロケロ
+         * 聞こえた (2026-12-25)。Ctrl-C では
+         * audio_close せずに終わる: カーネルの強制
+         * 後始末がホスト側の再生キューも捨てる */
         if (bgm_play_frame(delay_ms) != 0)
             cleanup_exit(130); /* Ctrl-C */
 
-        if (delay_ms > 0) {
+        if (bgm_on) {
+            /* 待ちが audio_write 側にあるので、ここでは
+             * 保留シグナルだけ確認する (-s 0 と同じ作法) */
+            if (syscall3(SYS_SIG_DISPOSITION, SIGINT,
+                         3, 0) == 1)
+                cleanup_exit(130); /* Ctrl-C */
+        } else if (delay_ms > 0) {
             long elapsed = syscall3(SYS_UPTIME, 0, 0, 0)
                 - frame_start;
             long remain = delay_ms - elapsed;

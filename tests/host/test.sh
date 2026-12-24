@@ -4345,7 +4345,7 @@ send COLUMNS=30 LINES=12 xmas -c -n 3 -s 10\n
 wait Merry Christmas!
 wait nish>
 send dmesg\n
-wait audio: close rate=11025
+wait audio: close rate=8000
 wait nish>
 send COLUMNS=30 LINES=12 xmas -q -c -n 2 -s 10\n
 wait Merry Christmas!
@@ -4362,7 +4362,7 @@ wait nish>
 send xmas -x\n
 wait usage: xmas
 wait nish>
-send COLUMNS=30 LINES=12 xmas -s 50 -n 1000\n
+send COLUMNS=30 LINES=12 xmas -s 50 -n 100000\n
 sleep 1
 send \003
 wait nish>
@@ -4377,7 +4377,7 @@ check_order "$out" \
     "Merry Christmas!" \
     "ci-after-xmas" \
     "Merry Christmas!" \
-    "audio: close rate=11025" \
+    "audio: close rate=8000" \
     "Merry Christmas!" \
     "ci-after-quiet" \
     "xmas - " \

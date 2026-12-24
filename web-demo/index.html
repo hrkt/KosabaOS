@@ -397,18 +397,34 @@ requestAnimationFrame(animationTick);
 // interleaved) into a FIFO device via the audio syscalls;
 // we take it out between run slices and play it with Web
 // Audio. Taking is the backpressure: we only take while
-// the scheduled queue is under about a second, so a full
-// FIFO makes the guest's audio_write wait and paces it to
-// real time. AudioBufferSourceNode chaining with an
+// the scheduled queue is under about three seconds, so a
+// full FIFO makes the guest's audio_write wait and paces
+// it to real time. AudioBufferSourceNode chaining with an
 // accumulated nextStartTime is enough for demo playback
 // (no AudioWorklet; keyboard latency is not the goal).
 // The AudioContext starts suspended until a user gesture,
 // so keydown/click handlers call ensureAudio(); typing
 // the command itself is the unlock.
+//
+// Playback is prebuffered: a new stream segment starts
+// only after about two seconds of PCM have accumulated
+// (or the guest goes quiet for 300ms, for short sounds).
+// Starting on the first chunk made the queue drain
+// whenever the emulator fell behind real time, and the
+// repeated short gaps sounded like amplitude modulation
+// ("kerokero", reported 2026-12-25). If the queue does
+// run dry mid-stream, the next segment rebuffers to
+// about a second instead of resuming after 80ms, so a
+// slow environment gets one longer pause rather than
+// rapid-fire gaps. Pitch is never bent to catch up.
 let audioCtx = null;
 let audioGain = null;
 let audioNextStart = 0;
 let audioSources = [];
+let audioPending = [];      // PCM chunks not yet scheduled
+let audioPendingSec = 0;    // their total duration
+let audioPendingSince = 0;  // wall time of last chunk
+let audioNeedSec = 2.0;     // prebuffer target
 
 function ensureAudio() {
   if (!audioCtx) {
@@ -430,24 +446,13 @@ function stopQueuedAudio() {
   }
   audioSources = [];
   audioNextStart = 0;
+  audioPending = [];
+  audioPendingSec = 0;
+  audioNeedSec = 2.0;
 }
 
-function pollAudio() {
-  if (typeof riscv.audio_take_pcm !== 'function') return;
-  // Forced stop (Ctrl-C in the guest): drop everything
-  // already scheduled, not just the FIFO remainder.
-  if (riscv.audio_take_flush()) stopQueuedAudio();
-  if (!audioCtx || audioCtx.state !== 'running') return;
-  const rate = riscv.audio_rate();
-  const channels = riscv.audio_channels();
-  if (!rate || (channels !== 1 && channels !== 2)) return;
+function schedulePcm(pcm, rate, channels, fadeIn) {
   const frameBytes = channels * 2;
-  const ahead = audioNextStart - audioCtx.currentTime;
-  if (ahead > 1.0) return; // queue full: leave PCM in FIFO
-  let maxBytes = Math.floor(
-    Math.max(0.25, 1.25 - ahead) * rate) * frameBytes;
-  maxBytes -= maxBytes % frameBytes;
-  const pcm = riscv.audio_take_pcm(maxBytes);
   const frames = Math.floor(pcm.length / frameBytes);
   if (frames === 0) return;
   const buffer = audioCtx.createBuffer(channels, frames, rate);
@@ -460,24 +465,90 @@ function pollAudio() {
   }
   const src = audioCtx.createBufferSource();
   src.buffer = buffer;
-  src.connect(audioGain);
-  // Start a little in the future when (re)buffering so a
-  // slow emulator slice does not immediately underrun;
-  // pitch is never bent to catch up.
-  const startAt = Math.max(audioNextStart,
-                           audioCtx.currentTime + 0.08);
-  src.start(startAt);
-  audioNextStart = startAt + frames / rate;
+  if (fadeIn) {
+    // Segment head: 10ms fade-in so a mid-waveform start
+    // does not click.
+    const g = audioCtx.createGain();
+    const startAt = Math.max(audioNextStart,
+                             audioCtx.currentTime + 0.05);
+    g.gain.setValueAtTime(0, startAt);
+    g.gain.linearRampToValueAtTime(1, startAt + 0.01);
+    src.connect(g);
+    g.connect(audioGain);
+    src.start(startAt);
+    audioNextStart = startAt + frames / rate;
+  } else {
+    src.connect(audioGain);
+    src.start(audioNextStart);
+    audioNextStart += frames / rate;
+  }
   audioSources.push(src);
   src.onended = () => {
     audioSources = audioSources.filter(s => s !== src);
   };
 }
 
+function pollAudio() {
+  if (typeof riscv.audio_take_pcm !== 'function') return;
+  // Forced stop (Ctrl-C in the guest): drop everything
+  // already scheduled, not just the FIFO remainder.
+  if (riscv.audio_take_flush()) stopQueuedAudio();
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const rate = riscv.audio_rate();
+  const channels = riscv.audio_channels();
+  if (!rate || (channels !== 1 && channels !== 2)) return;
+  const frameBytes = channels * 2;
+  const now = audioCtx.currentTime;
+  const ahead = audioNextStart - now;
+  const playing = ahead > 0;
+  if (!playing && audioNextStart !== 0) {
+    // Queue ran dry (or the stream ended): the next
+    // segment rebuffers to about a second.
+    audioNextStart = 0;
+    audioNeedSec = 1.0;
+  }
+  // Take while scheduled + pending stays under ~3s; the
+  // rest stays in the guest FIFO as backpressure.
+  const queued = Math.max(0, ahead) + audioPendingSec;
+  if (queued < 3.0) {
+    let maxBytes = Math.floor((3.25 - queued) * rate) * frameBytes;
+    maxBytes -= maxBytes % frameBytes;
+    const pcm = riscv.audio_take_pcm(maxBytes);
+    const frames = Math.floor(pcm.length / frameBytes);
+    if (frames > 0) {
+      audioPending.push(pcm);
+      audioPendingSec += frames / rate;
+      audioPendingSince = performance.now();
+    }
+  }
+  if (audioPending.length === 0) return;
+  if (playing) {
+    // Mid-stream: schedule everything pending contiguously.
+    for (const pcm of audioPending)
+      schedulePcm(pcm, rate, channels, false);
+    audioPending = [];
+    audioPendingSec = 0;
+    return;
+  }
+  // Not playing: wait for the prebuffer target, unless the
+  // guest has gone quiet (short sound / stream tail).
+  const quietMs = performance.now() - audioPendingSince;
+  if (audioPendingSec < audioNeedSec && quietMs < 300) return;
+  let first = true;
+  for (const pcm of audioPending) {
+    schedulePcm(pcm, rate, channels, first);
+    first = false;
+  }
+  audioPending = [];
+  audioPendingSec = 0;
+}
+
 // Run the emulator in time slices so the page stays responsive.
+// 20ms slices: shorter ones lose a larger share to the
+// setTimeout turnaround, which starves audio generation.
 function runSlice() {
   const start = performance.now();
-  while (performance.now() - start < 12) {
+  while (performance.now() - start < 20) {
     riscv.run_cycles(200000);
     drainOutput();
     pollBridge();
