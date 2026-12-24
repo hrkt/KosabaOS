@@ -504,6 +504,9 @@ if (materials.includes('iwac')) {
   send('man pwd');
   check('man pwd page',
     out.slice(chmodMark).includes('pwd -'));
+  send('man queue');
+  check('man queue page',
+    out.slice(chmodMark).includes('queue -'));
   cleanupTmp('/tmp/chmod-prog');
 }
 

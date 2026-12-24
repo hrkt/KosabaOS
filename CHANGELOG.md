@@ -114,6 +114,12 @@
 
 ### 変更
 
+- 同梱する IwaC を匿名構造体メンバ対応
+  (queue マクロ CIRCLEQ_ENTRY の
+  `struct { ... } hq;` 等の形。libc 0.20.0 で
+  sys/queue.h に CIRCLEQ 一式、sys/types.h に
+  caddr_t、man queue を追加。IwaC main `844c19c`)
+  へ追随した
 - `xmas` BGM の 1 拍を 230ms から 1875 サンプル
   (8000Hz で 234.375ms) にした。64 拍の旋律が
   ちょうど 15 秒になり、既定の 60 コマ × 250ms と

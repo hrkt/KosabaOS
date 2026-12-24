@@ -205,6 +205,7 @@ share/man/getenv.md iwac-materials/man/getenv.md file optional:iwac virt
 share/man/env.md iwac-materials/man/env.md file optional:iwac virt
 share/man/iwac.md iwac-materials/man/iwac.md file optional:iwac virt
 share/man/readv.md iwac-materials/man/readv.md file optional:iwac virt
+share/man/queue.md iwac-materials/man/queue.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
