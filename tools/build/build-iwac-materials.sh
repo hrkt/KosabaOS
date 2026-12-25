@@ -66,7 +66,7 @@ ARCH="$REPO/build/riscv64"
 mkdir -p "$ARCH"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-aa0d47f4ca0fc98b3122636e083fc9c1a6cbc889}
+IWAC_REV=${IWAC_REV:-7361e7a40382627b584ae42d8948d12b7331a4b8}
 OUT="$ARCH/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
@@ -102,7 +102,7 @@ else
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/libc/sys" "$OUT/examples" \
+mkdir -p "$OUT/libc/sys" "$OUT/libc/machine" "$OUT/examples" \
     "$OUT/userland/ports/wc" "$OUT/userland/ports/cat" \
     "$OUT/userland/ports/head" "$OUT/userland/ports/tail" \
     "$OUT/userland/ports/ls" "$OUT/userland/ports/echo" \
@@ -213,7 +213,10 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     userland/ports/mv/rm.c \
     $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
     > "$OUT/mv.elf")
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/rm \
+# rm も libc 0.21.0 の追加 (fcntl 等) で関数の
+# 署名表 (128) を超えるようになったため
+# --caps big が要る (実測、mv と同じ)
+(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/rm \
     userland/ports/rm/rm.c \
     $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
     > "$OUT/rm.elf")
@@ -341,6 +344,7 @@ echo "iwac-materials: wc/cat/head/tail/ls/echo/tee/tr/cut/uniq/true/false/fgrep/
 #       /usr/lib/kosaba_io.c
 cp "$SRC"/libc/*.c "$SRC"/libc/*.h "$OUT/libc/"
 cp "$SRC"/libc/sys/*.h "$OUT/libc/sys/"
+cp "$SRC"/libc/machine/*.h "$OUT/libc/machine/"
 cp "$SRC/examples/hello-libc.c" "$SRC/examples/hello-kosaba.c" \
    "$OUT/examples/"
 for tool in wc cat head; do
@@ -420,6 +424,8 @@ cp "$SRC/man/ls.md" "$SRC/man/echo.md" "$SRC/man/tee.md" \
    "$SRC/man/basename.md" "$SRC/man/dirname.md" \
    "$SRC/man/yes.md" "$SRC/man/pwd.md" \
    "$SRC/man/queue.md" \
+   "$SRC/man/abort.md" "$SRC/man/endian.md" \
+   "$SRC/man/fcntl.md" "$SRC/man/open.md" \
    "$OUT/man/"
 # man time は別名側の参照ページ。実体は ktime と同じ
 cat > "$OUT/man/time.md" <<'TIMEMANEOF'
