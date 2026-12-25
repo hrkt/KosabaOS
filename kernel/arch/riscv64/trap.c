@@ -324,6 +324,7 @@ void trap_init(void)
  * 83 getpid / 84 kill を先に開く */
 #define SYS_GETPID 83
 #define SYS_KILL 84
+#define SYS_SIG_MASK 85
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -1617,13 +1618,54 @@ static int cur_level(void)
 #define SIG_EINTR (-4)  /* 待ちの打ち切り戻り値 (EINTR 相当) */
 
 static int sig_disp[VM_LEVELS][2];     /* [段][0=INT, 1=TERM] */
-static int sig_pending[VM_LEVELS];     /* ビット 0=INT、1=TERM */
+static int sig_pending[VM_LEVELS];     /* ビット 0=INT、1=TERM。
+                                        * マスク中の保留もここに
+                                        * 覚える (解除で届ける) */
+static int sig_mask[VM_LEVELS];        /* シグナルマスク。
+                                        * ビットは pending と同じ
+                                        * 並び (0=INT、1=TERM)。
+                                        * syscall 85 の外向き表現
+                                        * (ビット位置 = 番号) とは
+                                        * 変換して渡す */
 static int console_raw;                /* 1 = raw モード */
 static int console_raw_level = -1;     /* raw にした段 (-1 = なし) */
 
 static int sig_index(int sig)
 {
     return sig == SIG_INT ? 0 : sig == SIG_TERM ? 1 : -1;
+}
+
+/* マスクの外向き表現 (syscall 85、doc/syscalls.md):
+ * 64 ビットのビット列で、ビット位置はシグナル番号
+ * そのもの (SIGINT = 1<<2、SIGTERM = 1<<15)。
+ * SIGKILL (1<<9) と存在しないシグナルのビットは
+ * 入力では黙って無視し、出力にも現れない
+ * (POSIX sigprocmask: SIGKILL は止められない。
+ * sigfillset の全ビット指定をそのまま受けるため) */
+#define SIG_MASK_BIT(sig) (1ULL << (sig))
+
+static int sig_mask_from_user(uint64_t bits)
+{
+    int m = 0;
+    if (bits & SIG_MASK_BIT(SIG_INT)) {
+        m |= 1 << 0;
+    }
+    if (bits & SIG_MASK_BIT(SIG_TERM)) {
+        m |= 1 << 1;
+    }
+    return m;
+}
+
+static uint64_t sig_mask_to_user(int m)
+{
+    uint64_t bits = 0;
+    if (m & (1 << 0)) {
+        bits |= SIG_MASK_BIT(SIG_INT);
+    }
+    if (m & (1 << 1)) {
+        bits |= SIG_MASK_BIT(SIG_TERM);
+    }
+    return bits;
 }
 
 static int level_of_runner(int runner)
@@ -1640,6 +1682,7 @@ static void sig_level_cleanup(int level, int runner)
     sig_disp[level][0] = SIG_ACT_DFL;
     sig_disp[level][1] = SIG_ACT_DFL;
     sig_pending[level] = 0;
+    sig_mask[level] = 0;
     if (console_raw_level == level) {
         console_raw = 0;
         console_raw_level = -1;
@@ -1649,7 +1692,8 @@ static void sig_level_cleanup(int level, int runner)
 }
 
 /* exec の子・job_run のジョブへの継承: 無視は引き継ぎ、
- * 捕捉は既定へ戻す (Unix の約束)。保留は引き継がない */
+ * 捕捉は既定へ戻す (Unix の約束)。マスクも引き継ぐ
+ * (POSIX の exec の約束)。保留は引き継がない */
 static void sig_inherit(int dst_level, int src_level)
 {
     int i;
@@ -1659,15 +1703,19 @@ static void sig_inherit(int dst_level, int src_level)
                 ? SIG_ACT_IGN : SIG_ACT_DFL;
     }
     sig_pending[dst_level] = 0;
+    sig_mask[dst_level] = sig_mask[src_level];
 }
 
 /* 今の走者に捕捉済みの保留があるか (待ちの打ち切り判定)。
- * あれば消して 1 を返す */
+ * あれば消して 1 を返す。マスク中の保留は数えない
+ * (解除されるまで待ちを -4 で打ち切らない。
+ * POSIX sigprocmask の約束) */
 static int sig_take_pending_cur(void)
 {
     int level = cur_level();
-    if (sig_pending[level] != 0) {
-        sig_pending[level] = 0;
+    int ready = sig_pending[level] & ~sig_mask[level];
+    if (ready != 0) {
+        sig_pending[level] &= ~ready;
         return 1;
     }
     return 0;
@@ -2534,6 +2582,15 @@ static int send_signal(uint64_t *frame, int runner, int sig)
     if (sig != SIG_KILL && idx >= 0) {
         int disp = sig_disp[level][idx];
         if (disp == SIG_ACT_IGN) {
+            return 0;
+        }
+        if (sig_mask[level] & (1 << idx)) {
+            /* マスク中 (syscall 85): 届けず保留として
+             * 覚えるだけ。ジョブも起こさない。解除
+             * (sig_mask の UNBLOCK / SETMASK) の時点で
+             * 動作に従って届ける。SIGKILL はここへ
+             * 来ない (マスクできない) */
+            sig_pending[level] |= (1 << idx);
             return 0;
         }
         if (disp == SIG_ACT_CATCH) {
@@ -4634,8 +4691,9 @@ static int do_syscall(uint64_t *frame)
                 if (signal_poll_input(frame)) {
                     return 1;
                 }
-                if (sig_pending[cur_level()] != 0) {
-                    break;
+                if ((sig_pending[cur_level()] &
+                     ~sig_mask[cur_level()]) != 0) {
+                    break;  /* マスク中の保留では起きない */
                 }
                 trap_poll_priority();
                 sched_poll();
@@ -5584,13 +5642,26 @@ static int do_syscall(uint64_t *frame)
         } else if (act == -1) {
             frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
         } else if (act == 3) {
-            frame[FRAME_A0] =
-                (sig_pending[level] & (1 << idx)) ? 1 : 0;
-            sig_pending[level] &= ~(1 << idx);
+            /* マスク中の保留はまだ届いていないので
+             * 確認でも見せず、消しもしない */
+            if (sig_mask[level] & (1 << idx)) {
+                frame[FRAME_A0] = 0;
+            } else {
+                frame[FRAME_A0] =
+                    (sig_pending[level] & (1 << idx)) ? 1 : 0;
+                sig_pending[level] &= ~(1 << idx);
+            }
         } else if (act >= 0 && act <= 2) {
             frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
             sig_disp[level][idx] = act;
-            if (act != SIG_ACT_CATCH) {
+            if (act == SIG_ACT_IGN) {
+                /* 無視にしたら保留は捨てる (POSIX) */
+                sig_pending[level] &= ~(1 << idx);
+            } else if (act != SIG_ACT_CATCH &&
+                       !(sig_mask[level] & (1 << idx))) {
+                /* 既定へ戻したら保留は消す。ただし
+                 * マスク中は解除の時点で既定動作を
+                 * 届けるため残す */
                 sig_pending[level] &= ~(1 << idx);
             }
         } else {
@@ -5636,6 +5707,65 @@ static int do_syscall(uint64_t *frame)
             return 1;  /* frame は次の走者の文脈 */
         }
         break;
+    case SYS_SIG_MASK: {
+        /* sig_mask (85): 自分のシグナルマスクを変える
+         * (doc/syscalls.md のシグナルの節)。参照仕様は
+         * POSIX sigprocmask (IEEE Std 1003.1) で、
+         * a0 = how (0 = SIG_BLOCK、1 = SIG_UNBLOCK、
+         * 2 = SIG_SETMASK、-1 = 問い合わせのみ)、
+         * a1 = マスクのビット列 (ビット位置 = 番号)。
+         * 戻り値は変更前のマスク (oldset 相当)、
+         * how が不正なら -1。SIGKILL と存在しない
+         * シグナルのビットは黙って無視する。
+         * 解除で届く保留はこの呼び出しの中で届ける:
+         * 既定なら終了 (戻らない)、捕捉なら保留を
+         * 残して次の待ちの -4 / 保留確認で気づく形、
+         * 無視なら捨てる */
+        int how = (int)frame[FRAME_A0];
+        int level = cur_level();
+        int old = sig_mask[level];
+        int want = sig_mask_from_user(frame[FRAME_A1]);
+        int now, deliver, i;
+        if (how == -1) {
+            frame[FRAME_A0] = sig_mask_to_user(old);
+            break;
+        }
+        if (how == 0) {          /* SIG_BLOCK */
+            now = old | want;
+        } else if (how == 1) {   /* SIG_UNBLOCK */
+            now = old & ~want;
+        } else if (how == 2) {   /* SIG_SETMASK */
+            now = want;
+        } else {
+            frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        sig_mask[level] = now;
+        frame[FRAME_A0] = sig_mask_to_user(old);
+        /* 今回の変更で外れたマスクの保留を届ける */
+        deliver = sig_pending[level] & old & ~now;
+        for (i = 0; i < 2; i++) {
+            int sig;
+            if (!(deliver & (1 << i))) {
+                continue;
+            }
+            sig_pending[level] &= ~(1 << i);
+            if (sig_disp[level][i] == SIG_ACT_IGN) {
+                continue;        /* 無視: 捨てる */
+            }
+            if (sig_disp[level][i] == SIG_ACT_CATCH) {
+                /* 保留に戻す。次の待ちの -4 か
+                 * 保留確認 (28 の a1 = 3) で気づく */
+                sig_pending[level] |= (1 << i);
+                continue;
+            }
+            sig = i == 0 ? SIG_INT : SIG_TERM;
+            if (send_signal(frame, cur_runner, sig)) {
+                return 1;  /* 終了して次の走者へ */
+            }
+        }
+        break;
+    }
     case SYS_MMAP: {
         /* mmap (24): 匿名メモリ領域を割り当てる。
          * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は
