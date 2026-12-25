@@ -210,6 +210,8 @@ share/man/abort.md iwac-materials/man/abort.md file optional:iwac virt
 share/man/endian.md iwac-materials/man/endian.md file optional:iwac virt
 share/man/fcntl.md iwac-materials/man/fcntl.md file optional:iwac virt
 share/man/open.md iwac-materials/man/open.md file optional:iwac virt
+share/man/sigprocmask.md iwac-materials/man/sigprocmask.md file optional:iwac virt
+share/man/mkstemp.md iwac-materials/man/mkstemp.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
