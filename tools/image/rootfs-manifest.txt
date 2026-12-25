@@ -206,6 +206,10 @@ share/man/env.md iwac-materials/man/env.md file optional:iwac virt
 share/man/iwac.md iwac-materials/man/iwac.md file optional:iwac virt
 share/man/readv.md iwac-materials/man/readv.md file optional:iwac virt
 share/man/queue.md iwac-materials/man/queue.md file optional:iwac virt
+share/man/abort.md iwac-materials/man/abort.md file optional:iwac virt
+share/man/endian.md iwac-materials/man/endian.md file optional:iwac virt
+share/man/fcntl.md iwac-materials/man/fcntl.md file optional:iwac virt
+share/man/open.md iwac-materials/man/open.md file optional:iwac virt
 share/bc.library iwac-materials/bc.library file optional:iwac virt
 share/doc/iwac/NOTICE.md iwac-materials/NOTICE.md file optional:iwac virt
 share/examples/hello-libc.c iwac-materials/examples/hello-libc.c file optional:iwac virt
@@ -302,6 +306,9 @@ share/userland/own/bc/README.md iwac-materials/userland/own/bc/README.md file op
 share/userland/own/env/env.c iwac-materials/userland/own/env/env.c file optional:iwac virt
 share/userland/own/env/README.md iwac-materials/userland/own/env/README.md file optional:iwac virt
 include/assert.h iwac-materials/libc/assert.h file optional:iwac virt
+lib/abort.c iwac-materials/libc/abort.c file optional:iwac virt
+include/endian.h iwac-materials/libc/endian.h file optional:iwac virt
+include/machine/endian.h iwac-materials/libc/machine/endian.h file optional:iwac virt
 lib/ctype.c iwac-materials/libc/ctype.c file optional:iwac virt
 include/ctype.h iwac-materials/libc/ctype.h file optional:iwac virt
 lib/deflate.c iwac-materials/libc/deflate.c file optional:iwac virt

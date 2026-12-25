@@ -507,6 +507,18 @@ if (materials.includes('iwac')) {
   send('man queue');
   check('man queue page',
     out.slice(chmodMark).includes('queue -'));
+  send('man abort');
+  check('man abort page',
+    out.slice(chmodMark).includes('abort -'));
+  send('man endian');
+  check('man endian page',
+    out.slice(chmodMark).includes('endian -'));
+  send('man fcntl');
+  check('man fcntl page',
+    out.slice(chmodMark).includes('fcntl -'));
+  send('man open');
+  check('man open page',
+    out.slice(chmodMark).includes('open -'));
   cleanupTmp('/tmp/chmod-prog');
 }
 

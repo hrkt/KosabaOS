@@ -124,6 +124,19 @@
 
 ### 変更
 
+- 同梱する IwaC を BDB 段8
+  (libc の名前・キャスト越し書き込み・
+  構造体の代入・Duff's device。libc 0.21.0 で
+  endian.h / machine/endian.h、abort、
+  open の O_EXCL (既存で EEXIST) と
+  O_SHLOCK / O_EXLOCK (ENOSYS)、
+  fcntl の F_GETFD / F_SETFD (FD_CLOEXEC の
+  往復) を追加し、man abort / endian /
+  fcntl / open を同梱した。IwaC main
+  `7361e7a`、Berkeley DB 1.85 の通過は
+  21/31) へ追随した。OS 側の flock 相当、
+  FD_CLOEXEC の子起動時の実クローズ、
+  SIGABRT の実体はまだ無く、受け口まで
 - 同梱する IwaC を BDB 段7
   (`->` メンバへの複合代入と左辺評価1回。
   `(p)->flags &= ~(f)` の形と全演算子
