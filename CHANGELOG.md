@@ -25,6 +25,16 @@
 
 ### 追加
 
+- シグナルマスク syscall 85 (sig_mask) を実装した
+  (POSIX sigprocmask 相当、doc/signal-design.md)。
+  実行単位ごとにマスクを持ち、マスク中の SIGINT /
+  SIGTERM は保留として覚えて解除の時点で届ける。
+  SIGKILL は止められず、全ビット指定
+  (sigfillset 相当) もそのまま受ける。マスクは
+  exec の子とジョブへ継承する。Berkeley DB 1.85 が
+  ファイル操作中の割り込みを止めるための口で、
+  libc 側の sigset_t 一式は IwaC 側で足す
+
 - 音声時計 syscall 53 (audio_clock) を実装した
   (予約番号の使用開始、doc/realtime-audio-design.md
   段3)。再生済みフレーム数・まだ鳴っていない

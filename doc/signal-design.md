@@ -25,6 +25,15 @@ Ctrl+文字変換 (実機で Ctrl-C を送るための前提)、
 libc の signal / kill (IwaC 側)。Nish 組み込みは
 外部版 kill と被るため nikill とした。
 
+追記 (2026-12-25): シグナルマスク (sig_mask 85、
+POSIX sigprocmask 相当) を実装した。Berkeley DB
+1.85 が sigfillset / sigprocmask でファイル操作中の
+割り込みを止めるためで、libc 側の sigset_t 一式は
+IwaC 側で足す。仕様の正本は doc/syscalls.md の
+シグナルの節 (マスク表現はビット位置 = 番号の
+ビット列を値で渡す形、SIGKILL は止められない、
+解除で保留を届ける、exec / job_run へ継承)。
+
 発端は、Nish で前面プログラムを Ctrl-C で止めたい、
 という要求である。現状は前面プログラムが終わるまで
 待つか、別経路からジョブを強制終了するしかない。

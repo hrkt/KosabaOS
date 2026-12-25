@@ -4509,6 +4509,71 @@ fi
 fi
 report "CJ chmod bundle" $rc
 
+echo "== scenario CK: signal mask (sig_mask 85) =="
+# シグナルマスク (POSIX sigprocmask 相当、doc/syscalls.md
+# のシグナルの節)。sigtest の自己完結モードで、全ビット
+# BLOCK でも old / 問い合わせに KILL が現れないこと、
+# マスク中の自分宛て INT / TERM が保留になって生き残り
+# 解除で既定動作により終わること、捕捉では保留確認が
+# 解除前 0・解除後 1 で sleep が -4 にならないこと、
+# SIGKILL がマスクをすり抜けること、exec の子へマスクが
+# 継承されること、Ctrl-C がマスク中は sleep を打ち切らず
+# 解除で届くことを見る
+drive test-ck1.log 60 <<'EOF'
+wait nish>
+send /test/sigtest mask\n
+wait sigtest mask alive
+wait nish>
+send /test/sigtest maskterm\n
+wait sigtest maskterm alive
+wait nish>
+send /test/sigtest maskcatch\n
+wait sigtest maskcatch delivered=1
+wait nish>
+send /test/sigtest maskkill\n
+wait sigtest maskkill ready
+wait nish>
+send /test/sigtest maskexec\n
+wait sigtest maskexec returned 0
+wait nish>
+send /test/sigtest maskwait\n
+wait sigtest maskwait ready
+send \003
+wait sigtest maskwait woke 0
+wait nish>
+send niecho ck-done\n
+wait ck-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-ck1.log)
+rc=0
+check_order "$out" "sigtest mask old=0" \
+    "sigtest mask query=32772" \
+    "sigtest mask pending=0" \
+    "sigtest mask badhow=-1" \
+    "sigtest mask alive" \
+    "sigtest maskterm alive" \
+    "sigtest maskcatch pending=0" \
+    "sigtest maskcatch sleep=0" \
+    "sigtest maskcatch delivered=1" \
+    "sigtest maskkill ready" \
+    "sigtest maskquery 32768" \
+    "sigtest maskexec returned 0" \
+    "sigtest maskwait ready" \
+    "sigtest maskwait woke 0" \
+    "ck-done" \
+    "[kernel] back from user program" || rc=1
+case "$out" in
+    *"sigtest mask survived"*|*"sigtest maskterm survived"*|\
+    *"sigtest maskkill survived"*|*"sigtest maskwait survived"*)
+        echo "  masked signal was not delivered on unblock"
+        rc=1
+        ;;
+esac
+report "CK signal mask (sig_mask 85)" $rc
+
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then
     echo "ALL PASS"
