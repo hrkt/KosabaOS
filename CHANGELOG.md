@@ -124,6 +124,16 @@
 
 ### 変更
 
+- 同梱する IwaC をプリプロセッサ段3と
+  sigset libc (`-D` / `-U` オプション。
+  `-D名前` は 1、`-D名前=値`、関数マクロ
+  形式も可。`-I` / `-std` と書いた順に効く。
+  libc 0.22.0 で sigset_t 一式 /
+  sigprocmask (syscall 85 sig_mask の
+  libc 側) と mkstemp を追加し、
+  man sigprocmask / mkstemp を同梱した。
+  IwaC main `e155e85`、Berkeley DB 1.85 の
+  通過は 28/31) へ追随した
 - 同梱する IwaC を BDB 段8
   (libc の名前・キャスト越し書き込み・
   構造体の代入・Duff's device。libc 0.21.0 で
