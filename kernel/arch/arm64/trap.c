@@ -106,15 +106,34 @@ static void gicv3_init(void)
     __asm__ volatile("msr S3_0_C12_C12_7, %0; isb" : : "r"(1ULL)); /* ICC_IGRPEN1_EL1 */
 }
 
+static int pmu_has_instret;
+
 static void pmu_init(void)
 {
     /* PMU: サイクルカウンタ (PMCCNTR_EL0) と命令数カウンタ 0 (INST_RETIRED = 0x08) を起動 */
-    uint64_t pmcr;
+    uint64_t pmcr, ceid0, i0, i1;
+    volatile int k;
+
     __asm__ volatile("mrs %0, pmcr_el0" : "=r"(pmcr));
     pmcr |= (1ULL << 0) | (1ULL << 1) | (1ULL << 2); /* E | P | C */
     __asm__ volatile("msr pmcr_el0, %0" : : "r"(pmcr));
     __asm__ volatile("msr pmevtyper0_el0, %0" : : "r"(0x08ULL));
     __asm__ volatile("msr pmcntenset_el0, %0; isb" : : "r"((1ULL << 31) | 1ULL));
+
+    /* INST_RETIRED (0x08) が実際に進むかを短く確認する。
+     * 実機 Cortex-A53/A73 では pmevcntr0_el0 が進むが、QEMU TCG では
+     * イベントカウンタが未実装で 0 のままになるため、その場合は
+     * PMCCNTR_EL0 へフォールバックする */
+    __asm__ volatile("mrs %0, pmceid0_el0" : "=r"(ceid0));
+    if (((pmcr >> 11) & 0x1F) > 0 && (ceid0 & (1ULL << 8))) {
+        __asm__ volatile("isb; mrs %0, pmevcntr0_el0" : "=r"(i0));
+        for (k = 0; k < 64; k++) {
+        }
+        __asm__ volatile("isb; mrs %0, pmevcntr0_el0" : "=r"(i1));
+        pmu_has_instret = (i1 > i0) ? 1 : 0;
+    } else {
+        pmu_has_instret = 0;
+    }
 }
 
 static uint64_t timer_freq;
@@ -155,7 +174,11 @@ uint64_t arch_perf_read(uint64_t kind)
         return v;
     }
     if (kind == 1) {
-        __asm__ volatile("mrs %0, pmevcntr0_el0" : "=r"(v));
+        if (pmu_has_instret) {
+            __asm__ volatile("mrs %0, pmevcntr0_el0" : "=r"(v));
+        } else {
+            __asm__ volatile("mrs %0, pmccntr_el0" : "=r"(v));
+        }
         return v;
     }
     return (uint64_t)-1;

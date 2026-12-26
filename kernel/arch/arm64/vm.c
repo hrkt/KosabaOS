@@ -422,6 +422,38 @@ void vm_init(void)
     kputs("vm: ARMv8 39-bit paging on (identity map)\n");
 }
 
+void vm_init_secondary(void)
+{
+    uint64_t mair, tcr, sctlr;
+
+    mair = (0xFFULL << 0) | (0x00ULL << 8);
+    tcr = (25ULL << 0) | (1ULL << 8) | (1ULL << 10) | (3ULL << 12) |
+          (0ULL << 14) | (1ULL << 23) | (2ULL << 32);
+
+    __asm__ volatile(
+        "msr mair_el1, %0\n"
+        "msr tcr_el1, %1\n"
+        "msr ttbr0_el1, %2\n"
+        "isb\n"
+        "tlbi vmalle1\n"
+        "dsb ish\n"
+        "isb\n"
+        :
+        : "r"(mair), "r"(tcr), "r"((uint64_t)l1_table)
+        : "memory");
+
+    __asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+    sctlr |= (1ULL << 0) | (1ULL << 2) | (1ULL << 3) | (1ULL << 4) |
+             (1ULL << 12);
+    sctlr &= ~((1ULL << 1) | (1ULL << 19));
+    __asm__ volatile(
+        "msr sctlr_el1, %0\n"
+        "isb\n"
+        :
+        : "r"(sctlr)
+        : "memory");
+}
+
 void vm_fault_demo(void)
 {
     volatile unsigned char *p = (volatile unsigned char *)0x60000000ULL;

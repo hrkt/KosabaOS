@@ -11,6 +11,7 @@
 #define VM_LEVELS (EXEC_MAX_DEPTH + 1 + JOB_MAX)
 
 void vm_init(void);
+void vm_init_secondary(void);
 void vm_fault_demo(void);
 
 #define USER_CODE_VA       0x40000000UL
