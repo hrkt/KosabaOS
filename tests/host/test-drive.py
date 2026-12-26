@@ -147,21 +147,31 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--timeout", type=float, required=True)
     ap.add_argument("--qemu", required=True)
+    ap.add_argument("--arch", default="riscv64",
+                    choices=("riscv64", "arm64"))
     ap.add_argument("extra", nargs="*",
                     help="QEMU への追加引数 (-smp 2 等)")
     args = ap.parse_args()
 
     steps = parse_steps(sys.stdin.read())
 
-    cmd = [args.qemu, "-machine", "virt"]
-    # -serial を明示するシナリオ (AL) 以外は -nographic の
-    # stdio mux を使う (従来どおり)。Ctrl-A (0x01) を mux が
-    # 食う注意も従来どおりで、送るバイト列側で避ける
-    if "-serial" not in args.extra:
-        cmd += ["-nographic"]
-    cmd += args.extra
-    cmd += ["-bios", "default", "-kernel", "kernel.bin",
-            "-m", "128M"]
+    if args.arch == "arm64":
+        cmd = [args.qemu, "-machine", "virt,gic-version=3",
+               "-cpu", "cortex-a53"]
+        if "-serial" not in args.extra:
+            cmd += ["-nographic"]
+        cmd += args.extra
+        cmd += ["-kernel", "kernel.elf", "-m", "256M"]
+    else:
+        cmd = [args.qemu, "-machine", "virt"]
+        # -serial を明示するシナリオ (AL) 以外は -nographic の
+        # stdio mux を使う (従来どおり)。Ctrl-A (0x01) を mux が
+        # 食う注意も従来どおりで、送るバイト列側で避ける
+        if "-serial" not in args.extra:
+            cmd += ["-nographic"]
+        cmd += args.extra
+        cmd += ["-bios", "default", "-kernel", "kernel.bin",
+                "-m", "128M"]
 
     drv = Driver(cmd, args.log, args.timeout)
     ok = True

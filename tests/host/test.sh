@@ -29,57 +29,85 @@ fi
 set -u
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
-OUT="$REPO/build/riscv64"
+ARCH=${ARCH:-riscv64}
+OUT="$REPO/build/$ARCH"
 mkdir -p "$OUT"
 cd "$OUT"
 
 # QEMU の選択は build.sh と同じ優先順位
 TOOLS_DIR=$(CDPATH= cd -- "$REPO/../tools" 2>/dev/null && pwd || true)
-if [ -z "${QEMU:-}" ] && [ -n "$TOOLS_DIR" ] && [ -x "$TOOLS_DIR/qemu/qemu-system-riscv64" ]; then
-    QEMU="$TOOLS_DIR/qemu/qemu-system-riscv64"
+if [ "$ARCH" = arm64 ]; then
+    if [ -z "${QEMU:-}" ] && [ -n "$TOOLS_DIR" ] && [ -x "$TOOLS_DIR/qemu-arm/qemu-system-aarch64" ]; then
+        QEMU="$TOOLS_DIR/qemu-arm/qemu-system-aarch64"
+    fi
+    QEMU=${QEMU:-qemu-system-aarch64}
+    VM_BANNER="vm: ARMv8 39-bit paging on"
+    HELLO_BANNER="hello from KosabaOS (EL1)"
+    PF_BANNER="page fault (ec=37)"
+    PF_ADDR="far=0x0000000060000000"
+    POOL_BANNER="page: pool total 24576, free 24576"
+    POOL_ALLOC="page: alloc 0x0000000044000000"
+else
+    if [ -z "${QEMU:-}" ] && [ -n "$TOOLS_DIR" ] && [ -x "$TOOLS_DIR/qemu/qemu-system-riscv64" ]; then
+        QEMU="$TOOLS_DIR/qemu/qemu-system-riscv64"
+    fi
+    QEMU=${QEMU:-qemu-system-riscv64}
+    VM_BANNER="vm: Sv39 paging on"
+    HELLO_BANNER="hello from KosabaOS (S-mode)"
+    PF_BANNER="page fault (code=13)"
+    PF_ADDR="stval=0x0000000060000000"
+    POOL_BANNER="page: pool total 24064, free 24064"
+    POOL_ALLOC="page: alloc 0x0000000082200000"
 fi
-QEMU=${QEMU:-qemu-system-riscv64}
 
 # Ikesu 合流テスト (シナリオ U) の素材。build.sh と同じ解決
 # 方法で、3 点そろっているときだけ U が有効になる
 IKESU_DIR=${IKESU_DIR:-$REPO/../../ikesu}
 ikesu_have=1
-for f in build/ikesu build/player.wasm testdata/test.mp3; do
-    if [ ! -f "$IKESU_DIR/$f" ]; then
-        ikesu_have=0
-    fi
-done
+if [ "$ARCH" != riscv64 ]; then
+    ikesu_have=0
+else
+    for f in build/ikesu build/player.wasm testdata/test.mp3; do
+        if [ ! -f "$IKESU_DIR/$f" ]; then
+            ikesu_have=0
+        fi
+    done
+fi
 
 # nami (シナリオ AC) の素材。userland/nami/build-nami.sh の成果物が
 # そろっているときだけ AC が有効になる (U と同じ扱い)
 nami_have=1
-for f in "$REPO/userland/nami/nami" "$REPO/userland/nami/wavgen"; do
-    if [ ! -f "$f" ]; then
-        nami_have=0
-    fi
-done
+if [ "$ARCH" != riscv64 ]; then
+    nami_have=0
+else
+    for f in "$REPO/userland/nami/nami" "$REPO/userland/nami/wavgen"; do
+        if [ ! -f "$f" ]; then
+            nami_have=0
+        fi
+    done
+fi
 
 # recv (シナリオ AL) の素材。userland/apps/recv/build-recv.sh の成果物が
 # あるときだけ AL が有効になる (AC と同じ扱い)
 recv_have=1
-if [ ! -f "$REPO/userland/apps/recv/recv" ]; then
+if [ "$ARCH" != riscv64 ] || [ ! -f "$REPO/userland/apps/recv/recv" ]; then
     recv_have=0
 fi
 
 # fnv (シナリオ BG) の素材。userland/apps/fnv/build-fnv.sh の成果物が
 # あるときだけ BG が有効になる (AL と同じ扱い)
 fnv_have=1
-if [ ! -f "$REPO/userland/apps/fnv/fnv" ]; then
+if [ "$ARCH" != riscv64 ] || [ ! -f "$REPO/userland/apps/fnv/fnv" ]; then
     fnv_have=0
 fi
 
-echo "== build == (takes a few seconds; QEMU runs make Ctrl-C"
+echo "== build ($ARCH) == (takes a few seconds; QEMU runs make Ctrl-C"
 echo "   ineffective while they run -- Ctrl-A x ends that QEMU)"
-if ! (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1; then
+if ! (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh "$ARCH") > build-test.log 2>&1; then
     echo "FAIL: build (see build-test.log)"
     exit 1
 fi
-echo "build ok (QEMU=$QEMU)"
+echo "build ok (ARCH=$ARCH, QEMU=$QEMU)"
 
 fails=0
 
@@ -141,7 +169,7 @@ drive() {
     # 無いと test-drive.py の argparse が未知の
     # オプションとして弾く
     python3 "$SCRIPT_DIR/test-drive.py" --log "$_log" --timeout "$_tmo" \
-        --qemu "$QEMU" -- "$@" || true
+        --qemu "$QEMU" --arch "$ARCH" -- "$@" || true
 }
 
 echo "== scenario A: boot =="
@@ -165,7 +193,7 @@ wait [kernel] back from user program
 EOF
 out=$(strip_ticks < test-a.log)
 if grep -qaE '\[[2-9][0-9]*\]' test-a.log; then tick_ok=0; else tick_ok=1; fi
-check_order "$out" "vm: Sv39 paging on" "hello from KosabaOS (S-mode)"
+check_order "$out" "$VM_BANNER" "$HELLO_BANNER"
 order_ok=$?
 [ "$tick_ok" -eq 0 ] && [ "$order_ok" -eq 0 ]
 report "A boot + paging + time advances" $?
@@ -180,12 +208,12 @@ wait [kernel] back from user program
 send abc
 wait abc
 send x
-wait stval=0x0000000060000000
+wait 0x0000000060000000
 EOF
 out=$(strip_ticks < test-b.log)
-check_order "$out" "hello from KosabaOS (S-mode)" "abc" \
+check_order "$out" "$HELLO_BANNER" "abc" \
     "vm: touching unmapped address 0x60000000" \
-    "page fault (code=13)" "stval=0x0000000060000000"
+    "$PF_BANNER" "$PF_ADDR"
 report "B echo + fault demo" $?
 
 echo "== scenario C: user program =="
@@ -205,7 +233,7 @@ send w
 quiet 0.3
 EOF
 out=$(strip_ticks < test-c.log)
-check_order "$out" "hello from KosabaOS (S-mode)" \
+check_order "$out" "$HELLO_BANNER" \
     "[kernel] starting sbin/uprog" "hello from user mode!" \
     "data probe: 8 x" "z" \
     "[kernel] back from user program" "w"
@@ -428,8 +456,8 @@ wait (back to start)
 EOF
 out=$(strip_ticks < test-n.log)
 check_order "$out" "[kernel] back from user program" \
-    "page: pool total 24064, free 24064" \
-    "page: alloc 0x0000000082200000" "(reused)" "(back to start)"
+    "$POOL_BANNER" \
+    "$POOL_ALLOC" "(reused)" "(back to start)"
 report "N page allocator (alloc / free / reuse, no leak)" $?
 
 echo "== scenario O: fs stage 4 (directories + cwd) =="
@@ -538,7 +566,7 @@ wait nish>
 send \n
 wait nish>
 send dmesg\n
-wait page: pool total 24064, free 24064
+wait page: pool total
 wait nish>
 send run /test/chain deep 25\n
 wait run: exit status 9
@@ -552,7 +580,7 @@ EOF
 out=$(strip_ticks < test-q.log)
 rc=0
 check_order "$out" "Nish, the KosabaOS shell" \
-    "page: pool total 24064, free 24064" \
+    "$POOL_BANNER" \
     "deep denied" "run: exit status 9" \
     "exec: denied, depth limit: /test/chain" || rc=1
 case "$out" in
@@ -1189,7 +1217,7 @@ echo "== scenario AD: screensaver (user program) =="
 #   セッション 2: bg ジョブが走っている間は合図が出ない
 #     (dmesg を実行中に読んで、"saver: on" が 1 件も
 #     無いことを数える)
-if ! (cd "$REPO" && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh) \
+if ! (cd "$REPO" && SAVER_TEST=1 BUILD_NO_RUN=1 ./build.sh "$ARCH") \
         > build-test-ad.log 2>&1; then
     echo "FAIL: build for AD (see build-test-ad.log)"
     report "AD screensaver (user program, dmesg order)" 1
@@ -1239,7 +1267,7 @@ EOF
     fi
     report "AD screensaver (user program, dmesg order)" $rc
     # 通常ビルドに戻す (以後の利用にテスト閾値を残さない)
-    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
+    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh "$ARCH") > build-test.log 2>&1 || true
 fi
 
 echo "== scenario AE: perf counters =="
@@ -2629,7 +2657,7 @@ echo "== scenario BO: kfs stage 0 (VFS + readonly /usr) =="
 # 失敗し、マウント中の KOSABA.IMG 自身も消せないこと。
 # ディスクが無い ramdisk では ls / に usr/ が見えて配下は
 # 失敗し、man は見つからないこと
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bo-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bo-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bo-rootfs.log)"
     report "BO kfs stage 0 (VFS + readonly /usr)" 1
 else
@@ -2806,7 +2834,7 @@ echo "== scenario BQ: stat syscalls (fstat/stat) =="
 # stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
 # flags・位置不変・書き込み中 FAT の現在の大きさを確かめ、
 # rootfs 付きでは kfs の実モード・uid/gid・inode も見る
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bq-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bq-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bq-rootfs.log)"
     report "BQ stat syscalls (fstat/stat)" 1
 else
@@ -3027,7 +3055,7 @@ check_order "$out" "pipetest ok" "sink 100000 12492401" \
     "pipeline: no free job slot" "killed job 3" \
     "/sbin/clock" "/sbin/vtcon" "bs-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bs-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bs-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bs-rootfs.log)"
     rc=1
 else
@@ -3158,7 +3186,7 @@ check_order "$out" "sigtest spin ready" "^C" "after-spin" \
     "sigtest audio ok" "kill: command not found" \
     "sink 19 1820" "bt-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bt-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bt-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bt-rootfs.log)"
     rc=1
 else
@@ -3235,7 +3263,7 @@ check_order "$out" "pid 1: getty" "pid 4: nish" \
     "nikill: no such pid" "terminated by signal 15" \
     "^C" "bu-done" \
     "[kernel] back from user program" || rc=1
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bu-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bu-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bu-rootfs.log)"
     rc=1
 else
@@ -3267,7 +3295,7 @@ echo "== scenario BV: pid max wrap (KOSABA_PID_MAX=32) =="
 # 飛ばして 5 に戻ること、背景ジョブが握っている
 # 29 を一周後に飛ばして 30 になること (使用中と
 # 衝突しないこと) を見る。通常ビルドは最後に戻す
-if ! (cd "$REPO" && KOSABA_PID_MAX=32 BUILD_NO_RUN=1 ./build.sh) \
+if ! (cd "$REPO" && KOSABA_PID_MAX=32 BUILD_NO_RUN=1 ./build.sh "$ARCH") \
         > build-test-bv.log 2>&1; then
     echo "FAIL: build for BV (see build-test-bv.log)"
     report "BV pid max wrap (KOSABA_PID_MAX=32)" 1
@@ -3316,7 +3344,7 @@ PYEOF
         "bv-done" "[kernel] back from user program" || rc=1
     report "BV pid max wrap (KOSABA_PID_MAX=32)" $rc
     # 通常ビルドに戻す (上限 32 のビルドを残さない)
-    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh) > build-test.log 2>&1 || true
+    (cd "$REPO" && BUILD_NO_RUN=1 ./build.sh "$ARCH") > build-test.log 2>&1 || true
 fi
 
 echo "== scenario BW: gzip / gunzip / zcat (deflate stage 1) =="
@@ -3333,7 +3361,7 @@ rc=0
 if [ ! -f iwac-materials/gunzip.elf ]; then
     echo "  (iwac materials absent: gunzip skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bw-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bw-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bw-rootfs.log)"
     rc=1
 else
@@ -3421,7 +3449,7 @@ rc=0
 if [ ! -f iwac-materials/diff.elf ]; then
     echo "  (iwac materials absent: diff skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bx-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bx-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bx-rootfs.log)"
     rc=1
 else
@@ -3501,7 +3529,7 @@ rc=0
 if [ ! -f iwac-materials/patch.elf ]; then
     echo "  (iwac materials absent: patch skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-by-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-by-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-by-rootfs.log)"
     rc=1
 else
@@ -3589,7 +3617,7 @@ rc=0
 if [ ! -f iwac-materials/tar.elf ]; then
     echo "  (iwac materials absent: tar skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bz-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-bz-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bz-rootfs.log)"
     rc=1
 else
@@ -3669,7 +3697,7 @@ rc=0
 if [ ! -f iwac-materials/dc.elf ]; then
     echo "  (iwac materials absent: dc skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-ca-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-ca-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-ca-rootfs.log)"
     rc=1
 else
@@ -3738,7 +3766,7 @@ rc=0
 if [ ! -f iwac-materials/bc.elf ]; then
     echo "  (iwac materials absent: bc skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cb-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-cb-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-cb-rootfs.log)"
     rc=1
 else
@@ -3813,7 +3841,7 @@ rc=0
 if [ ! -f iwac-materials/wc.elf ]; then
     echo "  (iwac materials absent: locale skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cc-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-cc-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-cc-rootfs.log)"
     rc=1
 else
@@ -3882,7 +3910,7 @@ rc=0
 if [ ! -f iwac-materials/cat.elf ]; then
     echo "  (iwac materials absent: cat/head skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cd-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-cd-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-cd-rootfs.log)"
     rc=1
 else
@@ -4153,7 +4181,7 @@ rc=0
 if [ ! -f iwac-materials/env.elf ]; then
     echo "  (iwac materials absent: env commands skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cf-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-cf-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-cf-rootfs.log)"
     rc=1
 else
@@ -4331,7 +4359,7 @@ echo "== scenario CI: xmas (snow on a Christmas tree) =="
 # man xmas が引けること、不正な値で usage になること、
 # 降っている途中で Ctrl-C で止まれることを見る
 rc=0
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-ci-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-ci-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-ci-rootfs.log)"
     rc=1
 else
@@ -4406,7 +4434,7 @@ rc=0
 if [ ! -f iwac-materials/chmod.elf ]; then
     echo "  (iwac materials absent: chmod bundle skipped)"
 else
-if ! python3 "$REPO/tools/image/make_rootfs.py" > test-cj-rootfs.log 2>&1; then
+if ! python3 "$REPO/tools/image/make_rootfs.py" --arch "$ARCH" > test-cj-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-cj-rootfs.log)"
     rc=1
 else

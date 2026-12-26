@@ -8,21 +8,14 @@
  */
 
 #include <stdint.h>
+#include "kosaba_syscall.h"
 
 #define SYS_PUTC 1
 #define SYS_EXIT 3
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
-    register long r0 asm("a0") = a0;
-    register long r1 asm("a1") = a1;
-    register long r2 asm("a2") = a2;
-    register long r7 asm("a7") = num;
-    asm volatile("ecall"
-                 : "+r"(r0)
-                 : "r"(r1), "r"(r2), "r"(r7)
-                 : "memory");
-    return r0;
+    return kosaba_syscall3((long)num, (long)a0, (long)a1, (long)a2);
 }
 
 static void print(const char *s)
@@ -54,36 +47,63 @@ int _start(int argc, char **argv)
     p = buf;
 
     /* 段1: 8 バイトの書き/読みをオフセット 1 で */
+#if defined(__aarch64__)
+    __asm__ volatile("str %0, [%1, #1]"
+                     :: "r"(0x0123456789ABCDEFULL), "r"(p));
+    __asm__ volatile("ldr %0, [%1, #1]" : "=r"(v64) : "r"(p));
+#else
     __asm__ volatile("sd %0, 1(%1)"
                      :: "r"(0x0123456789ABCDEFULL), "r"(p));
     __asm__ volatile("ld %0, 1(%1)" : "=r"(v64) : "r"(p));
+#endif
     if (v64 != 0x0123456789ABCDEFULL)
         fail(1);
 
     /* 段2: 4 バイトをオフセット 2 で */
+#if defined(__aarch64__)
+    __asm__ volatile("str %w0, [%1, #2]" :: "r"(0xDEADBEEF), "r"(p + 8));
+    __asm__ volatile("ldr %w0, [%1, #2]" : "=r"(v32) : "r"(p + 8));
+#else
     __asm__ volatile("sw %0, 2(%1)" :: "r"(0xDEADBEEF), "r"(p + 8));
     __asm__ volatile("lw %0, 2(%1)" : "=r"(v32) : "r"(p + 8));
+#endif
     if (v32 != 0xDEADBEEFU)
         fail(2);
 
     /* 段3: 2 バイトをオフセット 1 で */
+#if defined(__aarch64__)
+    __asm__ volatile("strh %w0, [%1, #1]" :: "r"(0xBEEF), "r"(p + 16));
+    __asm__ volatile("ldrh %w0, [%1, #1]" : "=r"(v16) : "r"(p + 16));
+#else
     __asm__ volatile("sh %0, 1(%1)" :: "r"(0xBEEF), "r"(p + 16));
     __asm__ volatile("lh %0, 1(%1)" : "=r"(v16) : "r"(p + 16));
+#endif
     if (v16 != 0xBEEF)
         fail(3);
 
     /* 段4: 符号拡張つき 4 バイト読み (負数) をオフセット 3 で */
+#if defined(__aarch64__)
+    __asm__ volatile("str %w0, [%1, #3]" :: "r"(-12345), "r"(p + 24));
+    __asm__ volatile("ldr %w0, [%1, #3]" : "=r"(v32) : "r"(p + 24));
+#else
     __asm__ volatile("sw %0, 3(%1)" :: "r"(-12345), "r"(p + 24));
     __asm__ volatile("lw %0, 3(%1)" : "=r"(v32) : "r"(p + 24));
+#endif
     if ((int32_t)v32 != -12345)
         fail(4);
 
     /* 段5: ページ境界をまたぐ 8 バイト (バッファ末尾付近ではなく
      * 配置はコンパイラ任せだが、オフセット 5 の 8 バイトで
      * 8 バイト境界をまたぐ形) */
+#if defined(__aarch64__)
+    __asm__ volatile("str %0, [%1, #5]"
+                     :: "r"(0xFEEDFACE12345678ULL), "r"(p + 32));
+    __asm__ volatile("ldr %0, [%1, #5]" : "=r"(v64) : "r"(p + 32));
+#else
     __asm__ volatile("sd %0, 5(%1)"
                      :: "r"(0xFEEDFACE12345678ULL), "r"(p + 32));
     __asm__ volatile("ld %0, 5(%1)" : "=r"(v64) : "r"(p + 32));
+#endif
     if (v64 != 0xFEEDFACE12345678ULL)
         fail(5);
 

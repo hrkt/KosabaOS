@@ -9,6 +9,8 @@
  * 'q' を打つと exit を呼んでカーネルに帰る。
  */
 
+#include "kosaba_syscall.h"
+
 #define SYS_PUTC 1
 #define SYS_GETC 2
 #define SYS_EXIT 3
@@ -16,10 +18,7 @@
 /* ecall の約束: a7 = 番号、a0 = 引数と戻り値 */
 static long syscall1(long num, long arg)
 {
-    register long a0 asm("a0") = arg;
-    register long a7 asm("a7") = num;
-    asm volatile("ecall" : "+r"(a0) : "r"(a7) : "memory");
-    return a0;
+    return kosaba_syscall1((long)num, (long)arg);
 }
 
 static void puts(const char *s)

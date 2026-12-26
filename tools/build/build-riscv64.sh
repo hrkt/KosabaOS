@@ -54,91 +54,91 @@ echo "build: BOARD=$BOARD"
 # addressing instead. -ffreestanding: no libc, no hosted assumptions.
 # User programs first: their ELFs are embedded into the kernel
 # via embed.S and loaded by the kernel's ELF loader (elf.c).
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o user.elf "$REPO/tests/guest/uprog.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o nish.elf "$REPO/userland/system/nish.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o chain.elf "$REPO/tests/guest/chain.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o eat.elf "$REPO/tests/guest/eat.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uptime.elf "$REPO/tests/guest/uptime.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o perf.elf "$REPO/tests/guest/perf.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ima.elf "$REPO/userland/apps/ima.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o clock.elf "$REPO/userland/system/clock.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o saver.elf "$REPO/userland/system/saverprog.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o getty.elf "$REPO/userland/system/getty.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o vtcon.elf "$REPO/userland/system/vtcon.c" "$REPO/userland/system/screen.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o oledcon.elf "$REPO/userland/system/oledcon.c" "$REPO/userland/system/screen.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ed.elf "$REPO/userland/apps/ed.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o ptr.elf "$REPO/tests/guest/ptr.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o user.elf "$REPO/tests/guest/uprog.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o nish.elf "$REPO/userland/system/nish.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o chain.elf "$REPO/tests/guest/chain.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o eat.elf "$REPO/tests/guest/eat.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o uptime.elf "$REPO/tests/guest/uptime.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o perf.elf "$REPO/tests/guest/perf.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o ima.elf "$REPO/userland/apps/ima.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o clock.elf "$REPO/userland/system/clock.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o saver.elf "$REPO/userland/system/saverprog.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o getty.elf "$REPO/userland/system/getty.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o vtcon.elf "$REPO/userland/system/vtcon.c" "$REPO/userland/system/screen.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o oledcon.elf "$REPO/userland/system/oledcon.c" "$REPO/userland/system/screen.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o ed.elf "$REPO/userland/apps/ed.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o ptr.elf "$REPO/tests/guest/ptr.c"
 # wm はウィンドウマネージャの最小実装 (WM 段2、fb_claim/fb_flush)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o wm.elf "$REPO/userland/apps/wm.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o wm.elf "$REPO/userland/apps/wm.c"
 # paint はごく簡単なお絵描き (fb_claim/fb_flush + input_event、シナリオ BP)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o paint.elf "$REPO/userland/apps/paint.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o seek.elf "$REPO/tests/guest/seek.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o paint.elf "$REPO/userland/apps/paint.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o seek.elf "$REPO/tests/guest/seek.c"
 # fdtest は標準 fd (0/1/2) と dup2 / fd_kind の検証用 (シナリオ BA)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fdtest.elf "$REPO/tests/guest/fdtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o fdtest.elf "$REPO/tests/guest/fdtest.c"
 # redirtest は Nish のリダイレクト検証用 (シナリオ BC)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o redirtest.elf "$REPO/tests/guest/redirtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o redirtest.elf "$REPO/tests/guest/redirtest.c"
 # stattest は stat 系 syscall (64 / 65) の検証用 (シナリオ BQ)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o stattest.elf "$REPO/tests/guest/stattest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o stattest.elf "$REPO/tests/guest/stattest.c"
 # pipetest はパイプ (pipe 67) の検証用 (シナリオ BS)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o pipetest.elf "$REPO/tests/guest/pipetest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o pipetest.elf "$REPO/tests/guest/pipetest.c"
 # iovtest は readv / writev (68 / 69) の検証用 (シナリオ CH)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o iovtest.elf "$REPO/tests/guest/iovtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o iovtest.elf "$REPO/tests/guest/iovtest.c"
 # sigtest はシグナル (Ctrl-C / nikill) の検証用 (シナリオ BT)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sigtest.elf "$REPO/tests/guest/sigtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o sigtest.elf "$REPO/tests/guest/sigtest.c"
 # envtest / envold は環境変数段0・段1の検証用 (シナリオ CE)。envold は古い入口の互換確認
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o envtest.elf "$REPO/tests/guest/envtest.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o envold.elf "$REPO/tests/guest/envold.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o envtest.elf "$REPO/tests/guest/envtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o envold.elf "$REPO/tests/guest/envold.c"
 # devtest は /dev デバイスファイル段1の検証用 (シナリオ BM)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o devtest.elf "$REPO/tests/guest/devtest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o devtest.elf "$REPO/tests/guest/devtest.c"
 # mmaptest は匿名 mmap / munmap の検証用 (シナリオ BC)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o mmaptest.elf "$REPO/tests/guest/mmaptest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o mmaptest.elf "$REPO/tests/guest/mmaptest.c"
 # uux はホストブリッジ (syscall 59) の利用者 (シナリオ BD、doc/host-bridge-design.md)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uux.elf "$REPO/userland/apps/uux.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o uux.elf "$REPO/userland/apps/uux.c"
 # man はマニュアル表示 (rootfs 段1)。本体もページも
 # ディスク側 (/usr/bin/man、/usr/share/man/) に置くので、
 # ここでは ELF を作るだけで埋め込みには入れない
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o man.elf "$REPO/userland/system/man.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o man.elf "$REPO/userland/system/man.c"
 # uname はカーネルのバージョンを出す小さいコマンド
 # (kernel_version syscall 35、シナリオ BH)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uname.elf "$REPO/userland/system/uname.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o uname.elf "$REPO/userland/system/uname.c"
 # locktest は open_ex / flock / fsync / ftruncate の検証用
 # (シナリオ CL)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o locktest.elf "$REPO/tests/guest/locktest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o locktest.elf "$REPO/tests/guest/locktest.c"
 # fattest は FAT 読み位置キャッシュの検証用 (シナリオ BF)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fattest.elf "$REPO/tests/guest/fattest.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o oled.elf "$REPO/userland/apps/oled.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o vol.elf "$REPO/userland/apps/vol.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o misalign.elf "$REPO/tests/guest/misalign.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o badinsn.elf "$REPO/tests/guest/badinsn.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o atest.elf "$REPO/tests/guest/atest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o fattest.elf "$REPO/tests/guest/fattest.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o oled.elf "$REPO/userland/apps/oled.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o vol.elf "$REPO/userland/apps/vol.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o misalign.elf "$REPO/tests/guest/misalign.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o badinsn.elf "$REPO/tests/guest/badinsn.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o atest.elf "$REPO/tests/guest/atest.c"
 # fptest だけは浮動小数点の検証用に lp64d (FP レジスタ渡しの ABI)
-"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fptest.elf "$REPO/tests/guest/fptest.c"
+"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o fptest.elf "$REPO/tests/guest/fptest.c"
 # tone は I2S 実体 (K210) の検証用 (test-k210.py K21)。
 # サイン波を double の漸化式で作るので fptest と同じ lp64d
-"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o tone.elf "$REPO/tests/guest/tone.c"
+"$CC" -march=rv64gc -mabi=lp64d -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o tone.elf "$REPO/tests/guest/tone.c"
 # slow / crash はジョブ制御 (段3) の検証用 (test.sh シナリオ X)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o slow.elf "$REPO/tests/guest/slow.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o crash.elf "$REPO/tests/guest/crash.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o slow.elf "$REPO/tests/guest/slow.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o crash.elf "$REPO/tests/guest/crash.c"
 # nap / keywait は top 段2 (sleep_ms と getc タイムアウト) の検証用 (シナリオ AN)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o nap.elf "$REPO/tests/guest/nap.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o keywait.elf "$REPO/tests/guest/keywait.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o nap.elf "$REPO/tests/guest/nap.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o keywait.elf "$REPO/tests/guest/keywait.c"
 # top は段3 の本体 (SYS_TASKS を 1 秒ごとに描き直す)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o top.elf "$REPO/userland/apps/top.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o top.elf "$REPO/userland/apps/top.c"
 # sl は ls と打ち間違えた人のための蒸気機関車 (ジョーク。
 # CSI 最小セットの利用者でもある)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o sl.elf "$REPO/userland/apps/sl.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o sl.elf "$REPO/userland/apps/sl.c"
 # xmas はクリスマスツリーに雪が降るジョークコマンド
 # (sl と同じく CSI 最小セット + 任意の ANSI カラー)。
 # BGM の PCM 生成とアニメーションを Wasm エミュレータ
 # 上でも実時間に近づけるため、ここだけ -O2 で組む
 # (doc/wasm-audio-design.md の実測参照)
-"$CC" -O2 -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o xmas.elf "$REPO/userland/apps/xmas.c"
+"$CC" -O2 -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o xmas.elf "$REPO/userland/apps/xmas.c"
 # copy は SD exec の実機確認用 (ELF を /mnt/sd へ運ぶ道具)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o copy.elf "$REPO/userland/apps/copy.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o copy.elf "$REPO/userland/apps/copy.c"
 # gdemo / gjob は画面表示 (描画 syscall と窓) の検証用
 # (test.sh シナリオ Y / Z、doc/gfx-design.md)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o gdemo.elf "$REPO/tests/guest/gdemo.c"
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o gjob.elf "$REPO/tests/guest/gjob.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o gdemo.elf "$REPO/tests/guest/gdemo.c"
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -I"$REPO/userland" -T "$REPO/tools/build/user.ld" -o gjob.elf "$REPO/tests/guest/gjob.c"
 
 # Ikesu 合流テスト (test.sh シナリオ U) の素材は、Ikesu 側の
 # ビルド成果物を借りてくる。OS リポジトリにはバイナリを

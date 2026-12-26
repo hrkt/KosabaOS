@@ -13,21 +13,14 @@
  */
 
 #include <stdint.h>
+#include "kosaba_syscall.h"
 
 #define SYS_PUTC 1
 #define SYS_EXIT 3
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
-    register long r0 asm("a0") = a0;
-    register long r1 asm("a1") = a1;
-    register long r2 asm("a2") = a2;
-    register long r7 asm("a7") = num;
-    asm volatile("ecall"
-                 : "+r"(r0)
-                 : "r"(r1), "r"(r2), "r"(r7)
-                 : "memory");
-    return r0;
+    return kosaba_syscall3((long)num, (long)a0, (long)a1, (long)a2);
 }
 
 static void print(const char *s)
@@ -51,9 +44,13 @@ int _start(int argc, char **argv)
 {
     print("badinsn: before\n");
     if (argc >= 2 && streq(argv[1], "fp")) {
-        /* fld をオフセット 1 で (浮動小数点の misaligned) */
+        /* 浮動小数点の misaligned アクセス */
         double d;
+#if defined(__aarch64__)
+        __asm__ volatile("ldr %d0, [%1, #1]" : "=w"(d) : "r"(buf));
+#else
         __asm__ volatile("fld %0, 1(%1)" : "=f"(d) : "r"(buf));
+#endif
         (void)d;
     } else {
         /* 違法命令 (全 0 は unimp) */

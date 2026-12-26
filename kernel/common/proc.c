@@ -87,9 +87,7 @@ extern void switch_context(struct context *old, struct context *new);
  * エミュレーションする (mshim.c) */
 static uint64_t r_time(void)
 {
-    uint64_t x;
-    asm volatile("csrr %0, time" : "=r"(x));
-    return x;
+    return arch_time_raw();
 }
 
 /* 起床判定: 寝ていて起床時刻が来たタスクを READY に戻す。
@@ -166,29 +164,9 @@ void schedule(void)
     /* 切り替え相手がいない: そのまま戻る */
 }
 
-extern void trap_entry(void);  /* trap.S: カーネル側のトラップ入口 */
-
-/* 通常の文脈では割り込み許可 (sstatus.SIE) が前提。
- * トラップ処理の最中から切り替わって戻ってきた場合、CPU の
- * SIE は落ちたままなので、通常文脈に戻る yield の出口と
- * タスクの入口 (トランポリン) で立て直す。
- *
- * ただし立て直してよいのは、トラップの入口がカーネル側
- * (trap_entry) のときだけ。ユーザープログラムの実行中は
- * stvec が trap_entry_user で、sscratch はトラップ専用
- * スタックではなくユーザーの sp を保持している。そういう
- * 文脈 (SYS_GETC の中から初めて切り替わったタスクなど) で
- * 割り込みを入れると、次の割り込みが入口で sp を取り違え、
- * ユーザーのスタックへ退避を書いて壊れる (段2 で実踏み。
- * test-w の初期版で Nish が落ちた)。入口がユーザー側の間は
- * 割り込みを入れず、ポーリングで回す */
 static inline void enable_interrupts(void)
 {
-    uint64_t vec;
-    asm volatile("csrr %0, stvec" : "=r"(vec));
-    if (vec == (uint64_t)trap_entry) {
-        asm volatile("csrs sstatus, 0x2");
-    }
+    arch_irq_enable_if_kernel();
 }
 
 void yield(void)
@@ -216,7 +194,7 @@ void sched_poll(void)
  * CPU を止めることはしない)。起きたら wakes を 1 つ増やす */
 void task_sleep_ms(uint64_t ms)
 {
-    uint64_t wake = r_time() + ms * (BOARD_TIMER_HZ / 1000);
+    uint64_t wake = r_time() + ms * (arch_time_freq() / 1000);
 
     charge_current();  /* 寝る前に、起きて働いた分を精算する
                         * (SLEEPING にしてからだと精算で
@@ -288,8 +266,7 @@ static void task_create(int idx, void (*fn)(void), char letter)
     tasks[idx].state = TASK_READY;
     tasks[idx].fn = fn;
     tasks[idx].letter = letter;
-    tasks[idx].ctx.ra = (uint64_t)task_trampoline;
-    tasks[idx].ctx.sp = top;
+    arch_context_init(&tasks[idx].ctx, (uint64_t)task_trampoline, top);
 }
 
 /* 全タスクが DONE になるまで、自分も yield し続けて待つ。
@@ -306,10 +283,9 @@ static void run_until_done(void)
 
 /* --- デモのタスク本体 ---------------------------------------------- */
 
-/* QEMU virt のタイマは 10MHz: 1ms = 10000 カウント */
 static void delay_ms(int ms)
 {
-    uint64_t until = r_time() + (uint64_t)ms * 10000;
+    uint64_t until = r_time() + (uint64_t)ms * (arch_time_freq() / 1000);
     while (r_time() < until) {
     }
 }
@@ -402,7 +378,7 @@ int proc_list(char *buf, unsigned long max)
          * 壊さない */
         {
             const char *w = " cpu=";
-            uint64_t v = tasks[i].cpu / (BOARD_TIMER_HZ / 1000);
+            uint64_t v = tasks[i].cpu / (arch_time_freq() / 1000);
             char rev[20];
             int m = 0;
             while (*w != '\0' && n < max) {
