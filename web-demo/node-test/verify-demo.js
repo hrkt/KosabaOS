@@ -519,6 +519,9 @@ if (materials.includes('iwac')) {
   send('man open');
   check('man open page',
     out.slice(chmodMark).includes('open -'));
+  send('man flock');
+  check('man flock page',
+    out.slice(chmodMark).includes('flock -'));
   cleanupTmp('/tmp/chmod-prog');
 }
 
