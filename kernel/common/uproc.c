@@ -404,7 +404,6 @@ int uproc_do_exec(struct arch_trap_frame *frame, int argv_form)
     struct vfs_vnode vn;
     struct user_pages *up;
     uint64_t entry;
-    int i;
 
     if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0) {
         arch_tf_set_ret(frame, (uint64_t)-1);
