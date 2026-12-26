@@ -32,6 +32,7 @@
 #include "path.h"
 #include "syscall.h"
 #include "fd.h"
+#include "console.h"
 #include "gfx.h"
 #include "audio.h"
 #include "saver.h"   /* 入力活動の記録 (SYS_GETC の成功) */
@@ -976,14 +977,12 @@ static struct {
     int wait_job;  /* 待ち対象のジョブ番号 (0 = なし) */
     int sleeping;  /* sleep_ms で寝ている */
     uint64_t sleep_until; /* 前面の起床時刻 (time CSR) */
-    uint64_t getc_until;  /* getc タイムアウトの期限 (0 = 無限) */
     int pipe_wait;        /* パイプ待ちの実体番号 (-1 = なし) */
     int pipe_wait_write;  /* 1 = 書き待ち、0 = 読み待ち */
     int lock_wait;        /* ロック待ちのファイル実体番号 (-1 = なし) */
 } fg_save = { .pipe_wait = -1, .lock_wait = -1 };
 
 static int cur_runner = 0;     /* 今走っている走者 (0 = 前面) */
-static int console_owner = 0;  /* コンソールの持ち主 (0 = 前面) */
 
 /* 今走っているプログラムの段 (vm.h の台帳番号)。
  * 前面は exec の深さ、ジョブはジョブの段。表示の
@@ -1025,8 +1024,6 @@ static int sig_mask[VM_LEVELS];        /* シグナルマスク。
                                         * syscall 85 の外向き表現
                                         * (ビット位置 = 番号) とは
                                         * 変換して渡す */
-static int console_raw;                /* 1 = raw モード */
-static int console_raw_level = -1;     /* raw にした段 (-1 = なし) */
 
 static int sig_index(int sig)
 {
@@ -1081,10 +1078,7 @@ static void sig_level_cleanup(int level, int runner)
     sig_disp[level][1] = SIG_ACT_DFL;
     sig_pending[level] = 0;
     sig_mask[level] = 0;
-    if (console_raw_level == level) {
-        console_raw = 0;
-        console_raw_level = -1;
-    }
+    console_level_cleanup(level);
     audio_force_close_level(level);
     bridge_reset_owner(runner);
 }
@@ -1119,55 +1113,7 @@ int sig_take_pending_cur(void)
     return 0;
 }
 
-/* セッションの putc の行き先 (VT 週末版 W1)。
- * 0 = UART、1 = LCD キュー、2 = 両方。既定 0。
- * カーネル自身の kputs は従来どおり UART 固定 */
-static int session_out_mode = 0;
-
-/* LCD 行きの putc を溜めるリング (vtcon が 55 で
- * drain する)。作り手を止めないため、満杯なら捨てて
- * 数えるだけにする (realtime 原則 1) */
-#define LCD_CON_RING_SIZE 4096
-static char lcd_con_ring[LCD_CON_RING_SIZE];
-static int lcd_con_head = 0;  /* 次に書く位置 */
-static int lcd_con_tail = 0;  /* 次に読む位置 */
-static uint64_t lcd_con_dropped = 0;
-
-static void lcd_con_put(char c)
-{
-    int next = lcd_con_head + 1;
-    if (next >= LCD_CON_RING_SIZE) {
-        next = 0;
-    }
-    if (next == lcd_con_tail) {
-        lcd_con_dropped++;  /* 満杯: 捨てる */
-        return;
-    }
-    lcd_con_ring[lcd_con_head] = c;
-    lcd_con_head = next;
-}
-
-/* コンソール出力 1 文字。セッションの行き先
- * (session_out_mode) で UART / LCD キューへ振り分ける。
- * putc syscall と、コンソール出力 fd への write の共通経路。
- * カーネル自身の kputs はここを通らない (UART 固定) */
-void console_putc(char c)
-{
-    if (session_out_mode != 1) {
-        uart_putc(c);
-    }
-    if (session_out_mode != 0) {
-        lcd_con_put(c);
-    }
-}
-
-/* 前面の持ち主が SYS_GETC の待ちの中にいるか
- * (スクリーンセーバーの段2 判定用、doc/screensaver-
- * design.md)。持ち主の getc ポーリングループの入口で
- * 立て、文字が返るときに落とす。ジョブへ番を渡して
- * 止まっている間も立ったまま (前面は getc の中、という
- * 事実は変わらないため) */
-static int fg_getc_wait;
+/* コンソール入出力・raw/cooked・セッション出力は kernel/common/console.c へ分離済み */
 
 /* --- 走者の CPU 時間と名前 (top の材料) ------------------------------
  * 走者が切り替わる地点 (restore_runner、exec の段の出入り)
@@ -1745,13 +1691,10 @@ static void jobs_kill_all(void)
     fg_save.wait_job = 0;
     fg_save.sleeping = 0;
     fg_save.sleep_until = 0;
-    fg_save.getc_until = 0;
     fg_save.pipe_wait = -1;
     fg_save.lock_wait = -1;
-    console_owner = 0;
     cur_runner = 0;
-    console_raw = 0;
-    console_raw_level = -1;
+    console_reset_session();
     gfx_set_focus(0);
     /* 走者の CPU と名前もセッションごとに戻す */
     for (i = 0; i <= EXEC_MAX_DEPTH; i++) {
@@ -2032,10 +1975,9 @@ static int send_signal(struct arch_trap_frame *frame, int runner, int sig)
      * ロビンが前面へ戻らなくなる */
     fg_save.sleeping = 0;
     fg_save.sleep_until = 0;
-    fg_save.getc_until = 0;
     fg_save.pipe_wait = -1;
     fg_save.lock_wait = -1;
-    fg_getc_wait = 0;
+    console_cancel_fg_wait();
     resume_parent(frame, status);
     return 1;
 }
@@ -2316,153 +2258,46 @@ int uproc_lock_wait_block(struct arch_trap_frame *frame, int ent_index)
 }
 
 
-/* コンソール入力の読み (getc syscall と、コンソール入力 fd
- * への read の共通経路。仕様は doc/syscalls.md の 2 番と
- * 5 番)。is_read = 0 は getc: a1 = タイムアウト (ミリ秒、
- * 0 = 無限)、戻り値は文字か -1 (タイムアウト)。
- * is_read = 1 は read: a1 = バッファ、a2 = 最大バイト数
- * (1 以上、範囲確認済みを呼び出し側が保証)。最初の 1 文字
- * が届くまで待ち、届いた時点で手元にある分を最大バイト数
- * までまとめて返し、戻り値はバイト数。タイムアウトは無い。
- * iov_total > 0 は readv (68) で、a1 = iovec 配列、
- * 合計長 iov_total 分までをバッファの並びに分けて返す
- * (検証済みを呼び出し側が保証。1 回の上限 256 バイトは
- * read と同じ)。待ちと仲裁は read とまったく同じ経路を
- * 使うため、ここに相乗りさせる。
- * どちらもコンソール仲裁 (doc/jobs-design.md) に従い、
- * 持ち主でないジョブは入力待ちで停止する。
- * 戻り値: 1 = 走者を切り替えた (sepc は処理済み)、
- * 0 = 完了した (frame の a0 に結果が入っている) */
-int do_console_read(struct arch_trap_frame *frame, int is_read,
-                           uint64_t iov_total)
+/* console.c から呼ぶ走者状態フック (uproc.c 分離時にそちらへ移動) */
+int uproc_cur_runner(void)
 {
-    if (sig_take_pending_cur()) {
-        arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
-        return 0;
+    return cur_runner;
+}
+
+void uproc_charge_runner(void)
+{
+    charge_runner();
+}
+
+void uproc_stop_current_for_console(struct arch_trap_frame *frame, int owner)
+{
+    int next;
+    save_runner_syscall_retry(frame);
+    jobs[cur_runner - 1].state = JOB_STOPPED;
+    if (runner_runnable(owner)) {
+        next = owner;
+    } else {
+        next = pick_next_runner();
     }
-    /* コンソール仲裁: 文字は持ち主にだけ配る。ジョブが
-     * 無ければ従来とまったく同じ待ちになる (ポーリングの
-     * 流儀はそのまま) */
-    if (cur_runner != console_owner) {
-        /* bg ジョブの読み: 入力待ちで停止する。文脈は
-         * ecall の位置で保存するので、持ち主になって
-         * 再開されたときに読みがやり直される */
-        int next;
-        save_runner_syscall_retry(frame);
-        jobs[cur_runner - 1].state = JOB_STOPPED;
-        if (runner_runnable(console_owner)) {
-            next = console_owner;
-        } else {
-            next = pick_next_runner();
+    restore_runner(frame, next);
+}
+
+int uproc_yield_to_job(struct arch_trap_frame *frame)
+{
+    int k, n, target = 0;
+    for (k = 0; k < JOB_MAX; k++) {
+        n = (cur_runner + k) % JOB_MAX + 1;
+        if (n != cur_runner && runner_runnable(n)) {
+            target = n;
+            break;
         }
-        restore_runner(frame, next);
+    }
+    if (target != 0) {
+        save_runner_syscall_retry(frame);
+        restore_runner(frame, target);
         return 1;
     }
-    charge_runner();  /* 待ちに入る前に走っていた分を精算 */
-    fg_getc_wait = 1;
-    /* タイムアウト (getc の a1 ミリ秒、0 = 無限) は持ち主の
-     * 待ちにだけ付ける。期限は fg_save に持ち、ジョブへ
-     * 番が移って戻ってきても数え直さない。read には
-     * タイムアウトが無い */
-    if (!is_read && arch_tf_arg(frame, 1) != 0 && fg_save.getc_until == 0) {
-        fg_save.getc_until = arch_time_raw() +
-            arch_tf_arg(frame, 1) * (arch_time_freq() / 1000);
-    }
-    for (;;) {
-        int c;
-        if (signal_poll_input(frame)) {
-            fg_getc_wait = 0;
-            fg_save.getc_until = 0;
-            return 1;
-        }
-        if (sig_take_pending_cur()) {
-            fg_getc_wait = 0;
-            fg_save.getc_until = 0;
-            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
-            return 0;
-        }
-        c = input_try_getc();
-        if (c >= 0) {
-            charge_runner();  /* 待ちの間は数えない (旗が
-                               * 立っている間に精算する) */
-            fg_getc_wait = 0;
-            fg_save.getc_until = 0;
-            /* 入力活動 (スクリーンセーバーの物差し。
-             * セーバーが入っていれば、ここで終わって
-             * 画面が戻ってから文字が配られる) */
-            saver_note_activity();
-            if (!is_read) {
-                arch_tf_set_ret(frame, (uint64_t)(unsigned char)c);
-            } else {
-                /* read: 1 文字目を置き、手元にある分を
-                 * 最大バイト数まで待たずに集める */
-                unsigned char buf[256];
-                uint64_t max = iov_total > 0 ? iov_total
-                                             : arch_tf_arg(frame, 2);
-                uint64_t n = 0;
-                int copy_failed;
-                buf[n++] = (unsigned char)c;
-                while (n < max && n < sizeof(buf)) {
-                    int c2 = input_try_getc();
-                    if (c2 < 0) {
-                        break;
-                    }
-                    buf[n++] = (unsigned char)c2;
-                }
-                if (iov_total > 0) {
-                    struct iov_iter it;
-                    iov_iter_init(&it, frame);
-                    copy_failed = iov_scatter(&it, buf, n) != 0;
-                } else {
-                    copy_failed =
-                        uaccess_copy_to_user(arch_tf_arg(frame, 1), buf, n) != 0;
-                }
-                if (copy_failed) {
-                    arch_tf_set_ret(frame, (uint64_t)-1);
-                } else {
-                    arch_tf_set_ret(frame, n);
-                }
-            }
-            return 0;
-        }
-        if (!is_read && fg_save.getc_until != 0 &&
-            arch_time_raw() >= fg_save.getc_until) {
-            charge_runner();  /* 待ちの間は数えない */
-            fg_getc_wait = 0;
-            fg_save.getc_until = 0;
-            arch_tf_set_ret(frame, (uint64_t)-1);
-            return 0;
-        }
-        /* 文字が無い間は、実行可能なジョブに番を回す。
-         * 自分の文脈は ecall の位置で保存しておき、
-         * 戻ってきたら読みを再実行する */
-        {
-            int k, n, target = 0;
-            for (k = 0; k < JOB_MAX; k++) {
-                n = (cur_runner + k) % JOB_MAX + 1;
-                if (n != cur_runner && runner_runnable(n)) {
-                    target = n;
-                    break;
-                }
-            }
-            if (target != 0) {
-                save_runner_syscall_retry(frame);
-                restore_runner(frame, target);
-                return 1;
-            }
-        }
-        /* ジョブが無い / 誰も走れない: 待ちの間も
-         * スケジューラを回し、寝ているタスク (時計) が
-         * 起きられるようにする (スケジューラ段2)。ここは
-         * トラップ文脈で割り込みが入らない間なので、
-         * タイマ割り込みはこの待ちを助けてくれない。
-         * 代わりにポーリングの合間に sched_poll() で
-         * 番を回す (割り込み状態に触る yield() は
-         * ここでは使えない)。装填も同じ合間に回す
-         * (realtime-design 原則1、trap_poll_priority) */
-        trap_poll_priority();
-        sched_poll();
-    }
+    return 0;
 }
 
 /* ホストブリッジの交換 (syscall 59、doc/host-bridge-design.md
@@ -3699,24 +3534,9 @@ static int do_syscall(struct arch_trap_frame *frame)
         }
         break;
     }
-    case SYS_CONSOLE_MODE: {
-        /* コンソール入力の cooked / raw (29 番)。
-         * cooked では Ctrl-C が SIGINT になり、raw では
-         * 文字として配られる。設定できるのはコンソール
-         * の持ち主だけ。設定した段が終わると cooked へ
-         * 戻る (sig_level_cleanup)。負の引数は問い合わせ */
-        int v = (int)arch_tf_arg(frame, 0);
-        if (v < 0) {
-            arch_tf_set_ret(frame, (uint64_t)console_raw);
-        } else if (v > 1 || cur_runner != console_owner) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else {
-            console_raw = v;
-            console_raw_level = v ? cur_level() : -1;
-            arch_tf_set_ret(frame, (uint64_t)console_raw);
-        }
+    case SYS_CONSOLE_MODE:
+        console_sys_mode(frame);
         break;
-    }
     case SYS_GETPID:
         /* getpid (83): a0 = 0 で自分の PID、1 で親 PID。
          * 根のプログラム (通常は getty) が PID 1 で、
@@ -4004,69 +3824,15 @@ static int do_syscall(struct arch_trap_frame *frame)
     case SYS_AUDIO_CLOCK:
         audio_sys_clock(frame);
         break;
-    case SYS_CONSOLE_SET_OUT: {
-        /* セッションの putc の行き先 (VT 週末版 W1)。
-         * a0 = 0/1/2 で設定、負なら問い合わせのみ。
-         * 仕様は doc/syscalls.md の 54 番 */
-        int64_t v = (int64_t)arch_tf_arg(frame, 0);
-        if (v < 0) {
-            /* 問い合わせはどの走者からでも呼べる (vtcon
-             * が行き先を知るための口)。設定だけ前面限定 */
-            arch_tf_set_ret(frame, (uint64_t)session_out_mode);
-        } else if (cur_runner != 0) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else if (v > 2) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else {
-            session_out_mode = (int)v;
-            arch_tf_set_ret(frame, (uint64_t)session_out_mode);
-        }
+    case SYS_CONSOLE_SET_OUT:
+        console_sys_set_out(frame);
         break;
-    }
-    case SYS_CONSOLE_READ: {
-        /* LCD キューに溜まった putc 出力の読み出し
-         * (VT 週末版 W1)。a0 = バッファ、a1 = 最大
-         * バイト数 (256 まで)。仕様は doc/syscalls.md
-         * の 55 番。どの走者からでも呼べる */
-        int max = (int)arch_tf_arg(frame, 1);
-        int n = 0;
-        char buf[256];
-        if (max < 0 || max > 256) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-            break;
-        }
-        while (n < max && lcd_con_tail != lcd_con_head) {
-            buf[n] = lcd_con_ring[lcd_con_tail];
-            lcd_con_tail++;
-            if (lcd_con_tail >= LCD_CON_RING_SIZE) {
-                lcd_con_tail = 0;
-            }
-            n++;
-        }
-        if (n == 0) {
-            arch_tf_set_ret(frame, 0);
-        } else if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
-                                (const unsigned char *)buf, n) != 0) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else {
-            arch_tf_set_ret(frame, (uint64_t)n);
-        }
+    case SYS_CONSOLE_READ:
+        console_sys_read(frame);
         break;
-    }
-    case SYS_CONSOLE_UNGETC: {
-        /* 読んだ文字をコンソールの入力へ 1 文字だけ
-         * 押し戻す。仕様は doc/syscalls.md の 58 番。
-         * コンソールの持ち主だけが呼べる (読める者だけが
-         * 返せる)。次の getc が押し戻された文字を最初に
-         * 受け取る */
-        if (cur_runner != console_owner) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else {
-            arch_tf_set_ret(frame, (uint64_t)input_ungetc(
-                (int)(arch_tf_arg(frame, 0) & 0xFF)));
-        }
+    case SYS_CONSOLE_UNGETC:
+        console_sys_ungetc(frame);
         break;
-    }
     case SYS_INPUT_EVENT: {
         /* ポインタイベントの読み出し (doc/wm-design.md
          * 段1)。a0 = int[4] {種類、x、y、ボタン}。
