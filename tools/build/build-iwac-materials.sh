@@ -62,12 +62,21 @@
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
-ARCH="$REPO/build/riscv64"
-mkdir -p "$ARCH"
+ARCH=${ARCH:-riscv64}
+case "$ARCH" in
+    riscv64) IWAC_ARCH_FLAG="" ;;
+    arm64)   IWAC_ARCH_FLAG="--arch arm64" ;;
+    *)
+        echo "iwac-materials: unknown ARCH=$ARCH (riscv64 / arm64)" >&2
+        exit 1
+        ;;
+esac
+BUILD_DIR="$REPO/build/$ARCH"
+mkdir -p "$BUILD_DIR"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
 IWAC_REV=${IWAC_REV:-37c52fc6b932a69fb2657abe48d588b91886f04a}
-OUT="$ARCH/iwac-materials"
+OUT="$BUILD_DIR/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
 if [ -n "${IWAC_DIR:-}" ]; then
@@ -76,7 +85,7 @@ elif [ -d "$REPO/../../iwac/iwac/src" ]; then
     # 手元の並び (~/workspace/iwac/iwac) があればそれを使う
     SRC=$(cd "$REPO/../../iwac/iwac" && pwd)
 else
-    SRC="$ARCH/.iwac-src"
+    SRC="$BUILD_DIR/.iwac-src"
     if [ ! -d "$SRC/.git" ]; then
         echo "iwac-materials: clone $IWAC_REPO"
         git clone -q "$IWAC_REPO" "$SRC"
@@ -96,9 +105,9 @@ IWAC="$SRC/iwac"
 # build-kosaba.sh は CC の選び方を内蔵している。ここでは
 # 呼び出し側の CROSS_COMPILE があればそれを渡す
 if [ -n "${CROSS_COMPILE:-}" ]; then
-    (cd "$SRC" && CC="${CROSS_COMPILE}gcc" sh kosaba/build-kosaba.sh >/dev/null)
+    (cd "$SRC" && ARCH="$ARCH" CC="${CROSS_COMPILE}gcc" sh kosaba/build-kosaba.sh >/dev/null)
 else
-    (cd "$SRC" && sh kosaba/build-kosaba.sh >/dev/null)
+    (cd "$SRC" && ARCH="$ARCH" sh kosaba/build-kosaba.sh >/dev/null)
 fi
 
 rm -rf "$OUT"
@@ -127,22 +136,22 @@ cp "$SRC/kosaba/iwac.elf" "$OUT/iwac.elf"
 # レシピは各ソース冒頭のビルド例と IwaC test.sh の
 # KosabaOS 向け ELF 生成に合わせる
 LIBC_COMMON="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c"
-(cd "$SRC" && "$IWAC" -I libc userland/ports/wc/wc.c $LIBC_COMMON libc/wchar.c libc/getline.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/ports/wc/wc.c $LIBC_COMMON libc/wchar.c libc/getline.c \
     > "$OUT/wc.elf")
-(cd "$SRC" && "$IWAC" -I libc userland/ports/cat/cat.c $LIBC_COMMON \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/ports/cat/cat.c $LIBC_COMMON \
     > "$OUT/cat.elf")
-(cd "$SRC" && "$IWAC" -I libc userland/ports/head/head.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/ports/head/head.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c libc/getopt.c \
     libc/locale.c libc/stat.c libc/malloc.c \
     libc/kosaba_io.c \
     > "$OUT/head.elf")
-(cd "$SRC" && "$IWAC" -I libc userland/ports/tail/tail.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/ports/tail/tail.c \
     userland/ports/tail/forward.c userland/ports/tail/reverse.c \
     userland/ports/tail/read.c userland/ports/tail/misc.c \
     $LIBC_COMMON > "$OUT/tail.elf")
 # ls は userland/ports/ls/README.md のレシピどおり
-(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/ls \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc -I userland/ports/ls \
     userland/ports/ls/ls.c userland/ports/ls/print.c \
     userland/ports/ls/cmp.c userland/ports/ls/util.c \
     $LIBC_COMMON libc/env.c libc/dirent.c libc/fts.c \
@@ -157,30 +166,30 @@ for tool in echo tee cut uniq true false; do
     if [ "$tool" = "tee" ]; then extra="libc/signal.c"; fi
     # cut / uniq は mblen / mbtowc を使う
     if [ "$tool" = "cut" ] || [ "$tool" = "uniq" ]; then extra="libc/locale.c libc/wchar.c"; fi
-    (cd "$SRC" && "$IWAC" -I libc -I "userland/ports/$tool" \
+    (cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I "userland/ports/$tool" \
         "userland/ports/$tool/$tool.c" $extra $LIBC_KOMONO > "$OUT/$tool.elf")
 done
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/tr \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/tr \
     userland/ports/tr/tr.c userland/ports/tr/str.c \
     $LIBC_KOMONO > "$OUT/tr.elf")
 # fgrep は自前実装 (userland/own/fgrep/README.md のレシピどおり)
-(cd "$SRC" && "$IWAC" -I libc userland/own/fgrep/fgrep.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/own/fgrep/fgrep.c \
     $LIBC_KOMONO > "$OUT/fgrep.elf")
 # od は OpenBSD hexdump 一式の移植。argv[0] が od で終わる
 # 名前で起動すると od の書式になるので、配置名は od。
 # レシピは userland/ports/od/README.md の形
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/od \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/od \
     userland/ports/od/hexdump.c userland/ports/od/conv.c \
     userland/ports/od/display.c userland/ports/od/hexsyntax.c \
     userland/ports/od/odsyntax.c userland/ports/od/parse.c \
     libc/strdup.c $LIBC_KOMONO > "$OUT/od.elf")
 # kod は自前実装のバイト列ダンプ (od の自作版)
-(cd "$SRC" && "$IWAC" -I libc userland/own/kod/kod.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/own/kod/kod.c \
     $LIBC_KOMONO > "$OUT/kod.elf")
 # kill は OpenBSD bin/kill の移植。対象は PID で、
 # 素の kill はこの外部版が解決される (Nish 内蔵は nikill)。
 # レシピは userland/ports/kill/README.md の形 (signal.c を含む)
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/kill \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/kill \
     userland/ports/kill/kill.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
     libc/ctype.c libc/errno.c libc/err.c \
@@ -190,7 +199,7 @@ done
 # ktime は自前実装の time 相当。time の別名は生成時に
 # 同じ実体をもう1つ置く (symlink が無い間の段0)。
 # レシピは userland/own/ktime/README.md の形 (time.c を含む)
-(cd "$SRC" && "$IWAC" -I libc userland/own/ktime/ktime.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/own/ktime/ktime.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
     libc/err.c libc/env.c libc/getopt.c \
@@ -202,13 +211,13 @@ done
 # libc 側でコピー+unlink、ディレクトリは EXDEV 経由で
 # mv 内蔵の cp+rm 経路へ落ちる割り切り (libc 0.7.0)
 LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c"
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/cp \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/cp \
     userland/ports/cp/cp.c userland/ports/cp/utils.c \
     $LIBC_FILE libc/dirent.c libc/fts.c > "$OUT/cp.elf")
 # mv は libc 0.19.0 の追加 (strtoul 等) で関数の
 # 署名表 (128) を超えるようになったため --caps big
 # が要る (実測)
-(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/mv \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc -I userland/ports/mv \
     userland/ports/mv/mv.c userland/ports/mv/cp.c \
     userland/ports/mv/rm.c \
     $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
@@ -216,13 +225,13 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
 # rm も libc 0.21.0 の追加 (fcntl 等) で関数の
 # 署名表 (128) を超えるようになったため
 # --caps big が要る (実測、mv と同じ)
-(cd "$SRC" && "$IWAC" --caps big -I libc -I userland/ports/rm \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc -I userland/ports/rm \
     userland/ports/rm/rm.c \
     $LIBC_FILE libc/dirent.c libc/fts.c libc/util.c \
     > "$OUT/rm.elf")
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/mkdir \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/mkdir \
     userland/ports/mkdir/mkdir.c $LIBC_FILE > "$OUT/mkdir.elf")
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/rmdir \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/rmdir \
     userland/ports/rmdir/rmdir.c $LIBC_FILE > "$OUT/rmdir.elf")
 # chmod と小物の束 (basename/dirname/yes/pwd) は OpenBSD
 # bin/chmod・usr.bin/basename ほかの移植。chmod は実行
@@ -234,7 +243,7 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
 # getcwd(NULL, 0)、fchownat、uid_from_user /
 # gid_from_group、strtofflags 等)。chmod に locale.c を
 # 入れると関数の署名表を超えるのでこの束では入れない
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/chmod \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/chmod \
     userland/ports/chmod/chmod.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
@@ -243,7 +252,7 @@ LIBC_FILE="libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.
     libc/fts.c libc/util.c libc/pwcache.c \
     libc/kosaba_io.c > "$OUT/chmod.elf")
 for tool in basename dirname; do
-    (cd "$SRC" && "$IWAC" -I libc -I "userland/ports/$tool" \
+    (cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I "userland/ports/$tool" \
         "userland/ports/$tool/$tool.c" \
         libc/stdio.c libc/fmt_float.c libc/string.c \
         libc/stdlib.c libc/ctype.c libc/errno.c \
@@ -251,13 +260,13 @@ for tool in basename dirname; do
         libc/malloc.c libc/libgen.c libc/kosaba_io.c \
         > "$OUT/$tool.elf")
 done
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/yes \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/yes \
     userland/ports/yes/yes.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
     libc/err.c libc/getopt.c libc/stat.c \
     libc/malloc.c libc/kosaba_io.c > "$OUT/yes.elf")
-(cd "$SRC" && "$IWAC" -I libc -I userland/ports/pwd \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc -I userland/ports/pwd \
     userland/ports/pwd/pwd.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c \
@@ -270,19 +279,19 @@ done
 # 置く。レシピは userland/own/gunzip/README.md
 # の形 (--caps big は翻訳単位のノード数上限の
 # ため。実測)
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/gunzip/gunzip.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/gunzip/gunzip.c \
     libc/deflate.c $LIBC_FILE > "$OUT/gunzip.elf")
 # diff は自前実装。主成果物は libc の核
 # (diffseq.c、Myers の線形空間版) で、コマンドは
 # 副産物として薄い。レシピは
 # userland/own/diff/README.md の形
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/diff/diff.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/diff/diff.c \
     libc/diffseq.c $LIBC_FILE > "$OUT/diff.elf")
 # patch は自前実装。主成果物は libc の核
 # (patchcore.c、解析と適用の2段) で、コマンドは
 # 副産物として薄い。レシピは
 # userland/own/patch/README.md の形
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/patch/patch.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/patch/patch.c \
     libc/patchcore.c $LIBC_FILE > "$OUT/patch.elf")
 # tar は自前実装。主成果物は libc の核
 # (tarcore.c、tar 形式の読み書き) で、コマンドは
@@ -292,7 +301,7 @@ done
 # userland/own/tar/README.md の形 (libc の並びは
 # 構造体メンバ合計上限のため必要なものだけに絞る。
 # err/getopt/locale/stat 等を足すと上限を超える)
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/tar/tar.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/tar/tar.c \
     libc/tarcore.c libc/deflate.c \
     libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/malloc.c \
@@ -303,7 +312,7 @@ done
 # コマンドは副産物として薄い。レシピは
 # userland/own/dc/README.md の形 (libc の並びは
 # 構造体メンバ合計上限のため必要なものだけに絞る)
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/dc/dc.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/dc/dc.c \
     libc/bignum.c libc/decnum.c \
     libc/stdio.c libc/fmt_float.c \
     libc/string.c libc/stdlib.c libc/ctype.c \
@@ -317,7 +326,7 @@ done
 # 正本として読めるよう /usr/share/bc.library へも置く。
 # レシピは userland/own/bc/README.md の形 (dc と同じ
 # libc の並び)
-(cd "$SRC" && "$IWAC" --caps big -I libc userland/own/bc/bc.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG --caps big -I libc userland/own/bc/bc.c \
     libc/bignum.c libc/decnum.c \
     libc/stdio.c libc/fmt_float.c \
     libc/string.c libc/stdlib.c libc/ctype.c \
@@ -328,7 +337,7 @@ cp "$SRC/userland/own/bc/bc.library" "$OUT/bc.library"
 # environ 一族 (env.c) で、コマンドは副産物として
 # 薄い。printenv は生成時に同じ実体を置く。
 # レシピは userland/own/env/README.md の形
-(cd "$SRC" && "$IWAC" -I libc userland/own/env/env.c \
+(cd "$SRC" && "$IWAC" $IWAC_ARCH_FLAG -I libc userland/own/env/env.c \
     libc/env.c libc/stdio.c libc/fmt_float.c \
     libc/string.c libc/stdlib.c libc/ctype.c \
     libc/errno.c libc/err.c libc/getopt.c \
