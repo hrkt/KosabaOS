@@ -6,7 +6,8 @@
  *     マウント点、/dev と標準 fd、閉じた fd、無いパス、
  *     flags の未知ビット、fstat が読み位置を動かさないこと、
  *     書き込み中の FAT ファイルで fstat とパス版 stat の
- *     大きさが仕様どおりずれることを確かめる。
+ *     どちらも実体の現在の大きさを返すことを確かめる
+ *     (実体・OFD 分離、doc/file-lock-design.md 段0)。
  *     rootfs が付いていれば (/usr/bin/wm が見えれば) kfs の
  *     デバイス番号・実モード・uid/gid・inode と、別名が
  *     無いこと、/etc の FAT 同一性も確かめて
@@ -183,8 +184,8 @@ void _start(int argc, char **argv)
           "fstat keeps position");
     syscall3(SYS_CLOSE, fd, 0, 0);
 
-    /* 書き込み中の FAT ファイル: fstat は現在の大きさ、
-     * パス版は目録項の古い大きさ (close で書き戻る) */
+    /* 書き込み中の FAT ファイル: fstat もパス版も実体の
+     * 現在の大きさ (目録項への確定は close / fsync) */
     syscall3(SYS_UNLINK, (long)"/mnt/sd/STAT.TXT", 0, 0);
     fd = syscall3(SYS_CREATE, (long)"/mnt/sd/STAT.TXT", 0, 0);
     check(fd >= 3, "create /mnt/sd/STAT.TXT");
@@ -195,8 +196,8 @@ void _start(int argc, char **argv)
                   st.file_size == 10 && st.dev == 3,
               "fstat fat current size");
         check(stat_path("/mnt/sd/STAT.TXT", &st2) == 0 &&
-                  st2.file_size == 0,
-              "stat fat stale size while writing");
+                  st2.file_size == 10,
+              "stat fat current size while writing");
         check(st.ino == st2.ino && st.dev == st2.dev,
               "fat ino matches path/fd");
         syscall3(SYS_CLOSE, fd, 0, 0);

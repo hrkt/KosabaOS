@@ -107,6 +107,8 @@ extern unsigned char uux_prog_start[];
 extern unsigned char uux_prog_end[];
 extern unsigned char uname_prog_start[];
 extern unsigned char uname_prog_end[];
+extern unsigned char locktest_prog_start[];
+extern unsigned char locktest_prog_end[];
 extern unsigned char fattest_prog_start[];
 extern unsigned char fattest_prog_end[];
 extern unsigned char oled_prog_start[];
@@ -348,6 +350,58 @@ uint64_t fs_write_data(struct fs_file *f, const unsigned char *src,
                        uint64_t n)
 {
     return fs_write_at(f, f->size, src, n);
+}
+
+int fs_truncate(struct fs_file *f, uint64_t length)
+{
+    uint64_t keep_blocks, i;
+    uint32_t b, prev;
+
+    if (length == f->size) {
+        return 0;
+    }
+    if (length > f->size) {
+        /* 伸長: 間を 0 で埋める。埋め切れなければ
+         * 大きさを戻して容量不足とする (確保だけ
+         * 進んだブロックは鎖に残るが、大きさの外
+         * なので読めない。次の書き込みで使う) */
+        uint64_t old = f->size;
+        if (write_span(f, old, 0, length - old) != length - old) {
+            f->size = old;
+            return -2;
+        }
+        return 0;
+    }
+    /* 縮小: 残る最後のブロックの末尾を 0 で埋めて
+     * から、それより後ろの鎖を返す */
+    keep_blocks = (length + FS_BLOCK_SIZE - 1) / FS_BLOCK_SIZE;
+    if (keep_blocks > 0) {
+        uint64_t off;
+        b = chain_seek(f, length - 1, &off);
+        if (b != FS_NO_BLOCK && off + 1 < FS_BLOCK_SIZE) {
+            memset(block_ptr(b) + off + 1, 0,
+                   FS_BLOCK_SIZE - off - 1);
+        }
+    }
+    if (keep_blocks == 0) {
+        chain_free(f->first_block);
+        f->first_block = FS_NO_BLOCK;
+    } else {
+        b = f->first_block;
+        prev = FS_NO_BLOCK;
+        for (i = 0; i < keep_blocks && b != FS_NO_BLOCK &&
+                    b != BLOCK_END; i++) {
+            prev = b;
+            b = block_next[b];
+        }
+        if (prev != FS_NO_BLOCK && b != BLOCK_END &&
+            b != FS_NO_BLOCK) {
+            chain_free(b);
+            block_next[prev] = BLOCK_END;
+        }
+    }
+    f->size = length;
+    return 0;
 }
 
 /* --- ファイル表 ----------------------------------------------------- */
@@ -757,6 +811,8 @@ void fs_init(void)
            (uint64_t)(uux_prog_end - uux_prog_start), FS_MODE_EXEC);
     fs_add("bin/uname", uname_prog_start,
            (uint64_t)(uname_prog_end - uname_prog_start), FS_MODE_EXEC);
+    fs_add("test/locktest", locktest_prog_start,
+           (uint64_t)(locktest_prog_end - locktest_prog_start), FS_MODE_EXEC);
     fs_add("test/fattest", fattest_prog_start,
            (uint64_t)(fattest_prog_end - fattest_prog_start), FS_MODE_EXEC);
     fs_add("bin/oled", oled_prog_start,

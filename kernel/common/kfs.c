@@ -682,5 +682,6 @@ const struct vfs_ops kfs_ops = {
     0,  /* chmod */
     kfs_read,
     0,  /* write */
-    0,  /* close_write */
+    0,  /* sync: 読み専用なので確定するものが無い */
+    0,  /* truncate: 読み専用 */
 };

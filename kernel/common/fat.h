@@ -128,10 +128,27 @@ uint64_t fat_write_data(struct fat_file *f,
 uint64_t fat_write_at(struct fat_file *f, uint64_t pos,
                       const unsigned char *src, uint64_t n);
 
-/* 書き込みの締め: FAT を書き戻し、目録項へサイズと開始
+/* 書き込みの確定 (fsync 88 と close 時の締めの共通
+ * 経路): FAT を書き戻し、目録項へサイズと開始
  * クラスタと日時を書き、FSInfo の空き数を更新する。
+ * 確定後も開いたままでよく、続きの書き込みは dirty を
+ * 立て直す。確定するものが無ければ何もしない。
+ * 保証は「デバイスへ出し終えた」までで、カード内部
+ * キャッシュの電源断保証はしない (blkdev に flush が
+ * 無いため。doc/syscalls.md の 88 の節)。
  * 成功 0、失敗 -1 */
 int fat_close_write(struct fat_file *f);
+
+/* 長さを伸縮する (ftruncate 89、POSIX ftruncate 基準)。
+ * 伸長は鎖を育てて間を 0 で埋め、dirty を立てる
+ * (確定は fsync / close)。縮小はメタデータ確定を
+ * 伴い、目録項の大きさ (長さ 0 なら先頭クラスタも 0)
+ * を先に確定してから鎖を解放する (電源断で目録が
+ * 解放済みクラスタを指す形を作らないため。
+ * doc/file-lock-design.md 4 節)。残るクラスタの末尾は
+ * 0 で埋める。成功 0、入出力失敗 -1、容量不足 -2
+ * (伸長失敗時は大きさを変えない) */
+int fat_truncate(struct fat_file *f, uint64_t length);
 
 /* ファイルを消す (目録項を削除済みにし、鎖を返す)。
  * 成功 0、失敗 -1 */

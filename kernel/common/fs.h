@@ -68,5 +68,10 @@ uint64_t fs_write_data(struct fs_file *f, const unsigned char *src,
 uint64_t fs_write_at(struct fs_file *f, uint64_t pos,
                      const unsigned char *src,
                      uint64_t n);  /* 位置を指定して書く (段3) */
+/* 長さを伸縮する (ftruncate 89、POSIX ftruncate 基準)。
+ * 伸長は間を 0 で埋め、縮小は鎖を切り詰めて残る
+ * ブロックの末尾を 0 で埋める (再伸長で古い中身が
+ * 見えないため)。成功 0、容量不足 -2 (大きさは変えない) */
+int fs_truncate(struct fs_file *f, uint64_t length);
 
 #endif

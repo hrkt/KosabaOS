@@ -32,10 +32,11 @@ struct vfs_ops;
 
 /* パスを引いた結果。相手によらない写し (種類・モード・
  * 大きさ・時刻・所有者) と、相手内での識別子を持つ。
- * fd はこの写しを丸ごと持つ (dup2 / 引き継ぎは複写で、
- * 位置は共有されない従来の約束のまま)。FAT の書き込み
- * 状態 (dirty 等) も写しの中にあり、複写時の担当移しは
- * trap.c の fd_copy_entry が見る */
+ * 開いているファイルについては、trap.c のファイル実体が
+ * この写しを 1 つだけ持ち (doc/file-lock-design.md 2 節)、
+ * 大きさと FAT の書き込み状態 (dirty 等) は実体の中で
+ * 共有される。lookup の結果は実体を作る材料か、
+ * stat 等の照会用の写しである */
 struct vfs_vnode {
     struct vfs_mount *mnt;
     int type;              /* VFS_TYPE_* */
@@ -70,8 +71,11 @@ struct vfs_ops {
      * VFS_TYPE_*、mode_out はモード (実行ビット判定用) */
     int (*readdir)(struct vfs_mount *mnt, const char *rel, int index,
                    char *name, int *type_out, uint32_t *mode_out);
+    /* append = 0 は切り捨て、1 は中身を保って開く。
+     * mode は新規作成のときだけ使う (RAM FS の実モード。
+     * FAT は受け取るだけ)。既存の mode は変えない */
     int (*create)(struct vfs_mount *mnt, const char *rel, int append,
-                  struct vfs_vnode *out);
+                  uint32_t mode, struct vfs_vnode *out);
     int (*unlink)(struct vfs_mount *mnt, const char *rel);
     int (*mkdir)(struct vfs_mount *mnt, const char *rel);
     int (*rmdir)(struct vfs_mount *mnt, const char *rel);
@@ -80,8 +84,13 @@ struct vfs_ops {
                      unsigned char *dst, uint64_t n);
     uint64_t (*write)(struct vfs_vnode *vn, uint64_t pos,
                       const unsigned char *src, uint64_t n);
-    /* 書き込みの締め (FAT の目録書き戻し)。無ければ 0 扱い */
-    int (*close_write)(struct vfs_vnode *vn);
+    /* 書き込みの確定 (fsync 88 と close 時の締めの共通
+     * 経路。FAT の目録書き戻し)。無ければ確定するものが
+     * 無いとして成功扱い (RAM FS / 読み専用 kfs) */
+    int (*sync)(struct vfs_vnode *vn);
+    /* 長さの伸縮 (ftruncate 89)。成功 0、失敗 -1、
+     * 容量不足 -2。無ければ書き込み不可の相手 */
+    int (*truncate)(struct vfs_vnode *vn, uint64_t length);
 };
 
 struct vfs_mount {

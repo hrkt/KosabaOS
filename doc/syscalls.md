@@ -684,6 +684,10 @@ libc 側の仕事で、カーネルは渡された mode を
 
 #### flock (87)
 
+(段0の時点では未実装で、87 と open_ex の SHLOCK /
+EXLOCK は `-ENOSYS` を返す。段1で下の仕様どおりに
+実装する)
+
 op は BSD flock の並びに合わせる:
 1 = LOCK_SH (共有)、2 = LOCK_EX (排他)、
 4 = LOCK_NB (待たない。共有・排他と組み合わせ

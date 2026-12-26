@@ -93,11 +93,15 @@ static int ram_readdir(struct vfs_mount *mnt, const char *rel, int index,
 }
 
 static int ram_create(struct vfs_mount *mnt, const char *rel, int append,
-                      struct vfs_vnode *out)
+                      uint32_t mode, struct vfs_vnode *out)
 {
+    int existed = fs_find(rel) != 0;
     struct fs_file *f = fs_create(rel, append);
     if (f == 0) {
         return -1;
+    }
+    if (!existed) {
+        f->mode = mode & 0777;  /* 新規作成の mode (open_ex 86) */
     }
     return ram_lookup(mnt, rel, out);
 }
@@ -154,9 +158,21 @@ static uint64_t ram_write(struct vfs_vnode *vn, uint64_t pos,
     return w;
 }
 
+static int ram_truncate_op(struct vfs_vnode *vn, uint64_t length)
+{
+    int r;
+    if (vn->u.ram == 0) {
+        return -1;
+    }
+    r = fs_truncate(vn->u.ram, length);
+    vn->size = vn->u.ram->size;
+    return r;
+}
+
 static const struct vfs_ops ram_ops = {
     "ram", ram_lookup, ram_readdir, ram_create, ram_unlink,
-    ram_mkdir, ram_rmdir, ram_chmod, ram_read, ram_write, 0,
+    ram_mkdir, ram_rmdir, ram_chmod, ram_read, ram_write,
+    0 /* sync: 揮発なので確定するものが無い */, ram_truncate_op,
 };
 
 /* --- FAT の操作表 --------------------------------------------------- */
@@ -205,9 +221,11 @@ static int fat_readdir_op(struct vfs_mount *mnt, const char *rel,
 }
 
 static int fat_create_op(struct vfs_mount *mnt, const char *rel,
-                         int append, struct vfs_vnode *out)
+                         int append, uint32_t mode,
+                         struct vfs_vnode *out)
 {
     struct fat_file fat;
+    (void)mode;  /* FAT にモードは無い (.ELF 判定のまま) */
     if (fat_create(rel, &fat, append) != 0) {
         return -1;
     }
@@ -256,15 +274,22 @@ static uint64_t fat_write_op(struct vfs_vnode *vn, uint64_t pos,
     return w;
 }
 
-static int fat_close_op(struct vfs_vnode *vn)
+static int fat_sync_op(struct vfs_vnode *vn)
 {
     return fat_close_write(&vn->u.fat);
+}
+
+static int fat_truncate_op(struct vfs_vnode *vn, uint64_t length)
+{
+    int r = fat_truncate(&vn->u.fat, length);
+    vn->size = vn->u.fat.size;
+    return r;
 }
 
 static const struct vfs_ops fat_ops = {
     "fat", fat_lookup_op, fat_readdir_op, fat_create_op, fat_unlink_op,
     fat_mkdir_op, fat_rmdir_op, 0 /* chmod は無い */, fat_read_op,
-    fat_write_op, fat_close_op,
+    fat_write_op, fat_sync_op, fat_truncate_op,
 };
 
 /* --- /dev の操作表 -------------------------------------------------- */
@@ -313,7 +338,7 @@ static int dev_readdir_op(struct vfs_mount *mnt, const char *rel,
 }
 
 static const struct vfs_ops dev_ops = {
-    "dev", dev_lookup_op, dev_readdir_op, 0, 0, 0, 0, 0, 0, 0, 0,
+    "dev", dev_lookup_op, dev_readdir_op, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
 
 /* --- マウント表 -----------------------------------------------------

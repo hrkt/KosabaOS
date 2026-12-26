@@ -25,6 +25,19 @@
 
 ### 追加
 
+- ファイル実体と OFD (開いたファイルの記述) を分離し、
+  open_ex (86) / fsync (88) / ftruncate (89) を実装した
+  (doc/file-lock-design.md 段0)。存在確認・作成・排他
+  (CREAT|EXCL)・切り捨て (TRUNC)・追加書き (APPEND)・
+  読み書き両用を 1 回の syscall で行い、失敗は負の
+  errno で返す。dup2 と標準 fd の継承は位置を共有する
+  形に変わり、別々に開いた fd 間でもファイルの大きさは
+  一致する。fsync は FAT の目録項確定を閉じる前に
+  前倒しする (保証はデバイスへ出し終えたまで)。
+  ftruncate は縮小・零埋め延長ができる。flock (87) と
+  open_ex の SHLOCK / EXLOCK は段1で実装し、それまでは
+  ENOSYS を返す
+
 - シグナルマスク syscall 85 (sig_mask) を実装した
   (POSIX sigprocmask 相当、doc/signal-design.md)。
   実行単位ごとにマスクを持ち、マスク中の SIGINT /

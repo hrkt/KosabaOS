@@ -1461,6 +1461,8 @@ int fat_create(const char *path, struct fat_file *out, int append)
     return 0;
 }
 
+static void fat_chain_recount(struct fat_file *f);
+
 /* ファイルの鎖を need バイト収まるまで育てる */
 static int chain_grow(struct fat_file *f, uint64_t need)
 {
@@ -1493,12 +1495,7 @@ uint64_t fat_write_at(struct fat_file *f, uint64_t pos,
     /* 鎖が伸びる・中身が変わるので読みキャッシュは捨てる
      * (書き込み用 fd からは読めない現行でも、防御として) */
     f->read_cache_valid = 0;
-    if (f->capacity == 0 && f->first_cluster != 0) {
-        /* 作成を経ていないファイル (防御): 鎖を数え直す */
-        uint64_t cnt = 0;
-        f->tail_cluster = chain_last(f->first_cluster, &cnt);
-        f->capacity = cnt * (uint64_t)sec_per_cluster * SECTOR;
-    }
+    fat_chain_recount(f);  /* 作成を経ていない開き方への防御 */
     if (chain_grow(f, pos + n) != 0 && f->capacity <= pos) {
         if (f->first_cluster != 0) {
             f->dirty = 1;  /* 確保だけ進んだ分は close で残す */
@@ -1581,6 +1578,160 @@ int fat_close_write(struct fat_file *f)
     }
     f->dirty = 0;
     return 0;
+}
+
+/* 鎖の数え直し: 作成を経ていない開き方 (読みで開いて
+ * 両用へ、等) では tail / capacity が 0 のままなので、
+ * 書き込み・切り詰めの前に実態へ合わせる */
+static void fat_chain_recount(struct fat_file *f)
+{
+    if (f->capacity == 0 && f->first_cluster != 0) {
+        uint64_t cnt = 0;
+        f->tail_cluster = chain_last(f->first_cluster, &cnt);
+        f->capacity = cnt * (uint64_t)sec_per_cluster * SECTOR;
+    }
+}
+
+int fat_truncate(struct fat_file *f, uint64_t length)
+{
+    uint64_t cluster_bytes = (uint64_t)sec_per_cluster * SECTOR;
+
+    if (!f->has_dir || fat_ensure_mounted() != 0) {
+        return -1;
+    }
+    f->read_cache_valid = 0;
+    if (length == f->size) {
+        return 0;
+    }
+    fat_chain_recount(f);
+    if (length > f->size) {
+        /* 伸長: 鎖を育ててから間を 0 で埋める。
+         * 育て切れなければ大きさは変えず容量不足。
+         * 確保だけ進んだ分は dirty として残し、
+         * 確定時に目録 (先頭クラスタ) へ入る */
+        static const unsigned char zeros[256] = { 0 };
+        uint64_t pos = f->size;
+
+        if (chain_grow(f, length) != 0) {
+            if (f->first_cluster != 0) {
+                f->dirty = 1;
+            }
+            return -2;
+        }
+        while (pos < length) {
+            uint64_t chunk = length - pos;
+            uint64_t w;
+            if (chunk > sizeof(zeros)) {
+                chunk = sizeof(zeros);
+            }
+            w = chain_write_bytes(f->first_cluster, pos,
+                                  zeros, chunk);
+            if (w == 0) {
+                return -1;  /* 大きさはまだ変えていない */
+            }
+            pos += w;
+        }
+        f->size = length;
+        f->dirty = 1;
+        return 0;
+    }
+    /* 縮小: 残るクラスタの末尾を 0 で埋め、目録項を
+     * 先に確定してから、余った鎖を解放する。
+     * 解放を先にすると、電源断のときに目録が解放済み
+     * クラスタを指す形になるため (設計メモ 4 節) */
+    {
+        uint64_t keep = (length + cluster_bytes - 1) /
+                        cluster_bytes;
+        uint32_t first = f->first_cluster;
+        uint32_t keep_tail = 0;
+        uint32_t rest = 0;
+        unsigned char ent[32];
+        uint16_t date, tim;
+        uint64_t i;
+
+        if (length % cluster_bytes != 0 && first != 0) {
+            static const unsigned char zeros[256] = { 0 };
+            uint64_t pos = length;
+            uint64_t end = keep * cluster_bytes;
+            while (pos < end) {
+                uint64_t chunk = end - pos;
+                uint64_t w;
+                if (chunk > sizeof(zeros)) {
+                    chunk = sizeof(zeros);
+                }
+                w = chain_write_bytes(first, pos, zeros, chunk);
+                if (w == 0) {
+                    return -1;
+                }
+                pos += w;
+            }
+        }
+        /* 残す鎖の末尾と、解放する鎖の先頭を分ける */
+        if (keep == 0) {
+            rest = first;
+        } else {
+            uint32_t c = first;
+            for (i = 1; i < keep && c >= 2 &&
+                        c < 0x0FFFFFF8; i++) {
+                c = fat_next(c);
+            }
+            keep_tail = c;
+            if (c >= 2 && c < 0x0FFFFFF8) {
+                rest = fat_next(c);
+                if (rest >= 0x0FFFFFF8) {
+                    rest = 0;
+                }
+            }
+        }
+        /* 目録項の先行確定: 大きさと (長さ 0 なら)
+         * 先頭クラスタを新しい値にして書き出す。
+         * FAT キャッシュの未確定分 (鎖の伸長等) も
+         * ここで一緒に出す */
+        if (fat_cache_flush() != 0 ||
+            entry_read(f->dir_cluster, f->dir_off, ent) != 0) {
+            return -1;
+        }
+        if (ent[0] == 0x00 || ent[0] == 0xE5) {
+            return -1;  /* 項が消えている */
+        }
+        wr16(ent + 20,
+             (uint16_t)((keep == 0 ? 0 : first) >> 16));
+        wr16(ent + 26,
+             (uint16_t)((keep == 0 ? 0 : first) & 0xFFFF));
+        wr32(ent + 28, (uint32_t)length);
+        fat_now(&date, &tim);
+        wr16(ent + 18, date);
+        wr16(ent + 22, tim);
+        wr16(ent + 24, date);
+        if (entry_write(f->dir_cluster, f->dir_off, ent) != 0) {
+            return -1;
+        }
+        /* 目録が確定してから鎖を解放する */
+        if (keep == 0) {
+            f->first_cluster = 0;
+            f->tail_cluster = 0;
+            f->capacity = 0;
+        } else {
+            if (keep_tail >= 2 && keep_tail < 0x0FFFFFF8) {
+                fat_entry_set(keep_tail, 0x0FFFFFFFu);
+            }
+            f->tail_cluster = keep_tail;
+            f->capacity = keep * cluster_bytes;
+        }
+        if (rest != 0) {
+            free_chain(rest);
+        }
+        if (fat_cache_flush() != 0 || fsinfo_sync() != 0) {
+            /* 目録は新しい大きさで確定済みなので、
+             * 実体の大きさも合わせてから失敗を返す */
+            f->size = length;
+            f->dirty = 1;
+            return -1;
+        }
+        f->size = length;
+        f->dirty = 0;  /* メタデータ確定まで済んだ */
+        return 0;
+    }
 }
 
 /* 項と、対応する LFN 項を一緒に削除済みにする。
