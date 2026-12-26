@@ -360,6 +360,21 @@ void arch_user_exit_jump(void)
     user_exit_jump();
 }
 
+void arch_icache_sync_all(void)
+{
+    asm volatile("fence.i" ::: "memory");
+}
+
+void arch_irq_enable_if_kernel(void)
+{
+    extern void trap_entry(void);
+    uint64_t vec;
+    asm volatile("csrr %0, stvec" : "=r"(vec));
+    if (vec == (uint64_t)trap_entry) {
+        asm volatile("csrs sstatus, 0x2");
+    }
+}
+
 
 void trap_init(void)
 {

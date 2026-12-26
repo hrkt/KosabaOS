@@ -2,13 +2,7 @@
 #define KOSABAOS_PROC_H
 
 #include <stdint.h>
-
-/* 実行の文脈 (switch.S と並びを一致させること) */
-struct context {
-    uint64_t ra;
-    uint64_t sp;
-    uint64_t s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
-};
+#include "arch_trap.h"  /* struct context */
 
 void proc_demo(void);   /* 'm' キーで起動するマルチタスクのデモ */
 int proc_list(char *buf, unsigned long max);  /* タスク一覧 (ps 用) */

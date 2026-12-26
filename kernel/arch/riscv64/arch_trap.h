@@ -119,4 +119,31 @@ void arch_timer_rearm(uint64_t deadline);
 /* 現在の 100ms 本刻みの次回予定時刻 (arch_time_raw 基準) を返す */
 uint64_t arch_timer_next_deadline(void);
 
+/* --- ELF ローダ・カーネルタスク切り替え用のアーキ定数・境界 ----------- */
+
+/* 受け入れる ELF e_machine 値 (EM_RISCV = 0xF3) */
+#define ARCH_ELF_MACHINE 0xF3
+
+/* カーネルタスクの実行文脈 (switch.S と並びを一致させること) */
+struct context {
+    uint64_t ra;
+    uint64_t sp;
+    uint64_t s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
+};
+
+/* カーネルタスク開始用の文脈初期化 (entry へ着地し sp で動く) */
+static inline void arch_context_init(struct context *ctx,
+                                     uint64_t entry, uint64_t sp)
+{
+    ctx->ra = entry;
+    ctx->sp = sp;
+}
+
+/* ユーザーコード書き込み後の命令キャッシュ同期 (ELF ローダ末尾) */
+void arch_icache_sync_all(void);
+
+/* カーネル通常文脈のときだけ割り込みを許可する (proc.c の yield 用)。
+ * ユーザートラップ中 (stvec == trap_entry_user) は許可しない */
+void arch_irq_enable_if_kernel(void);
+
 #endif

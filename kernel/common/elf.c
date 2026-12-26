@@ -29,6 +29,7 @@
 #include <stdint.h>
 #include "elf.h"
 #include "mem.h"
+#include "arch_trap.h"
 #include "klog.h"
 #include "vm.h"
 #include "page.h"
@@ -64,7 +65,6 @@ struct elf64_phdr {
 
 #define PT_LOAD 1
 #define ET_EXEC 2
-#define EM_RISCV 0xF3
 
 /* セグメントを運ぶ刻み。ページ境界でも区切るので最大 4KB。
  * 以前は 512 バイトで、約 92KB の ls では read_at が約 180 回
@@ -103,8 +103,8 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
         kputs("[elf] not a 64-bit little-endian ELF\n");
         return 0;
     }
-    if (h.e_type != ET_EXEC || h.e_machine != EM_RISCV) {
-        kputs("[elf] not a RISC-V executable\n");
+    if (h.e_type != ET_EXEC || h.e_machine != ARCH_ELF_MACHINE) {
+        kputs("[elf] not a supported executable\n");
         return 0;
     }
 
@@ -193,7 +193,7 @@ uint64_t elf_load_src(void *file, elf_read_at_fn read_at,
     }
 
     /* 書いた命令を命令キャッシュ側へ反映させる */
-    asm volatile("fence.i");
+    arch_icache_sync_all();
     return h.e_entry;
 }
 

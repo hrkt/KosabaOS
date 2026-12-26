@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include "board.h"   /* BOARD_TIMER_HZ */
 #include "saver.h"
+#include "arch_trap.h"
 #include "klog.h"    /* lkputs (遷移の要約行) */
 #include "trap.h"    /* trap_saver_env */
 
@@ -31,17 +32,9 @@
 #define SAVER_SEC 60
 #endif
 
-/* 生の時刻 (time CSR)。proc.c / trap.c と同じ小物 */
-static uint64_t r_time(void)
-{
-    uint64_t x;
-    asm volatile("csrr %0, time" : "=r"(x));
-    return x;
-}
-
 static uint64_t now_sec(void)
 {
-    return r_time() / BOARD_TIMER_HZ;
+    return arch_time_raw() / arch_time_freq();
 }
 
 static int active;             /* 要求を渡し、セーバー動作中 */
