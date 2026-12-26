@@ -101,6 +101,9 @@ echo "build: BOARD=$BOARD"
 # uname はカーネルのバージョンを出す小さいコマンド
 # (kernel_version syscall 35、シナリオ BH)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o uname.elf "$REPO/userland/system/uname.c"
+# locktest は open_ex / flock / fsync / ftruncate の検証用
+# (シナリオ CL)
+"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o locktest.elf "$REPO/tests/guest/locktest.c"
 # fattest は FAT 読み位置キャッシュの検証用 (シナリオ BF)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o fattest.elf "$REPO/tests/guest/fattest.c"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -T "$REPO/tools/build/user.ld" -o oled.elf "$REPO/userland/apps/oled.c"

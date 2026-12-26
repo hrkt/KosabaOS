@@ -2804,7 +2804,7 @@ report "BP paint (mouse input + fb_claim)" $rc
 echo "== scenario BQ: stat syscalls (fstat/stat) =="
 # stat 系 syscall (64 / 65、doc/stat-design.md 段1)。
 # stattest が RAM・/dev・標準 fd・閉じた fd・無いパス・
-# flags・位置不変・書き込み中 FAT の大きさの差を確かめ、
+# flags・位置不変・書き込み中 FAT の現在の大きさを確かめ、
 # rootfs 付きでは kfs の実モード・uid/gid・inode も見る
 if ! python3 "$REPO/tools/image/make_rootfs.py" > test-bq-rootfs.log 2>&1; then
     echo "  rootfs image generation failed (see test-bq-rootfs.log)"
@@ -4573,6 +4573,37 @@ case "$out" in
         ;;
 esac
 report "CK signal mask (sig_mask 85)" $rc
+
+echo "== scenario CL: file entity/OFD, open_ex/fsync/ftruncate/flock =="
+# 段0: ファイル実体と OFD の分離 (dup2 の位置共有、別 fd 間の
+# 大きさ一致) と open_ex (86) の各旗、fsync (88) の目録確定、
+# ftruncate (89) の縮小・再延長。段1: flock (87) の
+# 共有/排他・NONBLOCK・待ちと解除・終了時解放・
+# open_ex の SHLOCK/EXLOCK。検査本体は locktest
+drive test-cl.log 60 <<'EOF'
+wait nish>
+send \n
+wait nish>
+send run /test/locktest self\n
+wait locktest self ok
+wait nish>
+send run /test/locktest fat\n
+wait locktest fat ok
+wait nish>
+send niecho cl-done\n
+wait cl-done
+wait nish>
+send exit\n
+wait [kernel] back from user program
+EOF
+out=$(strip_ticks < test-cl.log)
+rc=0
+check_order "$out" "locktest self ok" "locktest fat ok" \
+    "cl-done" "[kernel] back from user program" || rc=1
+case "$out" in
+    *"locktest FAIL"*) echo "  unexpected: locktest FAIL"; rc=1 ;;
+esac
+report "CL file entity/OFD + open_ex/fsync/ftruncate/flock" $rc
 
 echo "== summary =="
 if [ "$fails" -eq 0 ]; then

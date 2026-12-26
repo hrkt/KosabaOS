@@ -325,6 +325,48 @@ void trap_init(void)
 #define SYS_GETPID 83
 #define SYS_KILL 84
 #define SYS_SIG_MASK 85
+/* 86〜 はファイル管理の続き 2 (doc/file-lock-design.md。
+ * doc/syscalls.md の 86〜89 の節が境界仕様の正本) */
+#define SYS_OPEN_EX 86
+#define SYS_FLOCK 87
+#define SYS_FSYNC 88
+#define SYS_FTRUNCATE 89
+
+/* 新規 4 本のエラーは負の errno で返す。数値は IwaC
+ * libc の errno.h の並びに合わせる (既存 syscall の
+ * 「失敗は -1」は変えない) */
+#define K_EPERM 1
+#define K_ENOENT 2
+#define K_EINTR 4
+#define K_EIO 5
+#define K_EBADF 9
+#define K_EWOULDBLOCK 11  /* EAGAIN と同じ値 */
+#define K_ENOMEM 12
+#define K_EACCES 13
+#define K_EFAULT 14
+#define K_EEXIST 17
+#define K_ENOTDIR 20
+#define K_EISDIR 21
+#define K_EINVAL 22
+#define K_EMFILE 24
+#define K_EFBIG 27
+#define K_ENOSPC 28
+#define K_EROFS 30
+#define K_EDEADLK 35
+#define K_ENAMETOOLONG 36
+#define K_ENOSYS 78
+
+/* open_ex (86) の flags。下位 2 ビットがアクセス方式
+ * (0 読み、1 書き、2 両用) で、libc の O_* とは別に
+ * 決める (libc が写す) */
+#define OPEN_EX_CREAT    (1 << 2)
+#define OPEN_EX_EXCL     (1 << 3)
+#define OPEN_EX_TRUNC    (1 << 4)
+#define OPEN_EX_APPEND   (1 << 5)
+#define OPEN_EX_SHLOCK   (1 << 6)
+#define OPEN_EX_EXLOCK   (1 << 7)
+#define OPEN_EX_NONBLOCK (1 << 8)
+#define OPEN_EX_KNOWN    0x1FF
 
 extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
 
@@ -474,20 +516,256 @@ static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
 #define DEV_NULL 1
 #define DEV_ZERO 2
 
+struct file_entity;
+struct ofd;
+
+/* fd は OFD への参照だけを持つ。used = 0 のとき
+ * ofd は 0。標準 fd (0/1/2) も同じ形で、閉じた番号は
+ * open 系では再利用せず dup2 でだけ埋め直せる */
 struct fd_entry {
-    struct vfs_vnode vn;  /* ファイルの共通表現 (kind がファイルのとき。
-                           * 相手ごとの開いた状態は vnode の中) */
-    uint64_t pos;
+    struct ofd *ofd;
     int used;
-    int writable;  /* 1 = create で開いた書き込み用 (コンソール出力も 1) */
-    int kind;      /* FD_KIND_* (行き先の種類) */
-    int dev;       /* DEV_* (デバイスファイルのとき。でなければ -1) */
-    int access;    /* open のアクセス方式: 0 = 読み、1 = 書き、2 = 両用 */
-    int pipe;      /* パイプ実体の番号 (kind がパイプのとき。でなければ -1) */
 };
 
 static struct fd_entry fd_tables[VM_LEVELS][MAX_FD];  /* exec の段 + ジョブの段 */
 static struct fd_entry *fd_table;  /* trap_init で fd_tables[0] を指す */
+
+/* --- ファイル実体と OFD (doc/file-lock-design.md 2 節) ---------------
+ * 同じファイルを開いている間、その実体は表に 1 つだけ
+ * 生きる。実体はボリューム (操作表) と inode 相当で
+ * 同定するので、FAT の /etc と /mnt/sd/ETC のように
+ * 同じボリュームを指すマウント点同士でも同じ実体に
+ * なる。実体は現在の大きさ・FAT の鎖と dirty・
+ * ロック状態を持ち、別々に開いた fd 間でも大きさが
+ * 一致する。OFD は open 1 回ごとの状態 (位置・
+ * アクセス方式・APPEND 旗・ロック保持) で、fd は
+ * OFD への参照である。dup2 と標準 fd の引き継ぎは
+ * OFD の参照を増やすだけなので、位置とロック保持を
+ * 共有する (POSIX の dup の約束)。
+ * 表の大きさは自前判断: 実体 64 件 (満杯なら open は
+ * -ENOMEM 相当)、OFD は fd の理論上限
+ * (21 段 x 8 本) とロック待ち中の open の分を見て
+ * 192 件。参照数は、実体が OFD の数、OFD が fd の
+ * 数 (とロック待ち中の open の 1 つ) を数える */
+#define FILE_ENTITY_MAX 64
+#define OFD_MAX 192
+
+/* ロックの種類 (OFD の保持と flock の変換用) */
+#define LOCK_NONE 0
+#define LOCK_SHARED 1
+#define LOCK_EXCLUSIVE 2
+
+struct file_entity {
+    int used;
+    int refs;               /* この実体を指す OFD の数 */
+    struct vfs_vnode vn;    /* 相手ごとの開いた状態を含む写し */
+    int lock_shared;        /* 共有ロックを持つ OFD の数 */
+    struct ofd *lock_ex;    /* 排他ロックを持つ OFD (無ければ 0) */
+};
+
+struct ofd {
+    int used;
+    int refs;               /* この OFD を指す fd の数 */
+    struct file_entity *ent;  /* 通常ファイルの実体 (他は 0) */
+    uint64_t pos;           /* 読み書き位置 (通常ファイル) */
+    int kind;               /* FD_KIND_* (行き先の種類) */
+    int dev;                /* DEV_* (デバイスのとき。でなければ -1) */
+    int access;             /* 0 = 読み、1 = 書き、2 = 両用 */
+    int pipe;               /* パイプ実体の番号 (他は -1) */
+    int append;             /* open_ex の APPEND 旗 */
+    int lock;               /* LOCK_* (保持中のロック) */
+};
+
+static struct file_entity file_entities[FILE_ENTITY_MAX];
+static struct ofd ofds[OFD_MAX];
+
+/* ロック解放で待ち手を起こす (実体はジョブの節。
+ * 待ち状態の持ち主がそちらにあるため) */
+static void lock_wake_entity(int ent_index);
+
+/* 実体の表の番号 (ロック待ちの照合用) */
+static int entity_index(struct file_entity *ent)
+{
+    return (int)(ent - file_entities);
+}
+
+/* vnode と同じ実体を探す (無ければ 0)。同定は
+ * ボリューム (操作表) と inode 相当で、ino が 0 の
+ * ものは実体を持たない */
+static struct file_entity *entity_find(const struct vfs_vnode *vn)
+{
+    int i;
+    if (vn->mnt == 0 || vn->ino == 0) {
+        return 0;
+    }
+    for (i = 0; i < FILE_ENTITY_MAX; i++) {
+        struct file_entity *ent = &file_entities[i];
+        if (ent->used && ent->vn.mnt->ops == vn->mnt->ops &&
+            ent->vn.ino == vn->ino) {
+            return ent;
+        }
+    }
+    return 0;
+}
+
+/* 実体を得る (無ければ vn の写しで作る)。参照を
+ * 1 つ増やして返し、満杯なら 0 */
+static struct file_entity *entity_get(const struct vfs_vnode *vn)
+{
+    struct file_entity *ent = entity_find(vn);
+    int i;
+    if (ent != 0) {
+        ent->refs++;
+        return ent;
+    }
+    for (i = 0; i < FILE_ENTITY_MAX; i++) {
+        if (!file_entities[i].used) {
+            ent = &file_entities[i];
+            ent->used = 1;
+            ent->refs = 1;
+            ent->vn = *vn;
+            ent->lock_shared = 0;
+            ent->lock_ex = 0;
+            return ent;
+        }
+    }
+    return 0;
+}
+
+/* 実体の空きがあるか (作成の副作用の前に見る用) */
+static int entity_available(const struct vfs_vnode *vn)
+{
+    int i;
+    if (vn != 0 && entity_find(vn) != 0) {
+        return 1;
+    }
+    for (i = 0; i < FILE_ENTITY_MAX; i++) {
+        if (!file_entities[i].used) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void entity_release(struct file_entity *ent)
+{
+    if (--ent->refs == 0) {
+        ent->used = 0;
+        ent->vn.mnt = 0;
+        ent->lock_shared = 0;
+        ent->lock_ex = 0;
+    }
+}
+
+/* OFD の空きがあるか */
+static int ofd_available(void)
+{
+    int i;
+    for (i = 0; i < OFD_MAX; i++) {
+        if (!ofds[i].used) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* OFD を 1 つ作る (参照 1)。ent は通常ファイルの
+ * 実体で、参照は呼び出し側が entity_get で増やした
+ * 分を OFD が引き取る。満杯なら 0 (ent の参照は
+ * 呼び出し側が戻すこと) */
+static struct ofd *ofd_alloc(int kind, int dev, int access,
+                             int pipe, struct file_entity *ent,
+                             int append)
+{
+    int i;
+    for (i = 0; i < OFD_MAX; i++) {
+        if (!ofds[i].used) {
+            struct ofd *o = &ofds[i];
+            o->used = 1;
+            o->refs = 1;
+            o->ent = ent;
+            o->pos = 0;
+            o->kind = kind;
+            o->dev = dev;
+            o->access = access;
+            o->pipe = pipe;
+            o->append = append;
+            o->lock = LOCK_NONE;
+            return o;
+        }
+    }
+    return 0;
+}
+
+/* ロックの保持を外す (変換・解放・OFD の最後の参照の
+ * close の共通経路)。外したら待ち手を起こす */
+static void lock_release_ofd(struct ofd *o)
+{
+    struct file_entity *ent = o->ent;
+    if (ent == 0 || o->lock == LOCK_NONE) {
+        o->lock = LOCK_NONE;
+        return;
+    }
+    if (o->lock == LOCK_SHARED) {
+        ent->lock_shared--;
+    } else if (ent->lock_ex == o) {
+        ent->lock_ex = 0;
+    }
+    o->lock = LOCK_NONE;
+    lock_wake_entity(entity_index(ent));
+}
+
+/* OFD の参照を 1 つ減らす。最後の参照なら、ロックを
+ * 解放し、実体の最後の OFD でもあれば書き込みを
+ * 確定して (FAT 目録書き戻し) 実体を返す。
+ * 戻り値は確定の結果 (0 / -1) */
+static int ofd_release(struct ofd *o)
+{
+    int r = 0;
+    if (--o->refs > 0) {
+        return 0;
+    }
+    lock_release_ofd(o);
+    if (o->ent != 0) {
+        if (o->ent->refs == 1 &&
+            o->ent->vn.mnt->ops->sync != 0) {
+            r = o->ent->vn.mnt->ops->sync(&o->ent->vn);
+        }
+        entity_release(o->ent);
+        o->ent = 0;
+    }
+    o->used = 0;
+    o->pipe = -1;
+    return r;
+}
+
+/* 今の段の表で空いている fd (3 以上) があるか */
+static int fd_slot_available(void)
+{
+    int i;
+    for (i = 3; i < MAX_FD; i++) {
+        if (!fd_table[i].used) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* OFD を今の段の空き fd (3 以上) へ入れる。
+ * 入れた fd 番号、空きが無ければ -1 (OFD の参照は
+ * 呼び出し側のまま) */
+static int fd_install(struct ofd *o)
+{
+    int i;
+    for (i = 3; i < MAX_FD; i++) {
+        if (!fd_table[i].used) {
+            fd_table[i].ofd = o;
+            fd_table[i].used = 1;
+            return i;
+        }
+    }
+    return -1;
+}
 
 /* --- パイプ (doc/pipe-design.md 段0) --------------------------------
  * カーネル内の固定長リングバッファを読み端・書き端の fd で
@@ -495,8 +773,9 @@ static struct fd_entry *fd_table;  /* trap_init で fd_tables[0] を指す */
  * 参照が無くなったら返す (静的配列だと 16 本 x 4096 バイトが
  * BSS に常駐するため)。fd は実体への参照を持ち、dup2 と
  * exec / job_run の標準 fd 引き継ぎで参照数が増え、close と
- * 終了時後始末で減る。KosabaOS で最初の「複製しても同じ
- * 実体を指す fd」である */
+ * 終了時後始末で減る。読み端・書き端の参照数は fd の数を
+ * 数える (OFD の参照数とは別に、dup2 / close のたびに
+ * 増減する) */
 #define PIPE_MAX 16
 #define PIPE_CAPACITY 4096
 
@@ -520,7 +799,7 @@ static void pipe_wake(int idx, int for_write);
 
 /* パイプ fd の参照を 1 つ増やす (dup2 / 引き継ぎ用)。
  * アクセス方式が読み端 (0) か書き端 (1) かで数える先が違う */
-static void pipe_ref_inc(struct fd_entry *e)
+static void pipe_ref_inc(struct ofd *e)
 {
     struct pipe *pp = &pipes[e->pipe];
     if (e->access == 0) {
@@ -532,7 +811,7 @@ static void pipe_ref_inc(struct fd_entry *e)
 
 /* パイプ fd の参照を 1 つ減らす。相手側の待ちを起こし、
  * 両端とも無くなったらページを返して実体を空きに戻す */
-static void pipe_ref_dec(struct fd_entry *e)
+static void pipe_ref_dec(struct ofd *e)
 {
     struct pipe *pp = &pipes[e->pipe];
     if (e->access == 0) {
@@ -554,42 +833,36 @@ static void pipe_ref_dec(struct fd_entry *e)
     }
 }
 
-/* fd エントリを閉じる共通処理: SD 書き込みの締めと
- * パイプ参照の解放を行い、未使用にする。戻り値は
- * SD の書き戻しの結果 (0 / -1) */
+/* fd を閉じる共通処理: パイプ参照を減らし、OFD の
+ * 参照を減らす (最後の参照ならロック解放と目録確定は
+ * ofd_release が行う)。戻り値は確定の結果 (0 / -1) */
 static int fd_close_entry(struct fd_entry *e)
 {
-    int r = 0;
+    int r;
     if (!e->used) {
         return 0;
     }
-    if (e->kind == FD_KIND_FILE && e->writable &&
-        e->vn.mnt != 0 && e->vn.mnt->ops->close_write != 0) {
-        r = e->vn.mnt->ops->close_write(&e->vn);
+    if (e->ofd->kind == FD_KIND_PIPE) {
+        pipe_ref_dec(e->ofd);
     }
-    if (e->kind == FD_KIND_PIPE) {
-        pipe_ref_dec(e);
-    }
+    r = ofd_release(e->ofd);
     e->used = 0;
-    e->pipe = -1;
+    e->ofd = 0;
     return r;
 }
 
 /* 標準 fd の初期値を仕込む: 0 = コンソール入力、
- * 1 = コンソール出力、2 = コンソール出力 */
+ * 1 = コンソール出力、2 = コンソール出力。
+ * 呼び出し前に表の fd は閉じてあること (clear_fds) */
 static void fd_set_std(struct fd_entry *t)
 {
     int i;
     for (i = 0; i < 3; i++) {
-        t[i].vn.mnt = 0;
-        t[i].pos = 0;
-        t[i].used = 1;
-        t[i].kind = (i == 0) ? FD_KIND_CONSOLE_IN
-                             : FD_KIND_CONSOLE_OUT;
-        t[i].writable = (i != 0);
-        t[i].dev = -1;
-        t[i].access = (i == 0) ? 0 : 1;
-        t[i].pipe = -1;
+        struct ofd *o = ofd_alloc(
+            i == 0 ? FD_KIND_CONSOLE_IN : FD_KIND_CONSOLE_OUT,
+            -1, i == 0 ? 0 : 1, -1, 0, 0);
+        t[i].ofd = o;
+        t[i].used = o != 0;
     }
 }
 
@@ -599,33 +872,21 @@ static void fd_table_init(void)
     fd_set_std(fd_table);  /* 根のプログラムの標準 fd */
 }
 
-/* fd エントリの複製 (dup2 と exec/job_run の引き継ぎ用)。
- * エントリのコピーなので読み書き位置は共有されず、それぞれ
- * 独立に進む。SD の読み位置キャッシュ (fat.h) もそのまま
- * 写るが、位置やサイズと同じ複写時点の写しで、鎖の前半は
- * 追記・上書きでは動かないため問題にならない。SD の
- * 書き込み用ファイルでは、目録への書き戻し
- * (fat_close_write) の担当を複製先へ移す: 複製元の dirty
- * を落として、二重確定を防ぐ (doc/syscalls.md の標準 fd
- * の節) */
+/* fd の複製 (dup2 と exec/job_run の引き継ぎ用)。
+ * 同じ OFD への参照を増やすだけなので、読み書き位置・
+ * APPEND 旗・ロック保持を共有する。パイプの読み端・
+ * 書き端の参照数も fd の数として増やす。
+ * 複製先に入っていた fd は先に閉じる (dup2 は
+ * 呼び出し側でも締めるが、引き継ぎ経路でも漏らさない
+ * ようここでも守る。dst == src は dup2 側で除外済み) */
 static void fd_copy_entry(struct fd_entry *dst, struct fd_entry *src)
 {
-    /* 複製先にパイプ fd が入っていたら、先に参照を減らす
-     * (dup2 は呼び出し側でも締めるが、引き継ぎ経路でも
-     * 漏らさないようここでも守る。dst == src は dup2 側で
-     * 除外済み) */
-    if (dst->used && dst->kind == FD_KIND_PIPE) {
-        pipe_ref_dec(dst);
-    }
-    *dst = *src;
-    if (src->kind == FD_KIND_PIPE) {
-        pipe_ref_inc(dst);  /* 同じ実体を指す参照が 1 つ増える */
-    }
-    if (src->kind == FD_KIND_FILE && src->writable &&
-        src->vn.mnt != 0 && src->vn.mnt->ops->close_write != 0) {
-        /* FAT の目録書き戻しの担当は複製先だけが行う。
-         * vnode の写しの中の dirty を複製元で落とす */
-        src->vn.u.fat.dirty = 0;
+    fd_close_entry(dst);
+    dst->ofd = src->ofd;
+    dst->used = 1;
+    dst->ofd->refs++;
+    if (dst->ofd->kind == FD_KIND_PIPE) {
+        pipe_ref_inc(dst->ofd);
     }
 }
 
@@ -892,6 +1153,14 @@ static int stat_of_abs(const char *abs, struct kstat *st)
         }
         return 0;
     }
+    /* 開いているファイルは実体の現在の大きさを映す
+     * (目録項の確定前でも、別 fd が伸ばした分が見える) */
+    {
+        struct file_entity *ent = entity_find(&vn);
+        if (ent != 0) {
+            vn.size = ent->vn.size;
+        }
+    }
     kstat_from_vnode(st, &vn);
     return 0;
 }
@@ -916,41 +1185,37 @@ static int stat_of_fd(struct fd_entry *e, struct kstat *st)
     if (!e->used) {
         return -1;
     }
-    if (e->kind == FD_KIND_CONSOLE_IN ||
-        e->kind == FD_KIND_CONSOLE_OUT) {
+    if (e->ofd->kind == FD_KIND_CONSOLE_IN ||
+        e->ofd->kind == FD_KIND_CONSOLE_OUT) {
         kstat_device(st, DEV_CONSOLE);
         return 0;
     }
-    if (e->kind == FD_KIND_DEVICE) {
-        kstat_device(st, e->dev);
+    if (e->ofd->kind == FD_KIND_DEVICE) {
+        kstat_device(st, e->ofd->dev);
         return 0;
     }
-    if (e->kind == FD_KIND_PIPE) {
+    if (e->ofd->kind == FD_KIND_PIPE) {
         kstat_init(st, KSTAT_S_IFIFO | 0600, KSTAT_DEV_PIPE);
-        st->ino = pipes[e->pipe].id;
+        st->ino = pipes[e->ofd->pipe].id;
         st->blksize = PIPE_CAPACITY;
         return 0;
     }
-    if (e->vn.mnt == 0) {
+    if (e->ofd->ent == 0) {
         return -1;
     }
-    /* RAM FS は実体の現在の大きさを映す (別 fd からの
-     * 書き込みで育った分も見える従来の形) */
-    if (e->vn.mnt == &vfs_mounts[0] && e->vn.u.ram != 0) {
-        e->vn.size = e->vn.u.ram->size;
-    }
-    kstat_from_vnode(st, &e->vn);
+    kstat_from_vnode(st, &e->ofd->ent->vn);
     return 0;
 }
 
-/* テーブルを使い回す前の初期化: 前の持ち主の SD 書き込みを
- * 締め、全 fd を閉じ、標準 fd の初期値を仕込む。exec /
+/* テーブルを使い回す前の初期化: 前の持ち主の fd を
+ * 全部閉じ (最後の参照なら目録確定とロック解放も
+ * ここで起きる)、標準 fd の初期値を仕込む。exec /
  * job_run の子はこの後で親の標準 fd を引き継いで上書きする */
 static void clear_fds(struct fd_entry *t)
 {
     int i;
-    /* 使い回す前に前の持ち主の SD 書き込みを締め、パイプの
-     * 参照を解放する (相手側の待ちもここで起こる) */
+    /* 使い回す前に前の持ち主の fd を閉じる (パイプの
+     * 相手側の待ちもここで起こる) */
     for (i = 0; i < MAX_FD; i++) {
         fd_close_entry(&t[i]);
     }
@@ -2136,6 +2401,13 @@ static void pipe_wake(int idx, int for_write)
     }
 }
 
+/* ロック解放で待ち手を起こす。段1で待ち状態と一緒に
+ * 実装する (段0ではロック保持が無いので何もしない) */
+static void lock_wake_entity(int ent_index)
+{
+    (void)ent_index;
+}
+
 /* 生きているジョブ (FREE でないスロット) があるか */
 static int jobs_any_active(void)
 {
@@ -2337,37 +2609,31 @@ static void jobs_kill_all(void)
     runner_charge_started = 0;
 }
 
-/* ファイル (マウントと inode 相当で照合) が、どこかの段か
- * ジョブで開かれているか。exec の「書き込み中は実行しない」
- * と unlink の「開いているものは消せない」の点検に使う。
- * 照合の範囲は前面の全段 + 生きているジョブ */
+/* ファイルが開かれているか (実体の有無で見る)。
+ * exec の「書き込み中は実行しない」と unlink の
+ * 「開いているものは消せない」の点検に使う。
+ * writable_only = 1 なら、書き・両用の OFD があるか、
+ * 目録確定が要る (dirty) 実体の場合に 1 を返す
+ * (書き手が閉じても読み手が残っていれば確定は
+ * 先送りされるため、その間も実行は止める) */
 static int file_is_open(const struct vfs_vnode *target,
                         int writable_only)
 {
-    int l, i;
-    for (l = 0; l <= exec_depth; l++) {
-        for (i = 0; i < MAX_FD; i++) {
-            struct fd_entry *e = &fd_tables[l][i];
-            if (e->used && e->kind == FD_KIND_FILE &&
-                (!writable_only || e->writable) &&
-                vfs_same_file(&e->vn, target)) {
-                return 1;
-            }
-        }
+    struct file_entity *ent = entity_find(target);
+    int i;
+    if (ent == 0) {
+        return 0;
     }
-    for (l = 0; l < JOB_MAX; l++) {
-        int t;
-        if (jobs[l].state == JOB_FREE) {
-            continue;
-        }
-        t = JOB_LEVEL_BASE + l;
-        for (i = 0; i < MAX_FD; i++) {
-            struct fd_entry *e = &fd_tables[t][i];
-            if (e->used && e->kind == FD_KIND_FILE &&
-                (!writable_only || e->writable) &&
-                vfs_same_file(&e->vn, target)) {
-                return 1;
-            }
+    if (!writable_only) {
+        return 1;
+    }
+    if (ent->vn.mnt->ops->sync != 0 && ent->vn.u.fat.dirty) {
+        return 1;
+    }
+    for (i = 0; i < OFD_MAX; i++) {
+        if (ofds[i].used && ofds[i].ent == ent &&
+            ofds[i].access != 0) {
+            return 1;
         }
     }
     return 0;
@@ -3769,7 +4035,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
                         int is_getc)
 {
     uint64_t max = is_getc ? 1 : frame[FRAME_A2];
-    if (e->access != 0) {
+    if (e->ofd->access != 0) {
         frame[FRAME_A0] = (uint64_t)-1;  /* 書き端からは読めない */
         return 0;
     }
@@ -3784,7 +4050,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
         return 0;
     }
     for (;;) {
-        struct pipe *pp = &pipes[e->pipe];
+        struct pipe *pp = &pipes[e->ofd->pipe];
         unsigned char *ring = (unsigned char *)pp->page;
         if (pp->count > 0) {
             uint64_t n = max < (uint64_t)pp->count
@@ -3807,7 +4073,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
                 pp->count -= (int)seg;
                 done += seg;
             }
-            pipe_wake(e->pipe, 1);  /* 空きができたので書き手を起こす */
+            pipe_wake(e->ofd->pipe, 1);  /* 空きができたので書き手を起こす */
             frame[FRAME_A0] = is_getc ? (uint64_t)first : n;
             return 0;
         }
@@ -3815,7 +4081,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
             frame[FRAME_A0] = is_getc ? (uint64_t)-1 : 0;  /* EOF */
             return 0;
         }
-        if (pipe_wait_block(frame, e->pipe, 0)) {
+        if (pipe_wait_block(frame, e->ofd->pipe, 0)) {
             return 1;
         }
         if (signal_poll_input(frame)) {
@@ -3838,7 +4104,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
                          int is_putc)
 {
     uint64_t len = is_putc ? 1 : frame[FRAME_A2];
-    if (e->access != 1) {
+    if (e->ofd->access != 1) {
         frame[FRAME_A0] = is_putc ? 0 : (uint64_t)-1;
         return 0;
     }
@@ -3852,7 +4118,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
         return 0;
     }
     for (;;) {
-        struct pipe *pp = &pipes[e->pipe];
+        struct pipe *pp = &pipes[e->ofd->pipe];
         unsigned char *ring = (unsigned char *)pp->page;
         int space;
         if (pp->readers == 0) {
@@ -3882,11 +4148,11 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
                 pp->count += (int)seg;
                 done += seg;
             }
-            pipe_wake(e->pipe, 0);  /* データが入ったので読み手を起こす */
+            pipe_wake(e->ofd->pipe, 0);  /* データが入ったので読み手を起こす */
             frame[FRAME_A0] = is_putc ? 0 : n;
             return 0;
         }
-        if (pipe_wait_block(frame, e->pipe, 1)) {
+        if (pipe_wait_block(frame, e->ofd->pipe, 1)) {
             return 1;
         }
         if (signal_poll_input(frame)) {
@@ -3911,7 +4177,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
                          uint64_t total)
 {
     for (;;) {
-        struct pipe *pp = &pipes[e->pipe];
+        struct pipe *pp = &pipes[e->ofd->pipe];
         unsigned char *ring = (unsigned char *)pp->page;
         if (pp->count > 0) {
             uint64_t n = total < (uint64_t)pp->count
@@ -3931,7 +4197,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
                     frame[FRAME_A0] = done > 0 ? done
                                                : (uint64_t)-1;
                     if (done > 0) {
-                        pipe_wake(e->pipe, 1);
+                        pipe_wake(e->ofd->pipe, 1);
                     }
                     return 0;
                 }
@@ -3939,7 +4205,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
                 pp->count -= (int)seg;
                 done += seg;
             }
-            pipe_wake(e->pipe, 1);  /* 空きができたので書き手を起こす */
+            pipe_wake(e->ofd->pipe, 1);  /* 空きができたので書き手を起こす */
             frame[FRAME_A0] = n;
             return 0;
         }
@@ -3947,7 +4213,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
             frame[FRAME_A0] = 0;  /* EOF */
             return 0;
         }
-        if (pipe_wait_block(frame, e->pipe, 0)) {
+        if (pipe_wait_block(frame, e->ofd->pipe, 0)) {
             return 1;
         }
         if (signal_poll_input(frame)) {
@@ -3978,7 +4244,7 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
                           uint64_t total)
 {
     for (;;) {
-        struct pipe *pp = &pipes[e->pipe];
+        struct pipe *pp = &pipes[e->ofd->pipe];
         unsigned char *ring = (unsigned char *)pp->page;
         int space;
         uint64_t need;
@@ -4009,7 +4275,7 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
                     frame[FRAME_A0] = done > 0 ? done
                                                : (uint64_t)-1;
                     if (done > 0) {
-                        pipe_wake(e->pipe, 0);
+                        pipe_wake(e->ofd->pipe, 0);
                     }
                     return 0;
                 }
@@ -4017,11 +4283,11 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
                 pp->count += (int)seg;
                 done += seg;
             }
-            pipe_wake(e->pipe, 0);  /* データが入ったので読み手を起こす */
+            pipe_wake(e->ofd->pipe, 0);  /* データが入ったので読み手を起こす */
             frame[FRAME_A0] = n;
             return 0;
         }
-        if (pipe_wait_block(frame, e->pipe, 1)) {
+        if (pipe_wait_block(frame, e->ofd->pipe, 1)) {
             return 1;
         }
         if (signal_poll_input(frame)) {
@@ -4034,6 +4300,317 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
         trap_poll_priority();
         sched_poll();
     }
+}
+
+/* --- open_ex (86) / flock (87) / fsync (88) / ftruncate (89) -------
+ * 仕様は doc/syscalls.md の「ファイル管理の続き 2」の節
+ * (設計は doc/file-lock-design.md 段0・段1)。参照仕様は
+ * POSIX open / write / fsync / ftruncate (IEEE Std
+ * 1003.1) と BSD flock / O_SHLOCK / O_EXLOCK の公開
+ * 仕様。失敗は負の errno で返す (この 4 本だけ) */
+
+/* 通常ファイルの OFD を作る (実体を得て OFD を割り当てる)。
+ * 成功で OFD、失敗で 0 (*err に errno) */
+static struct ofd *ofd_new_file(const struct vfs_vnode *vn,
+                                int access, int append, int *err)
+{
+    struct file_entity *ent = entity_get(vn);
+    struct ofd *o;
+    if (ent == 0) {
+        *err = K_ENOMEM;
+        return 0;
+    }
+    o = ofd_alloc(FD_KIND_FILE, -1, access, -1, ent, append);
+    if (o == 0) {
+        entity_release(ent);
+        *err = K_ENOMEM;
+        return 0;
+    }
+    return o;
+}
+
+/* デバイスファイルの OFD を作る。console はアクセス
+ * 方式で fd_kind が変わる (読み専用 1、書き専用 2、
+ * 両用 3。libc の isatty 相当を従来どおり働かせるため) */
+static struct ofd *ofd_new_device(int dev, int access, int *err)
+{
+    int kind = FD_KIND_DEVICE;
+    struct ofd *o;
+    if (dev == DEV_CONSOLE && access == 0) {
+        kind = FD_KIND_CONSOLE_IN;
+    } else if (dev == DEV_CONSOLE && access == 1) {
+        kind = FD_KIND_CONSOLE_OUT;
+    }
+    o = ofd_alloc(kind, dev, access, -1, 0, 0);
+    if (o == 0) {
+        *err = K_ENOMEM;
+    }
+    return o;
+}
+
+/* 絶対パスの親ディレクトリ部分を out へ書く
+ * ("/a/b" -> "/a"、"/a" -> "/") */
+static void parent_abs(const char *abs, char *out)
+{
+    int i, slash = -1;
+    for (i = 0; abs[i] != '\0'; i++) {
+        if (abs[i] == '/') {
+            slash = i;
+        }
+    }
+    if (slash <= 0) {
+        out[0] = '/';
+        out[1] = '\0';
+        return;
+    }
+    for (i = 0; i < slash; i++) {
+        out[i] = abs[i];
+    }
+    out[slash] = '\0';
+}
+
+/* 無いファイルへの open_ex の errno を決める:
+ * 親が無ければ ENOENT、親がファイルなら ENOTDIR */
+static int open_missing_errno(const char *abs)
+{
+    char parent[PATH_MAX];
+    struct vfs_vnode vn;
+    parent_abs(abs, parent);
+    if (vfs_lookup_abs(parent, &vn) != 0) {
+        return K_ENOENT;
+    }
+    if (vn.type != VFS_TYPE_DIR) {
+        return K_ENOTDIR;
+    }
+    return K_ENOENT;
+}
+
+/* 実体を長さ length へ伸縮する (ftruncate 89 と
+ * open_ex の TRUNC / create の切り捨ての共通経路)。
+ * 成功 0、失敗は負の errno */
+static long entity_truncate(struct file_entity *ent, uint64_t length)
+{
+    int r;
+    if (ent->vn.mnt->ops->truncate == 0) {
+        return -K_EROFS;
+    }
+    if (str_eq(ent->vn.mnt->ops->name, "fat") &&
+        length > 0xFFFFFFFFULL) {
+        return -K_EFBIG;  /* 目録項の大きさ欄は 32 ビット */
+    }
+    r = ent->vn.mnt->ops->truncate(&ent->vn, length);
+    if (r == -2) {
+        return -K_ENOSPC;
+    }
+    if (r != 0) {
+        return -K_EIO;
+    }
+    return 0;
+}
+
+/* open_ex (86) 本体。戻り値: 1 = 走者を切り替えた
+ * (ロック待ち)、0 = 完了 (a0 に fd か負の errno) */
+static int do_open_ex(uint64_t *frame)
+{
+    char name[PATH_MAX];
+    char abs[PATH_MAX];
+    struct vfs_classified c;
+    struct vfs_vnode vn;
+    struct ofd *o;
+    int flags = (int)frame[FRAME_A1];
+    int access = flags & 3;
+    uint32_t mode = (uint32_t)frame[FRAME_A2] & 0777;
+    int err = 0;
+    int exists;
+
+    if ((flags & ~OPEN_EX_KNOWN) != 0 || access == 3 ||
+        ((flags & OPEN_EX_SHLOCK) && (flags & OPEN_EX_EXLOCK)) ||
+        ((flags & OPEN_EX_EXCL) && !(flags & OPEN_EX_CREAT)) ||
+        ((flags & OPEN_EX_TRUNC) && access == 0)) {
+        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        return 0;
+    }
+    if (flags & (OPEN_EX_SHLOCK | OPEN_EX_EXLOCK)) {
+        /* ロックは段1で実装する。段0では黙って無視せず
+         * ENOSYS で失敗させる (libc の現行と同じ扱い) */
+        frame[FRAME_A0] = (uint64_t)-K_ENOSYS;
+        return 0;
+    }
+    if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
+        frame[FRAME_A0] = (uint64_t)-K_EFAULT;
+        return 0;
+    }
+    if (resolve_path(name, abs) != 0) {
+        frame[FRAME_A0] = (uint64_t)-K_ENAMETOOLONG;
+        return 0;
+    }
+    vfs_classify(abs, &c);
+    if (c.is_point) {
+        frame[FRAME_A0] = (uint64_t)-K_EISDIR;
+        return 0;
+    }
+    if (str_eq(c.mnt->ops->name, "fat") &&
+        fat_ensure_mounted() != 0) {
+        frame[FRAME_A0] = (uint64_t)-K_EIO;  /* メディアが無い */
+        return 0;
+    }
+    if (!fd_slot_available()) {
+        frame[FRAME_A0] = (uint64_t)-K_EMFILE;
+        return 0;
+    }
+    exists = vfs_lookup_rel(&c, &vn) == 0;
+    if (exists && vn.type == VFS_TYPE_DIR) {
+        frame[FRAME_A0] = (uint64_t)-K_EISDIR;
+        return 0;
+    }
+    if (exists && vn.type == VFS_TYPE_CHR) {
+        /* デバイスはアクセス方式だけを受ける */
+        if (flags & (OPEN_EX_CREAT | OPEN_EX_EXCL |
+                     OPEN_EX_TRUNC | OPEN_EX_APPEND |
+                     OPEN_EX_SHLOCK | OPEN_EX_EXLOCK)) {
+            frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+            return 0;
+        }
+        o = ofd_new_device(vn.u.dev, access, &err);
+        if (o == 0) {
+            frame[FRAME_A0] = (uint64_t)-err;
+            return 0;
+        }
+        frame[FRAME_A0] = (uint64_t)fd_install(o);
+        return 0;
+    }
+    if (exists) {
+        /* 通常ファイル。順序は存在確認 → ロック取得 →
+         * TRUNC (段1でロックが間に入る)。切り捨てで
+         * 中身が消える前に、失敗する条件は全部見る */
+        if ((flags & (OPEN_EX_CREAT | OPEN_EX_EXCL)) ==
+            (OPEN_EX_CREAT | OPEN_EX_EXCL)) {
+            frame[FRAME_A0] = (uint64_t)-K_EEXIST;
+            return 0;
+        }
+        if ((c.mnt->flags & VFS_MNT_RDONLY) &&
+            (access != 0 || (flags & OPEN_EX_TRUNC))) {
+            frame[FRAME_A0] = (uint64_t)-K_EROFS;
+            return 0;
+        }
+        if (is_kfs_image_abs(abs) &&
+            (access != 0 || (flags & (OPEN_EX_TRUNC |
+                                      OPEN_EX_CREAT)))) {
+            frame[FRAME_A0] = (uint64_t)-K_EROFS;
+            return 0;
+        }
+        if (!entity_available(&vn) || !ofd_available()) {
+            frame[FRAME_A0] = (uint64_t)-K_ENOMEM;
+            return 0;
+        }
+        o = ofd_new_file(&vn, access,
+                         (flags & OPEN_EX_APPEND) != 0, &err);
+        if (o == 0) {
+            frame[FRAME_A0] = (uint64_t)-err;
+            return 0;
+        }
+        if (flags & OPEN_EX_TRUNC) {
+            long r = entity_truncate(o->ent, 0);
+            if (r != 0) {
+                ofd_release(o);
+                frame[FRAME_A0] = (uint64_t)r;
+                return 0;
+            }
+        }
+        frame[FRAME_A0] = (uint64_t)fd_install(o);
+        return 0;
+    }
+    /* 無いファイル */
+    if (!(flags & OPEN_EX_CREAT)) {
+        frame[FRAME_A0] =
+            (uint64_t)-open_missing_errno(abs);
+        return 0;
+    }
+    if (c.mnt->flags & VFS_MNT_RDONLY) {
+        frame[FRAME_A0] = (uint64_t)-K_EROFS;
+        return 0;
+    }
+    if (c.mnt->ops->create == 0 || is_mnt_child(abs)) {
+        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        return 0;
+    }
+    if (!entity_available(0) || !ofd_available()) {
+        frame[FRAME_A0] = (uint64_t)-K_ENOMEM;
+        return 0;
+    }
+    {
+        /* 親の有無と種類を先に分けてから作る。親があるのに
+         * 作れない場合 (FAT の 8.3 名でない、表が満杯等) は
+         * EINVAL に寄せる */
+        char parent[PATH_MAX];
+        struct vfs_vnode pvn;
+        parent_abs(abs, parent);
+        if (vfs_lookup_abs(parent, &pvn) != 0) {
+            frame[FRAME_A0] = (uint64_t)-K_ENOENT;
+            return 0;
+        }
+        if (pvn.type != VFS_TYPE_DIR) {
+            frame[FRAME_A0] = (uint64_t)-K_ENOTDIR;
+            return 0;
+        }
+        if (c.mnt->ops->create(c.mnt, c.rel, 1, mode, &vn) != 0) {
+            frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+            return 0;
+        }
+    }
+    o = ofd_new_file(&vn, access,
+                     (flags & OPEN_EX_APPEND) != 0, &err);
+    if (o == 0) {
+        frame[FRAME_A0] = (uint64_t)-err;
+        return 0;
+    }
+    frame[FRAME_A0] = (uint64_t)fd_install(o);
+    return 0;
+}
+
+/* fsync (88) 本体。保証は「デバイスへ出し終えた」
+ * まで (doc/syscalls.md の 88 の節) */
+static void do_fsync(uint64_t *frame)
+{
+    uint64_t fd = frame[FRAME_A0];
+    struct ofd *o;
+    if (fd >= MAX_FD || !fd_table[fd].used) {
+        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        return;
+    }
+    o = fd_table[fd].ofd;
+    if (o->kind != FD_KIND_FILE) {
+        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        return;
+    }
+    if (o->ent->vn.mnt->ops->sync == 0) {
+        frame[FRAME_A0] = 0;  /* RAM / kfs: 確定するものが無い */
+        return;
+    }
+    frame[FRAME_A0] =
+        o->ent->vn.mnt->ops->sync(&o->ent->vn) == 0
+            ? 0 : (uint64_t)-K_EIO;
+}
+
+/* ftruncate (89) 本体。位置は動かさない
+ * (POSIX ftruncate の約束) */
+static void do_ftruncate(uint64_t *frame)
+{
+    uint64_t fd = frame[FRAME_A0];
+    int64_t length = (int64_t)frame[FRAME_A1];
+    struct ofd *o;
+    if (fd >= MAX_FD || !fd_table[fd].used) {
+        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        return;
+    }
+    o = fd_table[fd].ofd;
+    if (o->kind != FD_KIND_FILE || o->access == 0 ||
+        length < 0) {
+        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        return;
+    }
+    frame[FRAME_A0] =
+        (uint64_t)entity_truncate(o->ent, (uint64_t)length);
 }
 
 /* コンソール入力の読み (getc syscall と、コンソール入力 fd
@@ -4355,13 +4932,13 @@ static int do_readv(uint64_t *frame)
     struct iov_iter it;
 
     if (fd >= MAX_FD || !fd_table[fd].used ||
-        fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
-        (fd_table[fd].kind == FD_KIND_DEVICE &&
-         fd_table[fd].access == 1) ||
-        (fd_table[fd].kind == FD_KIND_PIPE &&
-         fd_table[fd].access != 0) ||
-        (fd_table[fd].kind == FD_KIND_FILE &&
-         fd_table[fd].writable)) {
+        fd_table[fd].ofd->kind == FD_KIND_CONSOLE_OUT ||
+        (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+         fd_table[fd].ofd->access == 1) ||
+        (fd_table[fd].ofd->kind == FD_KIND_PIPE &&
+         fd_table[fd].ofd->access != 0) ||
+        (fd_table[fd].ofd->kind == FD_KIND_FILE &&
+         fd_table[fd].ofd->access == 1)) {
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
@@ -4374,13 +4951,13 @@ static int do_readv(uint64_t *frame)
         frame[FRAME_A0] = 0;  /* 待たずに 0 (read と同じ) */
         return 0;
     }
-    if (e->kind == FD_KIND_PIPE) {
+    if (e->ofd->kind == FD_KIND_PIPE) {
         return do_pipe_readv(frame, e, total);
     }
-    if (e->kind == FD_KIND_DEVICE && e->dev != DEV_CONSOLE) {
+    if (e->ofd->kind == FD_KIND_DEVICE && e->ofd->dev != DEV_CONSOLE) {
         /* /dev/null は常に終端、/dev/zero は 0 の列を
          * 全バッファへ分けて埋める */
-        if (e->dev == DEV_NULL) {
+        if (e->ofd->dev == DEV_NULL) {
             frame[FRAME_A0] = 0;
             return 0;
         }
@@ -4406,17 +4983,15 @@ static int do_readv(uint64_t *frame)
         frame[FRAME_A0] = done;
         return 0;
     }
-    if (e->kind == FD_KIND_CONSOLE_IN ||
-        e->kind == FD_KIND_DEVICE) {
+    if (e->ofd->kind == FD_KIND_CONSOLE_IN ||
+        e->ofd->kind == FD_KIND_DEVICE) {
         /* 両用 console もここ。待ちと仲裁は read と
          * 同じ経路 (do_console_read の iov_total) */
         return do_console_read(frame, 1, total);
     }
-    /* 通常ファイル: 現在位置から順に埋め、終端で止める */
-    if (e->vn.mnt == &vfs_mounts[0] && e->vn.u.ram != 0) {
-        e->vn.size = e->vn.u.ram->size;
-    }
-    remain = e->pos < e->vn.size ? e->vn.size - e->pos : 0;
+    /* 通常ファイル: 現在位置から順に埋め、終端で止める。
+     * 大きさは実体が持つので、別 fd が伸ばした分も見える */
+    remain = e->ofd->pos < e->ofd->ent->vn.size ? e->ofd->ent->vn.size - e->ofd->pos : 0;
     n = total < remain ? total : remain;
     iov_iter_init(&it, frame);
     while (done < n) {
@@ -4425,8 +5000,8 @@ static int do_readv(uint64_t *frame)
         if (chunk > sizeof(buf)) {
             chunk = sizeof(buf);
         }
-        got = e->vn.mnt->ops->read != 0
-                  ? e->vn.mnt->ops->read(&e->vn, e->pos + done,
+        got = e->ofd->ent->vn.mnt->ops->read != 0
+                  ? e->ofd->ent->vn.mnt->ops->read(&e->ofd->ent->vn, e->ofd->pos + done,
                                          buf, chunk)
                   : 0;
         if (got == 0) {
@@ -4434,12 +5009,12 @@ static int do_readv(uint64_t *frame)
         }
         if (iov_scatter(&it, buf, got) != 0) {
             frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
-            e->pos += done;
+            e->ofd->pos += done;
             return 0;
         }
         done += got;
     }
-    e->pos += done;
+    e->ofd->pos += done;
     frame[FRAME_A0] = done;
     return 0;
 }
@@ -4455,13 +5030,13 @@ static int do_writev(uint64_t *frame)
     struct iov_iter it;
 
     if (fd >= MAX_FD || !fd_table[fd].used ||
-        fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
-        (fd_table[fd].kind == FD_KIND_DEVICE &&
-         fd_table[fd].access == 0) ||
-        (fd_table[fd].kind == FD_KIND_PIPE &&
-         fd_table[fd].access != 1) ||
-        (fd_table[fd].kind == FD_KIND_FILE &&
-         !fd_table[fd].writable)) {
+        fd_table[fd].ofd->kind == FD_KIND_CONSOLE_IN ||
+        (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+         fd_table[fd].ofd->access == 0) ||
+        (fd_table[fd].ofd->kind == FD_KIND_PIPE &&
+         fd_table[fd].ofd->access != 1) ||
+        (fd_table[fd].ofd->kind == FD_KIND_FILE &&
+         fd_table[fd].ofd->access == 0)) {
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
@@ -4474,17 +5049,17 @@ static int do_writev(uint64_t *frame)
         frame[FRAME_A0] = 0;  /* 読み手不在でも 0 (write と同じ) */
         return 0;
     }
-    if (e->kind == FD_KIND_PIPE) {
+    if (e->ofd->kind == FD_KIND_PIPE) {
         return do_pipe_writev(frame, e, total);
     }
-    if (e->kind == FD_KIND_DEVICE && e->dev != DEV_CONSOLE) {
+    if (e->ofd->kind == FD_KIND_DEVICE && e->ofd->dev != DEV_CONSOLE) {
         /* /dev/null / /dev/zero への書き込みは捨てる */
         frame[FRAME_A0] = total;
         return 0;
     }
     iov_iter_init(&it, frame);
-    if (e->kind == FD_KIND_CONSOLE_OUT ||
-        e->kind == FD_KIND_DEVICE) {
+    if (e->ofd->kind == FD_KIND_CONSOLE_OUT ||
+        e->ofd->kind == FD_KIND_DEVICE) {
         /* 両用 console もここ。転送の途中で待たないので、
          * 他の走者の出力は割り込まない */
         while (done < total) {
@@ -4507,7 +5082,11 @@ static int do_writev(uint64_t *frame)
         return 0;
     }
     /* 通常ファイル: 現在位置へ順に書き、容量いっぱいで
-     * 短く書けたら進んだ分を返す (write と同じ) */
+     * 短く書けたら進んだ分を返す (write と同じ)。
+     * APPEND 旗は 1 回の writev の直前に末尾へ寄せる */
+    if (e->ofd->append) {
+        e->ofd->pos = e->ofd->ent->vn.size;
+    }
     while (done < total) {
         uint64_t chunk = total - done;
         uint64_t w;
@@ -4516,11 +5095,11 @@ static int do_writev(uint64_t *frame)
         }
         if (iov_gather(&it, buf, chunk) != 0) {
             frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
-            e->pos += done;
+            e->ofd->pos += done;
             return 0;
         }
-        w = e->vn.mnt->ops->write != 0
-                ? e->vn.mnt->ops->write(&e->vn, e->pos + done,
+        w = e->ofd->ent->vn.mnt->ops->write != 0
+                ? e->ofd->ent->vn.mnt->ops->write(&e->ofd->ent->vn, e->ofd->pos + done,
                                         buf, chunk)
                 : 0;
         done += w;
@@ -4528,7 +5107,7 @@ static int do_writev(uint64_t *frame)
             break;  /* 容量いっぱい */
         }
     }
-    e->pos += done;
+    e->ofd->pos += done;
     frame[FRAME_A0] = done;
     return 0;
 }
@@ -4548,26 +5127,29 @@ static int do_syscall(uint64_t *frame)
          * 通らない */
         char c = (char)frame[FRAME_A0];
         struct fd_entry *e = &fd_table[1];
-        if (e->used && e->kind == FD_KIND_PIPE) {
+        if (e->used && e->ofd->kind == FD_KIND_PIPE) {
             if (do_pipe_write(frame, e, 1)) {
                 return 1;  /* 走者切り替え済み */
             }
             break;
         }
-        if (e->used && (e->kind == FD_KIND_CONSOLE_OUT ||
-                        (e->kind == FD_KIND_DEVICE &&
-                         e->dev == DEV_CONSOLE && e->access != 0))) {
+        if (e->used && (e->ofd->kind == FD_KIND_CONSOLE_OUT ||
+                        (e->ofd->kind == FD_KIND_DEVICE &&
+                         e->ofd->dev == DEV_CONSOLE && e->ofd->access != 0))) {
             console_putc(c);
-        } else if (e->used && e->kind == FD_KIND_DEVICE &&
-                   e->access != 0) {
+        } else if (e->used && e->ofd->kind == FD_KIND_DEVICE &&
+                   e->ofd->access != 0) {
             /* /dev/null / /dev/zero への putc は捨てる */
-        } else if (e->used && e->kind == FD_KIND_FILE &&
-                   e->writable) {
+        } else if (e->used && e->ofd->kind == FD_KIND_FILE &&
+                   e->ofd->access != 0) {
             unsigned char ch = (unsigned char)c;
-            uint64_t w = e->vn.mnt->ops->write != 0
-                ? e->vn.mnt->ops->write(&e->vn, e->pos, &ch, 1)
+            if (e->ofd->append) {
+                e->ofd->pos = e->ofd->ent->vn.size;
+            }
+            uint64_t w = e->ofd->ent->vn.mnt->ops->write != 0
+                ? e->ofd->ent->vn.mnt->ops->write(&e->ofd->ent->vn, e->ofd->pos, &ch, 1)
                 : 0;
-            e->pos += w;
+            e->ofd->pos += w;
         }
         frame[FRAME_A0] = 0;
         break;
@@ -4712,32 +5294,32 @@ static int do_syscall(uint64_t *frame)
          * 位置から 1 バイト (終端は -1)、閉じている・
          * 書く向きなら -1 */
         struct fd_entry *e = &fd_table[0];
-        if (e->used && e->kind == FD_KIND_PIPE) {
+        if (e->used && e->ofd->kind == FD_KIND_PIPE) {
             if (do_pipe_read(frame, e, 1)) {
                 return 1;  /* 走者切り替え済み */
             }
-        } else if (e->used && (e->kind == FD_KIND_CONSOLE_IN ||
-                        (e->kind == FD_KIND_DEVICE &&
-                         e->dev == DEV_CONSOLE && e->access != 1))) {
+        } else if (e->used && (e->ofd->kind == FD_KIND_CONSOLE_IN ||
+                        (e->ofd->kind == FD_KIND_DEVICE &&
+                         e->ofd->dev == DEV_CONSOLE && e->ofd->access != 1))) {
             if (do_console_read(frame, 0, 0)) {
                 return 1;  /* 走者切り替え済み */
             }
-        } else if (e->used && e->kind == FD_KIND_DEVICE &&
-                   e->access != 1) {
+        } else if (e->used && e->ofd->kind == FD_KIND_DEVICE &&
+                   e->ofd->access != 1) {
             /* /dev/null は終端 (-1)、/dev/zero は 0 バイト */
-            frame[FRAME_A0] = e->dev == DEV_ZERO
+            frame[FRAME_A0] = e->ofd->dev == DEV_ZERO
                                   ? 0
                                   : (uint64_t)-1;
-        } else if (e->used && e->kind == FD_KIND_FILE &&
-                   !e->writable) {
+        } else if (e->used && e->ofd->kind == FD_KIND_FILE &&
+                   e->ofd->access != 1) {
             unsigned char ch;
-            uint64_t got = e->vn.mnt->ops->read != 0
-                ? e->vn.mnt->ops->read(&e->vn, e->pos, &ch, 1)
+            uint64_t got = e->ofd->ent->vn.mnt->ops->read != 0
+                ? e->ofd->ent->vn.mnt->ops->read(&e->ofd->ent->vn, e->ofd->pos, &ch, 1)
                 : 0;
             if (got == 0) {
                 frame[FRAME_A0] = (uint64_t)-1;  /* 終端 */
             } else {
-                e->pos += got;
+                e->ofd->pos += got;
                 frame[FRAME_A0] = (uint64_t)ch;
             }
         } else {
@@ -4775,12 +5357,13 @@ static int do_syscall(uint64_t *frame)
         /* a1 = アクセス方式 (0 = 読み専用、1 = 書き専用、
          * 2 = 両用。doc/dev-design.md 段1)。書き専用・両用は
          * 当面デバイスファイルだけに許し、通常ファイルは
-         * create を正とする */
+         * create (9) と open_ex (86) を正とする */
         char name[PATH_MAX];
         char abs[PATH_MAX];
-        int i;
         int access = (int)frame[FRAME_A1];
+        int err = 0;
         struct vfs_vnode vn;
+        struct ofd *o;
         if (access < 0 || access > 2 ||
             copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
@@ -4789,40 +5372,21 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         if (vn.type == VFS_TYPE_CHR) {
-            /* デバイスは読み書き両用の口を持つ */
+            o = ofd_new_device(vn.u.dev, access, &err);
         } else if (vn.type == VFS_TYPE_REG && access == 0) {
-            /* 通常ファイルは読み専用だけ */
+            o = ofd_new_file(&vn, access, 0, &err);
         } else {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
-        for (i = 3; i < MAX_FD; i++) {
-            if (!fd_table[i].used) {
-                fd_table[i].vn = vn;
-                fd_table[i].pos = 0;
-                fd_table[i].used = 1;
-                fd_table[i].writable = access != 0;
-                fd_table[i].dev = vn.type == VFS_TYPE_CHR
-                                      ? vn.u.dev : -1;
-                fd_table[i].access = access;
-                fd_table[i].pipe = -1;
-                if (fd_table[i].dev == DEV_CONSOLE && access == 0) {
-                    fd_table[i].kind = FD_KIND_CONSOLE_IN;
-                } else if (fd_table[i].dev == DEV_CONSOLE &&
-                           access == 1) {
-                    fd_table[i].kind = FD_KIND_CONSOLE_OUT;
-                } else if (fd_table[i].dev >= 0) {
-                    fd_table[i].kind = FD_KIND_DEVICE;
-                } else {
-                    fd_table[i].kind = FD_KIND_FILE;
-                }
-                frame[FRAME_A0] = (uint64_t)i;
-                break;
-            }
-        }
-        if (i == MAX_FD) {
+        if (o == 0) {
             frame[FRAME_A0] = (uint64_t)-1;
+            break;
+        }
+        /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
+        frame[FRAME_A0] = (uint64_t)fd_install(o);
+        if ((int64_t)frame[FRAME_A0] < 0) {
+            ofd_release(o);
         }
         break;
     }
@@ -4832,28 +5396,28 @@ static int do_syscall(uint64_t *frame)
         unsigned char buf[256];
         uint64_t remain, n, done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
-            fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
-            (fd_table[fd].kind == FD_KIND_DEVICE &&
-             fd_table[fd].access == 1)) {
+            fd_table[fd].ofd->kind == FD_KIND_CONSOLE_OUT ||
+            (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+             fd_table[fd].ofd->access == 1)) {
             /* 書き専用で開いたデバイスからは読めない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_PIPE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_PIPE) {
             if (do_pipe_read(frame, &fd_table[fd], 0)) {
                 return 1;  /* 走者切り替え済み */
             }
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_DEVICE &&
-            fd_table[fd].dev != DEV_CONSOLE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+            fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null は常に終端、/dev/zero は 0 の列。
              * 状態を持たないので位置も進めない */
             if (max > 0 && !user_range_ok(frame[FRAME_A1], max)) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
-            if (fd_table[fd].dev == DEV_NULL) {
+            if (fd_table[fd].ofd->dev == DEV_NULL) {
                 frame[FRAME_A0] = 0;
                 break;
             }
@@ -4879,8 +5443,8 @@ static int do_syscall(uint64_t *frame)
             }
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
-            fd_table[fd].kind == FD_KIND_DEVICE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_CONSOLE_IN ||
+            fd_table[fd].ofd->kind == FD_KIND_DEVICE) {
             /* 両用 console もここ (読み側は標準入力と同じ) */
             /* コンソール入力: getc と同じ待ちで読む
              * (do_console_read)。最大バイト数 0 は
@@ -4899,17 +5463,12 @@ static int do_syscall(uint64_t *frame)
             }
             break;
         }
-        if (fd_table[fd].writable) {
+        if (fd_table[fd].ofd->access == 1) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        /* RAM FS は実体の現在の大きさを映す */
-        if (fd_table[fd].vn.mnt == &vfs_mounts[0] &&
-            fd_table[fd].vn.u.ram != 0) {
-            fd_table[fd].vn.size = fd_table[fd].vn.u.ram->size;
-        }
-        remain = fd_table[fd].pos < fd_table[fd].vn.size
-                     ? fd_table[fd].vn.size - fd_table[fd].pos
+        remain = fd_table[fd].ofd->pos < fd_table[fd].ofd->ent->vn.size
+                     ? fd_table[fd].ofd->ent->vn.size - fd_table[fd].ofd->pos
                      : 0;
         n = max < remain ? max : remain;
         /* ファイルからは位置指定 (fs_read_at / fat_read_at) で
@@ -4921,10 +5480,10 @@ static int do_syscall(uint64_t *frame)
             if (chunk > sizeof(buf)) {
                 chunk = sizeof(buf);
             }
-            got = fd_table[fd].vn.mnt->ops->read != 0
-                      ? fd_table[fd].vn.mnt->ops->read(
-                            &fd_table[fd].vn,
-                            fd_table[fd].pos + done, buf, chunk)
+            got = fd_table[fd].ofd->ent->vn.mnt->ops->read != 0
+                      ? fd_table[fd].ofd->ent->vn.mnt->ops->read(
+                            &fd_table[fd].ofd->ent->vn,
+                            fd_table[fd].ofd->pos + done, buf, chunk)
                       : 0;
             if (got == 0) {
                 break;
@@ -4937,7 +5496,7 @@ static int do_syscall(uint64_t *frame)
             done += got;
         }
         if (done != (uint64_t)-1) {
-            fd_table[fd].pos += done;
+            fd_table[fd].ofd->pos += done;
             frame[FRAME_A0] = done;
         }
         break;
@@ -5269,6 +5828,15 @@ static int do_syscall(uint64_t *frame)
         }
         frame[FRAME_A0] = (uint64_t)c.mnt->ops->chmod(
             c.mnt, c.rel, (uint32_t)frame[FRAME_A1]);
+        if (frame[FRAME_A0] == 0) {
+            /* 開いている実体の写しにも新しいモードを映す */
+            struct vfs_vnode vn;
+            struct file_entity *ent;
+            if (vfs_lookup_rel(&c, &vn) == 0 &&
+                (ent = entity_find(&vn)) != 0) {
+                ent->vn.mode = vn.mode;
+            }
+        }
         break;
     }
     case SYS_FILE_MODE: {
@@ -5355,6 +5923,20 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
+        {
+            /* OFD が 2 つ取れることを先に見る
+             * (片方だけ作らないため) */
+            int free_ofd = 0;
+            for (i = 0; i < OFD_MAX && free_ofd < 2; i++) {
+                if (!ofds[i].used) {
+                    free_ofd++;
+                }
+            }
+            if (free_ofd < 2) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+        }
         page = page_alloc();
         if (page == 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -5370,14 +5952,8 @@ static int do_syscall(uint64_t *frame)
         pipes[idx].id = pipe_next_id++;
         for (i = 0; i < 2; i++) {
             struct fd_entry *e = &fd_table[i == 0 ? rfd : wfd];
-            e->vn.mnt = 0;
-            e->pos = 0;
-            e->used = 1;
-            e->writable = i;       /* 読み端 0、書き端 1 */
-            e->kind = FD_KIND_PIPE;
-            e->dev = -1;
-            e->access = i;         /* 読み端 0、書き端 1 */
-            e->pipe = idx;
+            e->ofd = ofd_alloc(FD_KIND_PIPE, -1, i, idx, 0, 0);
+            e->used = 1;  /* OFD の空きは確認済み */
         }
         fds[0] = (uint32_t)rfd;
         fds[1] = (uint32_t)wfd;
@@ -5413,13 +5989,17 @@ static int do_syscall(uint64_t *frame)
         /* a1 = 方式: 0 = 切り捨て、1 = 追記用に開く
          * (Nish の >> 用)。相手の操作表に create が無ければ
          * -1 (デバイス、読み専用 kfs)。マウント点と
-         * マウント中の KOSABA.IMG 自身も開けない */
+         * マウント中の KOSABA.IMG 自身も開けない。
+         * APPEND 旗は付けない (書くたび末尾へ寄せる形は
+         * open_ex (86) の APPEND。従来の lseek で末尾へ
+         * 寄せてから書く形はそのまま使える) */
         char name[PATH_MAX];
         char abs[PATH_MAX];
-        int i;
         int append;
+        int err = 0;
         struct vfs_vnode vn;
         struct vfs_classified c;
+        struct ofd *o;
         if (frame[FRAME_A1] > 1) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -5432,27 +6012,41 @@ static int do_syscall(uint64_t *frame)
         }
         vfs_classify(abs, &c);
         if (c.is_point || is_mnt_child(abs) || is_kfs_image_abs(abs) ||
-            c.mnt->ops->create == 0 ||
-            c.mnt->ops->create(c.mnt, c.rel, append, &vn) != 0) {
+            c.mnt->ops->create == 0 || !fd_slot_available()) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        for (i = 3; i < MAX_FD; i++) {
-            if (!fd_table[i].used) {
-                fd_table[i].vn = vn;
-                fd_table[i].pos = 0;
-                fd_table[i].used = 1;
-                fd_table[i].writable = 1;
-                fd_table[i].kind = FD_KIND_FILE;
-                fd_table[i].dev = -1;
-                fd_table[i].pipe = -1;
-                fd_table[i].access = 1;
-                frame[FRAME_A0] = (uint64_t)i;
+        if (vfs_lookup_rel(&c, &vn) == 0 &&
+            vn.type == VFS_TYPE_REG &&
+            entity_find(&vn) != 0) {
+            /* 開いているファイル: 実体に対して切り捨てる
+             * (相手側の create で鎖を返すと、開いている
+             * fd の実体と食い違うため) */
+            o = ofd_new_file(&vn, 1, 0, &err);
+            if (o == 0) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            if (!append && entity_truncate(o->ent, 0) != 0) {
+                ofd_release(o);
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+        } else {
+            if (c.mnt->ops->create(c.mnt, c.rel, append,
+                                   FS_MODE_FILE, &vn) != 0) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            o = ofd_new_file(&vn, 1, 0, &err);
+            if (o == 0) {
+                frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
         }
-        if (i == MAX_FD) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        frame[FRAME_A0] = (uint64_t)fd_install(o);
+        if ((int64_t)frame[FRAME_A0] < 0) {
+            ofd_release(o);
         }
         break;
     }
@@ -5462,21 +6056,21 @@ static int do_syscall(uint64_t *frame)
         unsigned char buf[256];
         uint64_t done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
-            fd_table[fd].kind == FD_KIND_CONSOLE_IN ||
-            (fd_table[fd].kind == FD_KIND_DEVICE &&
-             fd_table[fd].access == 0)) {
+            fd_table[fd].ofd->kind == FD_KIND_CONSOLE_IN ||
+            (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+             fd_table[fd].ofd->access == 0)) {
             /* 読み専用で開いたデバイスへは書けない */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_PIPE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_PIPE) {
             if (do_pipe_write(frame, &fd_table[fd], 0)) {
                 return 1;  /* 走者切り替え済み */
             }
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_DEVICE &&
-            fd_table[fd].dev != DEV_CONSOLE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
+            fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null / /dev/zero への書き込みは捨てて
              * バイト数を返す。ポインタだけは確かめる */
             if (len > 0 && !user_range_ok(frame[FRAME_A1], len)) {
@@ -5486,8 +6080,8 @@ static int do_syscall(uint64_t *frame)
             }
             break;
         }
-        if (fd_table[fd].kind == FD_KIND_CONSOLE_OUT ||
-            fd_table[fd].kind == FD_KIND_DEVICE) {
+        if (fd_table[fd].ofd->kind == FD_KIND_CONSOLE_OUT ||
+            fd_table[fd].ofd->kind == FD_KIND_DEVICE) {
             /* 両用 console もここ (書き側は標準出力と同じ) */
             /* コンソール出力: 全バイトを putc と同じ経路へ
              * 出す。ユーザーメモリから小分けに運ぶ */
@@ -5513,9 +6107,20 @@ static int do_syscall(uint64_t *frame)
             }
             break;
         }
-        if (!fd_table[fd].writable) {
+        if (fd_table[fd].ofd->access == 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
+        }
+        /* APPEND 旗は書く直前に末尾へ寄せる
+         * (doc/syscalls.md の 86 の節。バッファの範囲は
+         * 先に確かめ、失敗で位置だけ動かさない) */
+        if (fd_table[fd].ofd->append && len > 0) {
+            if (!user_range_ok(frame[FRAME_A1], len)) {
+                frame[FRAME_A0] = (uint64_t)-1;
+                break;
+            }
+            fd_table[fd].ofd->pos =
+                fd_table[fd].ofd->ent->vn.size;
         }
         /* ユーザーメモリから小分けに運んでファイルへ書く */
         while (done < len) {
@@ -5532,10 +6137,10 @@ static int do_syscall(uint64_t *frame)
             /* 書き先は RAM FS か SD (FAT) かで振り分ける。
              * どちらも「fd の現在位置へ書く」意味づけは同じ
              * (位置指定の書き込み、FS 再設計 段3) */
-            w = fd_table[fd].vn.mnt->ops->write != 0
-                    ? fd_table[fd].vn.mnt->ops->write(
-                          &fd_table[fd].vn,
-                          fd_table[fd].pos + done, buf, chunk)
+            w = fd_table[fd].ofd->ent->vn.mnt->ops->write != 0
+                    ? fd_table[fd].ofd->ent->vn.mnt->ops->write(
+                          &fd_table[fd].ofd->ent->vn,
+                          fd_table[fd].ofd->pos + done, buf, chunk)
                     : 0;
             done += w;
             if (w < chunk) {
@@ -5543,7 +6148,7 @@ static int do_syscall(uint64_t *frame)
             }
         }
         if (done != (uint64_t)-1) {
-            fd_table[fd].pos += done;
+            fd_table[fd].ofd->pos += done;
             frame[FRAME_A0] = done;
         }
         break;
@@ -5560,7 +6165,7 @@ static int do_syscall(uint64_t *frame)
         int64_t base, np;
 
         if (fd >= MAX_FD || !fd_table[fd].used ||
-            fd_table[fd].kind != FD_KIND_FILE) {
+            fd_table[fd].ofd->kind != FD_KIND_FILE) {
             /* コンソールの fd に位置は無い */
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -5568,13 +6173,9 @@ static int do_syscall(uint64_t *frame)
         if (frame[FRAME_A2] == 0) {
             base = 0;
         } else if (frame[FRAME_A2] == 1) {
-            base = (int64_t)fd_table[fd].pos;
+            base = (int64_t)fd_table[fd].ofd->pos;
         } else if (frame[FRAME_A2] == 2) {
-            if (fd_table[fd].vn.mnt == &vfs_mounts[0] &&
-                fd_table[fd].vn.u.ram != 0) {
-                fd_table[fd].vn.size = fd_table[fd].vn.u.ram->size;
-            }
-            base = (int64_t)fd_table[fd].vn.size;
+            base = (int64_t)fd_table[fd].ofd->ent->vn.size;
         } else {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -5584,13 +6185,14 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
-        fd_table[fd].pos = (uint64_t)np;
+        fd_table[fd].ofd->pos = (uint64_t)np;
         frame[FRAME_A0] = (uint64_t)np;
         break;
     }
     case SYS_DUP2: {
         /* dup2 (18): 先の fd の行き先を元の fd と同じに
-         * する。エントリのコピーなので位置は共有されない。
+         * する。同じ OFD への参照を増やすので、位置・
+         * APPEND 旗・ロック保持を共有する。
          * 仕様は doc/syscalls.md の 18 番と標準 fd の節 */
         uint64_t oldfd = frame[FRAME_A0];
         uint64_t newfd = frame[FRAME_A1];
@@ -5603,9 +6205,8 @@ static int do_syscall(uint64_t *frame)
             frame[FRAME_A0] = newfd;  /* そのまま */
             break;
         }
-        /* 先に SD の書き込み用ファイルやパイプが入っていたら、
-         * 差し替え前に締めと参照解放を済ませる
-         * (close と同じ締め) */
+        /* 先にファイルやパイプが入っていたら、差し替え前に
+         * 閉じる処理を済ませる (close と同じ) */
         fd_close_entry(&fd_table[newfd]);
         fd_copy_entry(&fd_table[newfd], &fd_table[oldfd]);
         frame[FRAME_A0] = newfd;
@@ -5620,7 +6221,7 @@ static int do_syscall(uint64_t *frame)
         if (fd >= MAX_FD || !fd_table[fd].used) {
             frame[FRAME_A0] = (uint64_t)-1;
         } else {
-            frame[FRAME_A0] = (uint64_t)fd_table[fd].kind;
+            frame[FRAME_A0] = (uint64_t)fd_table[fd].ofd->kind;
         }
         break;
     }
@@ -5766,6 +6367,27 @@ static int do_syscall(uint64_t *frame)
         }
         break;
     }
+    case SYS_OPEN_EX: {
+        /* open_ex (86): 存在確認・作成・排他・切り捨て・
+         * 追加書き・ロック取得を 1 回で行う
+         * (doc/syscalls.md の 86〜89 の節) */
+        if (do_open_ex(frame)) {
+            return 1;  /* ロック待ちで走者切り替え済み */
+        }
+        break;
+    }
+    case SYS_FLOCK: {
+        /* flock (87): BSD flock 形の助言的ロック。
+         * 段1で実装するまでは ENOSYS */
+        frame[FRAME_A0] = (uint64_t)-K_ENOSYS;
+        break;
+    }
+    case SYS_FSYNC:
+        do_fsync(frame);
+        break;
+    case SYS_FTRUNCATE:
+        do_ftruncate(frame);
+        break;
     case SYS_MMAP: {
         /* mmap (24): 匿名メモリ領域を割り当てる。
          * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は

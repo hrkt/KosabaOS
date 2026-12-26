@@ -180,6 +180,12 @@ uname_prog_start:
     .incbin "uname.elf"
 uname_prog_end:
 
+    .globl locktest_prog_start
+    .globl locktest_prog_end
+locktest_prog_start:
+    .incbin "locktest.elf"
+locktest_prog_end:
+
     .globl fattest_prog_start
     .globl fattest_prog_end
 fattest_prog_start:
