@@ -29,6 +29,7 @@
 #include "fs.h"
 #include "fat.h"
 #include "vfs.h" /* VFS 骨格 (kfs 段0) */
+#include "path.h"
 #include "gfx.h"
 #include "audio.h"
 #include "saver.h"   /* 入力活動の記録 (SYS_GETC の成功) */
@@ -648,6 +649,17 @@ static struct file_entity *entity_find(const struct vfs_vnode *vn)
     return 0;
 }
 
+/* 開いているファイルの実体から現在の大きさを引く (path.c の stat 用) */
+int fd_entity_size(const struct vfs_vnode *vn, uint64_t *size_out)
+{
+    struct file_entity *ent = entity_find(vn);
+    if (ent == 0) {
+        return 0;
+    }
+    *size_out = ent->vn.size;
+    return 1;
+}
+
 /* 実体を得る (無ければ vn の写しで作る)。参照を
  * 1 つ増やして返し、満杯なら 0 */
 static struct file_entity *entity_get(const struct vfs_vnode *vn)
@@ -940,282 +952,7 @@ static void fd_inherit_std(struct fd_entry *dst, struct fd_entry *src)
     }
 }
 
-/* --- パスの解決と正規化 (FS 再設計 段4) -------------------------------
- * ユーザーから渡されたパス (相対でも絶対でも) を、現在の
- * タスクの cwd から解決して正規化済みの絶対パスにする。
- * '//' と '.' は畳み、'..' は親へ (ルートの親はルート)。
- * 要素 1 つの上限は 31 文字、パス全体の上限は PATH_MAX。
- * 失敗したら -1 (長すぎる、要素が長すぎる)。 */
-
-#define PATH_MAX 128
-
-static int str_eq(const char *a, const char *b)
-{
-    int i = 0;
-    while (a[i] != '\0' && b[i] != '\0') {
-        if (a[i] != b[i]) {
-            return 0;
-        }
-        i++;
-    }
-    return a[i] == b[i];
-}
-
-static int resolve_path(const char *in, char *out)
-{
-    char combined[PATH_MAX * 2 + 2];
-    const char *comp[PATH_MAX / 2];
-    int lens[PATH_MAX / 2];
-    int ncomp = 0;
-    int i = 0, n = 0;
-    const char *cwd = proc_cwd();
-
-    /* 相対パスは cwd を前に付けて 1 本にする */
-    if (in[0] != '/') {
-        while (cwd[i] != '\0' && i < (int)sizeof(combined) - 1) {
-            combined[i] = cwd[i];
-            i++;
-        }
-        if (i < (int)sizeof(combined) - 1) {
-            combined[i++] = '/';
-        }
-    }
-    {
-        int j = 0;
-        while (in[j] != '\0' && i < (int)sizeof(combined) - 1) {
-            combined[i++] = in[j++];
-        }
-    }
-    combined[i] = '\0';
-
-    /* 要素に割りながら '.' と '..' を処理する */
-    i = 0;
-    while (combined[i] != '\0') {
-        int start, len;
-        while (combined[i] == '/') {
-            i++;
-        }
-        if (combined[i] == '\0') {
-            break;
-        }
-        start = i;
-        while (combined[i] != '\0' && combined[i] != '/') {
-            i++;
-        }
-        len = i - start;
-        if (len == 1 && combined[start] == '.') {
-            continue;
-        }
-        if (len == 2 && combined[start] == '.' &&
-            combined[start + 1] == '.') {
-            if (ncomp > 0) {
-                ncomp--;  /* 親へ (ルートではそのまま) */
-            }
-            continue;
-        }
-        if (len > 31 || ncomp >= PATH_MAX / 2) {
-            return -1;
-        }
-        comp[ncomp] = combined + start;
-        lens[ncomp] = len;
-        ncomp++;
-    }
-
-    /* '/a/b/c' の形に組み直す (要素が無ければ "/") */
-    out[n++] = '/';
-    for (i = 0; i < ncomp; i++) {
-        int j;
-        if (i > 0) {
-            out[n++] = '/';
-        }
-        if (n + lens[i] >= PATH_MAX) {
-            return -1;
-        }
-        for (j = 0; j < lens[i]; j++) {
-            out[n++] = comp[i][j];
-        }
-    }
-    out[n] = '\0';
-    return 0;
-}
-
-/* --- 名前空間の保護とマウント表 -------------------------------------
- * マウント表と振り分け (classify) は VFS 骨格 (vfs.c) へ
- * 移した (kfs 段0)。ここには名前空間の幹の保護だけ残す。
- *   /        RAM FS、/dev デバイス、/etc FAT の ETC/、
- *   /mnt/sd  FAT 全体、/usr kfs (KOSABA.IMG) か FAT KOSABA/ */
-
-/* 名前空間の幹 (/mnt と /tmp) か。RAM FS の実ディレクトリだが、
- * 消えたりモードが変わったりすると幹が欠けるので、unlink /
- * rmdir / chmod から守る (doc/namespace-design.md 4 節) */
-static int is_trunk(const char *abs)
-{
-    return str_eq(abs, "/mnt") || str_eq(abs, "/tmp");
-}
-
-/* /mnt 直下の名前か (/mnt/sd 自身はマウント点として別に守る)。
- * 直下への作成を許すと将来のマウント点 (/mnt/usb 等) と
- * 衝突し得るので、create / mkdir を -1 とする */
-static int is_mnt_child(const char *abs)
-{
-    int i;
-    const char *p = "/mnt/";
-    for (i = 0; p[i] != '\0'; i++) {
-        if (abs[i] != p[i]) {
-            return 0;
-        }
-    }
-    if (abs[i] == '\0') {
-        return 0;
-    }
-    for (; abs[i] != '\0'; i++) {
-        if (abs[i] == '/') {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-
-/* マウント中の kfs イメージ自身か。外側から切り捨て・削除
- * されると内側が壊れるので、create / unlink 等で弾く
- * (PC 側の操作は止められないので起動時検査が最後の砦)。
- * FAT の名前照合は大文字小文字を区別しない */
-static int is_kfs_image_abs(const char *abs)
-{
-    const char *want = "/mnt/sd/KOSABA.IMG";
-    int i;
-    if (!vfs_usr_is_kfs()) {
-        return 0;
-    }
-    for (i = 0; want[i] != '\0'; i++) {
-        char a = abs[i], b = want[i];
-        if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
-        if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
-        if (a != b) {
-            return 0;
-        }
-    }
-    return abs[i] == '\0';
-}
-
-/* --- stat (64 / 65、doc/stat-design.md 段1) ----------------------
- * 結果はカーネル固定レイアウトの 64 バイトで、libc が
- * struct stat へ写す。レイアウトの正本は doc/syscalls.md の
- * stat の節で、ここでは同じ並びの構造体で組み立てる
- * (lp64 では自然な配置がそのまま表のオフセットに一致する) */
-#define KSTAT_SIZE 64
-#define KSTAT_S_IFREG 0100000
-#define KSTAT_S_IFDIR 0040000
-#define KSTAT_S_IFCHR 0020000
-#define KSTAT_S_IFIFO 0010000
-#define KSTAT_FLAG_MTIME 1  /* flags ビット 0 = 更新時刻が有効 */
-
-struct kstat {
-    uint32_t size;      /* 構造体の大きさ (64) */
-    uint32_t mode;      /* 種類ビット + 9 ビット */
-    uint64_t file_size;
-    uint64_t mtime;     /* epoch 秒 (0 = 不明) */
-    uint64_t ino;       /* inode 相当 */
-    uint32_t dev;       /* デバイス番号 (ボリューム単位) */
-    uint32_t nlink;
-    uint32_t blksize;
-    uint32_t flags;
-    uint32_t reserved[4];
-};
-
-/* デバイス番号。マウントごとの値は vfs.c の表が持ち
- * (RAM 1 / dev 2 / FAT 3 / kfs 5)、ここはパイプだけ */
-#define KSTAT_DEV_DEV 2
-#define KSTAT_DEV_PIPE 4
-
-static void kstat_init(struct kstat *st, uint32_t mode, uint32_t dev)
-{
-    int i;
-    unsigned char *b = (unsigned char *)st;
-    for (i = 0; i < KSTAT_SIZE; i++) {
-        b[i] = 0;
-    }
-    st->size = KSTAT_SIZE;
-    st->mode = mode;
-    st->dev = dev;
-    st->nlink = 1;
-    st->blksize = 1;
-}
-
-/* デバイスファイルとコンソールの stat。標準 fd の初期値も
- * /dev/console と揃えて S_IFCHR・0666 とする */
-static void kstat_device(struct kstat *st, int dev_id)
-{
-    kstat_init(st, KSTAT_S_IFCHR | 0666, KSTAT_DEV_DEV);
-    st->ino = (uint64_t)dev_id + 1;  /* console=1, null=2, zero=3 */
-}
-
-/* vnode の写しから stat を組み立てる。uid / gid は予約領域の
- * 先頭 2 欄 (オフセット 48 / 52) に置く (権限メモの案。
- * kfs では実物、RAM / FAT では 0) */
-static void kstat_from_vnode(struct kstat *st, const struct vfs_vnode *vn)
-{
-    kstat_init(st, vn->mode, vn->mnt->dev);
-    st->file_size = vn->type == VFS_TYPE_DIR ? 0 : vn->size;
-    st->mtime = vn->mtime;
-    if (vn->mtime_valid) {
-        st->flags |= KSTAT_FLAG_MTIME;
-    }
-    st->ino = vn->ino;
-    st->nlink = vn->nlink;
-    st->blksize = vn->blksize;
-    st->reserved[0] = vn->uid;
-    st->reserved[1] = vn->gid;
-}
-
-/* 解決済み絶対パスの stat。相手によらず vnode の写しから
- * 組み立てる。マウント点自身は、メディアやイメージが
- * 無くても 0755 のディレクトリとして見せる (配下の操作は
- * 失敗として返す。空に見せると「中身が消えた」のか
- * 「カードが無い」のか区別できないため)。
- * 成功 0、無ければ -1 */
-static int stat_of_abs(const char *abs, struct kstat *st)
-{
-    struct vfs_classified c;
-    struct vfs_vnode vn;
-
-    vfs_classify(abs, &c);
-    if (vfs_lookup_rel(&c, &vn) != 0) {
-        if (!c.is_point) {
-            return -1;
-        }
-        kstat_init(st, KSTAT_S_IFDIR | FS_MODE_DIR, c.mnt->dev);
-        st->nlink = 2;
-        st->blksize = c.mnt->dev == 3 ? 512 : 4096;
-        if (c.mnt == &vfs_mounts[0]) {
-            st->ino = 1;
-        }
-        return 0;
-    }
-    /* 開いているファイルは実体の現在の大きさを映す
-     * (目録項の確定前でも、別 fd が伸ばした分が見える) */
-    {
-        struct file_entity *ent = entity_find(&vn);
-        if (ent != 0) {
-            vn.size = ent->vn.size;
-        }
-    }
-    kstat_from_vnode(st, &vn);
-    return 0;
-}
-
-/* 解決済み絶対パスのモード (9 ビット)。stat の下位と常に
- * 一致するよう stat_of_abs へ寄せる。file_mode (61) と
- * Nish のコマンド解決で使う */
-static long mode_of_abs(const char *abs)
-{
-    struct kstat st;
-    if (stat_of_abs(abs, &st) != 0) {
-        return -1;
-    }
-    return (long)(st.mode & 0777);
-}
+/* パス解決・名前空間保護・stat_of_abs は kernel/common/path.c へ分離済み */
 
 /* 開いている fd の stat。ファイルは現在の大きさ (書き込み中
  * でも fd 側の値) を返し、位置は動かさない。コンソールと
@@ -3661,27 +3398,6 @@ static struct ofd *ofd_new_device(int dev, int access, int *err)
         *err = K_ENOMEM;
     }
     return o;
-}
-
-/* 絶対パスの親ディレクトリ部分を out へ書く
- * ("/a/b" -> "/a"、"/a" -> "/") */
-static void parent_abs(const char *abs, char *out)
-{
-    int i, slash = -1;
-    for (i = 0; abs[i] != '\0'; i++) {
-        if (abs[i] == '/') {
-            slash = i;
-        }
-    }
-    if (slash <= 0) {
-        out[0] = '/';
-        out[1] = '\0';
-        return;
-    }
-    for (i = 0; i < slash; i++) {
-        out[i] = abs[i];
-    }
-    out[slash] = '\0';
 }
 
 /* 無いファイルへの open_ex の errno を決める:
