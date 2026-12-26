@@ -25,6 +25,19 @@
 
 ### 追加
 
+- Arm64 (AArch64) 対応フェーズ1 (QEMU virt、GICv3)。
+  kernel/arch/arm64/ (EL1・39ビットVAのMMU・Generic
+  Timer・PSCI SMP) と kernel/boards/arm64-virt/
+  (PL011・PL031 RTC・virtio-blk)、tools/build/
+  build-arm64.sh を追加した。syscall の番号と意味は
+  共通で、呼び出し方だけ arm64 は svc #0・番号 x8・
+  引数 x0〜x4 (doc/syscalls.md)。ユーザーランドの
+  syscall 呼び出しは userland/kosaba_syscall.h へ
+  集約した。ARCH=arm64 ./tests/host/test.sh で
+  全89シナリオが RISC-V と同じ内訳で通る。
+  実機 (krane / MT8183) と IwaC の Arm64
+  バックエンドは未対応
+
 - flock (87) と open_ex の SHLOCK / EXLOCK を実装した
   (doc/file-lock-design.md 段1)。BSD flock 形の助言的
   ロックで、保持単位は OFD (dup2・引き継ぎの複製は
