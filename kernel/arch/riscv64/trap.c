@@ -33,6 +33,7 @@
 #include "syscall.h"
 #include "fd.h"
 #include "console.h"
+#include "signal.h"
 #include "gfx.h"
 #include "audio.h"
 #include "saver.h"   /* 入力活動の記録 (SYS_GETC の成功) */
@@ -433,9 +434,7 @@ static void exec_charge_pop(void);
 
 /* シグナル終了の後始末 (実体はジョブとオーディオの節)。
  * 段・ジョブが終わる経路は全部ここを通す */
-static void sig_level_cleanup(int level, int runner);
-static void bridge_reset_owner(int runner);
-static void sig_inherit(int dst_level, int src_level);
+void bridge_reset_owner(int runner);
 static void env_record_clear(int level);  /* 実体は環境の節 */
 
 static void resume_parent(struct arch_trap_frame *frame, uint64_t result)
@@ -994,124 +993,7 @@ static int cur_level(void)
                            : JOB_LEVEL_BASE + cur_runner - 1;
 }
 
-/* --- シグナル (doc/signal-design.md 段0〜2、段3の一部) --------------
- * SIGINT (2) / SIGKILL (9) / SIGTERM (15) の3つだけを持つ。
- * 動作 (既定 / 無視 / 捕捉) と保留は実行単位ごと、つまり
- * vm の段ごと (前面は exec の段、ジョブはジョブの段) に持つ。
- * 捕捉は非同期ハンドラではなく、保留フラグと待ちの
- * -4 (EINTR) で気づく形。既定動作と SIGKILL はカーネルが
- * 対象を終了させる。終了ステータスは -(100 + 番号)。
- * 検出は入力層: cooked では Ctrl-C (0x03) を文字として
- * 配らず、コンソールの持ち主への SIGINT にする。
- * raw では文字として配る。モードはセッションに1つで、
- * 設定した段が終わったら cooked へ戻る */
-
-#define SIG_INT 2
-#define SIG_KILL 9
-#define SIG_TERM 15
-#define SIG_ACT_DFL 0
-#define SIG_ACT_IGN 1
-#define SIG_ACT_CATCH 2
-#define SIG_EINTR (-4)  /* 待ちの打ち切り戻り値 (EINTR 相当) */
-
-static int sig_disp[VM_LEVELS][2];     /* [段][0=INT, 1=TERM] */
-static int sig_pending[VM_LEVELS];     /* ビット 0=INT、1=TERM。
-                                        * マスク中の保留もここに
-                                        * 覚える (解除で届ける) */
-static int sig_mask[VM_LEVELS];        /* シグナルマスク。
-                                        * ビットは pending と同じ
-                                        * 並び (0=INT、1=TERM)。
-                                        * syscall 85 の外向き表現
-                                        * (ビット位置 = 番号) とは
-                                        * 変換して渡す */
-
-static int sig_index(int sig)
-{
-    return sig == SIG_INT ? 0 : sig == SIG_TERM ? 1 : -1;
-}
-
-/* マスクの外向き表現 (syscall 85、doc/syscalls.md):
- * 64 ビットのビット列で、ビット位置はシグナル番号
- * そのもの (SIGINT = 1<<2、SIGTERM = 1<<15)。
- * SIGKILL (1<<9) と存在しないシグナルのビットは
- * 入力では黙って無視し、出力にも現れない
- * (POSIX sigprocmask: SIGKILL は止められない。
- * sigfillset の全ビット指定をそのまま受けるため) */
-#define SIG_MASK_BIT(sig) (1ULL << (sig))
-
-static int sig_mask_from_user(uint64_t bits)
-{
-    int m = 0;
-    if (bits & SIG_MASK_BIT(SIG_INT)) {
-        m |= 1 << 0;
-    }
-    if (bits & SIG_MASK_BIT(SIG_TERM)) {
-        m |= 1 << 1;
-    }
-    return m;
-}
-
-static uint64_t sig_mask_to_user(int m)
-{
-    uint64_t bits = 0;
-    if (m & (1 << 0)) {
-        bits |= SIG_MASK_BIT(SIG_INT);
-    }
-    if (m & (1 << 1)) {
-        bits |= SIG_MASK_BIT(SIG_TERM);
-    }
-    return bits;
-}
-
-static int level_of_runner(int runner)
-{
-    return runner == 0 ? exec_depth
-                       : JOB_LEVEL_BASE + runner - 1;
-}
-
-/* 段のシグナル状態を消す。raw モードの持ち主なら
- * cooked へ戻し、オーディオとホストブリッジの
- * 所有もここで片付ける (終了経路共通の後始末) */
-static void sig_level_cleanup(int level, int runner)
-{
-    sig_disp[level][0] = SIG_ACT_DFL;
-    sig_disp[level][1] = SIG_ACT_DFL;
-    sig_pending[level] = 0;
-    sig_mask[level] = 0;
-    console_level_cleanup(level);
-    audio_force_close_level(level);
-    bridge_reset_owner(runner);
-}
-
-/* exec の子・job_run のジョブへの継承: 無視は引き継ぎ、
- * 捕捉は既定へ戻す (Unix の約束)。マスクも引き継ぐ
- * (POSIX の exec の約束)。保留は引き継がない */
-static void sig_inherit(int dst_level, int src_level)
-{
-    int i;
-    for (i = 0; i < 2; i++) {
-        sig_disp[dst_level][i] =
-            sig_disp[src_level][i] == SIG_ACT_IGN
-                ? SIG_ACT_IGN : SIG_ACT_DFL;
-    }
-    sig_pending[dst_level] = 0;
-    sig_mask[dst_level] = sig_mask[src_level];
-}
-
-/* 今の走者に捕捉済みの保留があるか (待ちの打ち切り判定)。
- * あれば消して 1 を返す。マスク中の保留は数えない
- * (解除されるまで待ちを -4 で打ち切らない。
- * POSIX sigprocmask の約束) */
-int sig_take_pending_cur(void)
-{
-    int level = cur_level();
-    int ready = sig_pending[level] & ~sig_mask[level];
-    if (ready != 0) {
-        sig_pending[level] &= ~ready;
-        return 1;
-    }
-    return 0;
-}
+/* シグナル管理は kernel/common/signal.c へ分離済み */
 
 /* コンソール入出力・raw/cooked・セッション出力は kernel/common/console.c へ分離済み */
 
@@ -1906,57 +1788,33 @@ static int do_job_wait(struct arch_trap_frame *frame)
     return 1;
 }
 
-/* シグナルを送る (doc/signal-design.md)。対象は走者番号
- * (0 = 前面の最深の段、1〜JOB_MAX = ジョブ)。
- * 無視なら捨て、捕捉なら保留を立てて待ちを起こす。
- * 既定と SIGKILL は対象を終了させる。
- * 戻り値: 1 = frame に次の走者の文脈が入っている、
- * 0 = frame は呼び出し側のまま */
-static int send_signal(struct arch_trap_frame *frame, int runner, int sig)
+/* signal.c から呼ぶ走者・プロセス表フック (uproc.c 分離時にそちらへ移動) */
+int uproc_level_of_runner(int runner)
 {
-    int level = level_of_runner(runner);
-    int idx = sig_index(sig);
-    uint64_t status = (uint64_t)(-(100 + sig));
+    return runner == 0 ? exec_depth
+                       : JOB_LEVEL_BASE + runner - 1;
+}
 
-    if (sig != SIG_KILL && idx >= 0) {
-        int disp = sig_disp[level][idx];
-        if (disp == SIG_ACT_IGN) {
-            return 0;
-        }
-        if (sig_mask[level] & (1 << idx)) {
-            /* マスク中 (syscall 85): 届けず保留として
-             * 覚えるだけ。ジョブも起こさない。解除
-             * (sig_mask の UNBLOCK / SETMASK) の時点で
-             * 動作に従って届ける。SIGKILL はここへ
-             * 来ない (マスクできない) */
-            sig_pending[level] |= (1 << idx);
-            return 0;
-        }
-        if (disp == SIG_ACT_CATCH) {
-            sig_pending[level] |= (1 << idx);
-            if (runner != 0) {
-                /* 待ちで止まっているジョブを起こし、
-                 * EINTR (-4) で気づけるようにする */
-                struct job_slot *j = &jobs[runner - 1];
-                if (j->state == JOB_STOPPED ||
-                    j->state == JOB_SLEEPING ||
-                    j->state == JOB_PIPE_WAIT ||
-                    j->state == JOB_LOCK_WAIT) {
-                    j->pipe_wait = -1;
-                    j->lock_wait = -1;
-                    j->state = JOB_RUNNING;
-                }
-            }
-            return 0;
-        }
+void uproc_wake_job_for_signal(int runner)
+{
+    struct job_slot *j = &jobs[runner - 1];
+    if (j->state == JOB_STOPPED ||
+        j->state == JOB_SLEEPING ||
+        j->state == JOB_PIPE_WAIT ||
+        j->state == JOB_LOCK_WAIT) {
+        j->pipe_wait = -1;
+        j->lock_wait = -1;
+        j->state = JOB_RUNNING;
     }
-    /* 既定動作 / SIGKILL: 終了させる */
+}
+
+int uproc_kill_runner_default(struct arch_trap_frame *frame,
+                              int runner, uint64_t status)
+{
     if (runner != 0) {
         return terminate_job(frame, runner, status);
     }
     if (exec_depth == 0) {
-        /* 根のプログラム自体が対象 (シェルが根で捕捉を
-         * 設定していない場合など)。セッションを終わらせる */
         sig_level_cleanup(0, 0);
         gfx_fb_release_level(0);
         jobs_kill_all();
@@ -1965,14 +1823,9 @@ static int send_signal(struct arch_trap_frame *frame, int runner, int sig)
         return 1;
     }
     if (cur_runner != 0) {
-        /* 前面の子が凍結したままジョブが走っている間。
-         * 今のジョブを退避し、前面へ戻してから親へ返す */
         save_runner_preempt(frame);
         restore_runner(frame, 0);
     }
-    /* sleep / getc 待ちの途中で止めた子の待ち印を消す。
-     * 残すと親 (Nish) が寝ている扱いになり、ラウンド
-     * ロビンが前面へ戻らなくなる */
     fg_save.sleeping = 0;
     fg_save.sleep_until = 0;
     fg_save.pipe_wait = -1;
@@ -1982,81 +1835,34 @@ static int send_signal(struct arch_trap_frame *frame, int runner, int sig)
     return 1;
 }
 
-/* 入力を回収し、cooked モードで Ctrl-C が来ていたら
- * コンソールの持ち主へ SIGINT を送る。タイマ割り込みと
- * 待ちの合間で呼ぶ。通常文字はキューに残り、配送は
- * 遅れない。Ctrl-C の時点でキューにあった未読文字は
- * 破棄する。戻り値: 1 = frame に次の走者の文脈が
- * 入っている、0 = そのまま続けてよい */
-int signal_poll_input(struct arch_trap_frame *frame)
+int uproc_job_is_free(int jobno)
 {
-    int target, level;
-    input_poll();
-    if (console_raw || !input_queue_has(0x03)) {
-        return 0;
-    }
-    target = console_owner;
-    level = level_of_runner(target);
-    input_queue_flush();
-    if (sig_disp[level][0] == SIG_ACT_IGN) {
-        return 0;  /* 無視: エコーも出さない */
-    }
-    console_putc('^');
-    console_putc('C');
-    console_putc('\n');
-    saver_note_activity();
-    return send_signal(frame, target, SIG_INT);
+    return jobs[jobno - 1].state == JOB_FREE;
 }
 
-/* ジョブへシグナルを送る共通処理 (job_kill 23 と
- * kill 84 の両方から)。sig は解決済み (2 / 9 / 15)。
- * SIGKILL は、前面から送られた場合は従来どおり即座に
- * 強制終了して回収する。ジョブから送られた場合と
- * 自分自身が対象の場合は、job_wait で待つ前面への
- * 受け渡しと Done 通知を壊さないよう terminate_job
- * 経由で done として残す (ステータス -109)。
- * SIGINT / SIGTERM は対象の動作設定に従い、既定なら
- * 終了させて done として残す。終わっているジョブへの
- * SIGKILL は回収だけし、SIGINT / SIGTERM は -1。
- * 戻り値: 1 = frame に次の走者の文脈が入っている、
- * 0 = frame は呼び出し側のまま (a0 は設定済み) */
-static int kill_job(struct arch_trap_frame *frame, int num, int sig)
+int uproc_job_is_done(int jobno)
 {
-    struct job_slot *j = &jobs[num - 1];
-    int level;
+    return jobs[jobno - 1].state == JOB_DONE;
+}
 
-    if (j->state == JOB_FREE) {
-        arch_tf_set_ret(frame, (uint64_t)-1);
-        return 0;
-    }
-    if (j->state == JOB_DONE) {
-        if (sig != SIG_KILL) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-            return 0;
-        }
-        j->state = JOB_FREE;  /* 回収だけ */
-        j->pid = 0;
-        j->ppid = 0;
-        sig_level_cleanup(JOB_LEVEL_BASE + (num - 1), num);
-        gfx_fb_release_level(JOB_LEVEL_BASE + (num - 1));
-        gfx_window_close(num);
-        arch_tf_set_ret(frame, 0);
-        return 0;
-    }
-    if (sig != SIG_KILL) {
-        if (!send_signal(frame, num, sig)) {
-            arch_tf_set_ret(frame, 0);
-            return 0;
-        }
-        return 1;
-    }
-    if (cur_runner != 0) {
-        /* ジョブからの SIGKILL (自分自身を含む) */
-        return terminate_job(frame, num, (uint64_t)-109);
-    }
-    level = JOB_LEVEL_BASE + (num - 1);
-    sig_level_cleanup(level, num);
-    gfx_fb_release_level(level);  /* 表示の持ち主なら返す (WM 段2) */
+void uproc_reap_done_job(int jobno)
+{
+    struct job_slot *j = &jobs[jobno - 1];
+    int level = JOB_LEVEL_BASE + (jobno - 1);
+    j->state = JOB_FREE;
+    j->pid = 0;
+    j->ppid = 0;
+    sig_level_cleanup(level, jobno);
+    gfx_fb_release_level(level);
+    gfx_window_close(jobno);
+}
+
+void uproc_force_kill_job_from_fg(int jobno)
+{
+    struct job_slot *j = &jobs[jobno - 1];
+    int level = JOB_LEVEL_BASE + (jobno - 1);
+    sig_level_cleanup(level, jobno);
+    gfx_fb_release_level(level);
     clear_fds(fd_tables[level]);
     vm_pages_release(level);
     j->state = JOB_FREE;
@@ -2065,90 +1871,32 @@ static int kill_job(struct arch_trap_frame *frame, int num, int sig)
     j->pipe_wait = -1;
     j->lock_wait = -1;
     j->sleep_until = 0;
-    if (console_owner == num) {
+    if (console_owner == jobno) {
         console_owner = 0;
     }
-    gfx_window_close(num);
+    gfx_window_close(jobno);
     gfx_set_focus(0);
     lkputs("job: killed ");
     lkputs(j->name);
     lkputc('\n');
-    arch_tf_set_ret(frame, 0);
-    return 0;
 }
 
-/* job_kill (23): ジョブ番号でシグナルを送る旧来の口。
- * a1 = シグナル番号で、0 は従来どおり SIGKILL。
- * PID で送る kill (84) が本命で、こちらは互換として
- * 残す (Nish の nikill %N と既存プログラム用)。
- * 呼べるのは前面プログラムだけ (dispatch 側で制限) */
-static void do_job_kill(struct arch_trap_frame *frame)
+int uproc_find_pid(int pid, int *is_ancestor_out)
 {
-    uint64_t num = arch_tf_arg(frame, 0);
-    uint64_t sig = arch_tf_arg(frame, 1);
-
-    if (sig == 0) {
-        sig = SIG_KILL;
-    }
-    if (num < 1 || num > JOB_MAX ||
-        (sig != SIG_INT && sig != SIG_KILL && sig != SIG_TERM)) {
-        arch_tf_set_ret(frame, (uint64_t)-1);
-        return;
-    }
-    kill_job(frame, (int)num, (int)sig);
-}
-
-/* kill (84): PID でシグナルを送る (doc/fork-design.md
- * 段0の先行分)。a0 = PID、a1 = シグナル番号
- * (0 = 存在確認、2 / 9 / 15)。対象はジョブと前面の
- * 最深の段。前面の祖先 (exec で凍結中の親、getty や
- * Nish) は、子が走っている間は対象にできない
- * (fork 段で親子が並行に走るようになってから)。
- * 存在確認 (a1 = 0) は祖先も含めて 0 を返す。
- * 自分自身への送信もできる (raise 相当)。
- * 戻り値: 1 = frame に次の走者の文脈が入っている、
- * 0 = frame は呼び出し側のまま (a0 は設定済み) */
-static int do_kill_pid(struct arch_trap_frame *frame)
-{
-    int pid = (int)arch_tf_arg(frame, 0);
-    int sig = (int)arch_tf_arg(frame, 1);
     int i, d;
-
-    if (pid <= 0 ||
-        (sig != 0 && sig != SIG_INT && sig != SIG_KILL &&
-         sig != SIG_TERM)) {
-        arch_tf_set_ret(frame, (uint64_t)-1);
-        return 0;
-    }
     for (i = 0; i < JOB_MAX; i++) {
         if (jobs[i].state != JOB_FREE && jobs[i].pid == pid) {
-            if (sig == 0) {
-                arch_tf_set_ret(frame, 0);
-                return 0;
-            }
-            return kill_job(frame, i + 1, sig);
+            *is_ancestor_out = 0;
+            return i + 1;
         }
     }
     for (d = 0; d <= exec_depth; d++) {
         if (fg_pid[d] == pid) {
-            if (sig == 0) {
-                arch_tf_set_ret(frame, 0);
-                return 0;
-            }
-            if (d < exec_depth) {
-                /* 凍結中の祖先は対象にできない */
-                arch_tf_set_ret(frame, (uint64_t)-1);
-                return 0;
-            }
-            if (!send_signal(frame, 0, sig)) {
-                arch_tf_set_ret(frame, 0);
-                return 0;
-            }
-            return 1;
+            *is_ancestor_out = (d < exec_depth) ? 1 : 0;
+            return 0;
         }
     }
-    arch_tf_set_ret(frame, (uint64_t)-1);
-    return 0;
+    return -1;
 }
 
 /* オーディオ関連の実装は kernel/common/audio.c へ分離済み */
@@ -2331,7 +2079,7 @@ static struct {
 /* ホストブリッジの所有者が終わったら使用中状態を
  * リセットする (doc/signal-design.md 後始末)。
  * タイムアウトまで他走者を待たせない */
-static void bridge_reset_owner(int runner)
+void bridge_reset_owner(int runner)
 {
     if (bridge_xfer.busy && bridge_xfer.owner == runner) {
         bridge_reset();
@@ -2617,8 +2365,7 @@ static int do_syscall(struct arch_trap_frame *frame)
                 if (signal_poll_input(frame)) {
                     return 1;
                 }
-                if ((sig_pending[cur_level()] &
-                     ~sig_mask[cur_level()]) != 0) {
+                if (sig_has_pending_cur()) {
                     break;  /* マスク中の保留では起きない */
                 }
                 trap_poll_priority();
@@ -3490,50 +3237,9 @@ static int do_syscall(struct arch_trap_frame *frame)
         }
         break;
     }
-    case SYS_SIG_DISPOSITION: {
-        /* 自分のシグナル動作の設定・問い合わせ・保留確認
-         * (doc/signal-design.md、doc/syscalls.md の 28 番)。
-         * a0 = シグナル番号、a1 = 0 既定 / 1 無視 / 2 捕捉 /
-         * -1 問い合わせ / 3 保留の確認と消去。設定時は
-         * 前の動作を返す。SIGKILL は設定できない */
-        int sig = (int)arch_tf_arg(frame, 0);
-        int act = (int)arch_tf_arg(frame, 1);
-        int idx = sig_index(sig);
-        int level = cur_level();
-        if (sig == SIG_KILL) {
-            arch_tf_set_ret(frame, act == -1 ? SIG_ACT_DFL
-                                        : (uint64_t)-1);
-        } else if (idx < 0) {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        } else if (act == -1) {
-            arch_tf_set_ret(frame, (uint64_t)sig_disp[level][idx]);
-        } else if (act == 3) {
-            /* マスク中の保留はまだ届いていないので
-             * 確認でも見せず、消しもしない */
-            if (sig_mask[level] & (1 << idx)) {
-                arch_tf_set_ret(frame, 0);
-            } else {
-                arch_tf_set_ret(frame, (sig_pending[level] & (1 << idx)) ? 1 : 0);
-                sig_pending[level] &= ~(1 << idx);
-            }
-        } else if (act >= 0 && act <= 2) {
-            arch_tf_set_ret(frame, (uint64_t)sig_disp[level][idx]);
-            sig_disp[level][idx] = act;
-            if (act == SIG_ACT_IGN) {
-                /* 無視にしたら保留は捨てる (POSIX) */
-                sig_pending[level] &= ~(1 << idx);
-            } else if (act != SIG_ACT_CATCH &&
-                       !(sig_mask[level] & (1 << idx))) {
-                /* 既定へ戻したら保留は消す。ただし
-                 * マスク中は解除の時点で既定動作を
-                 * 届けるため残す */
-                sig_pending[level] &= ~(1 << idx);
-            }
-        } else {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-        }
+    case SYS_SIG_DISPOSITION:
+        signal_sys_disposition(frame);
         break;
-    }
     case SYS_CONSOLE_MODE:
         console_sys_mode(frame);
         break;
@@ -3557,65 +3263,11 @@ static int do_syscall(struct arch_trap_frame *frame)
             return 1;  /* frame は次の走者の文脈 */
         }
         break;
-    case SYS_SIG_MASK: {
-        /* sig_mask (85): 自分のシグナルマスクを変える
-         * (doc/syscalls.md のシグナルの節)。参照仕様は
-         * POSIX sigprocmask (IEEE Std 1003.1) で、
-         * a0 = how (0 = SIG_BLOCK、1 = SIG_UNBLOCK、
-         * 2 = SIG_SETMASK、-1 = 問い合わせのみ)、
-         * a1 = マスクのビット列 (ビット位置 = 番号)。
-         * 戻り値は変更前のマスク (oldset 相当)、
-         * how が不正なら -1。SIGKILL と存在しない
-         * シグナルのビットは黙って無視する。
-         * 解除で届く保留はこの呼び出しの中で届ける:
-         * 既定なら終了 (戻らない)、捕捉なら保留を
-         * 残して次の待ちの -4 / 保留確認で気づく形、
-         * 無視なら捨てる */
-        int how = (int)arch_tf_arg(frame, 0);
-        int level = cur_level();
-        int old = sig_mask[level];
-        int want = sig_mask_from_user(arch_tf_arg(frame, 1));
-        int now, deliver, i;
-        if (how == -1) {
-            arch_tf_set_ret(frame, sig_mask_to_user(old));
-            break;
-        }
-        if (how == 0) {          /* SIG_BLOCK */
-            now = old | want;
-        } else if (how == 1) {   /* SIG_UNBLOCK */
-            now = old & ~want;
-        } else if (how == 2) {   /* SIG_SETMASK */
-            now = want;
-        } else {
-            arch_tf_set_ret(frame, (uint64_t)-1);
-            break;
-        }
-        sig_mask[level] = now;
-        arch_tf_set_ret(frame, sig_mask_to_user(old));
-        /* 今回の変更で外れたマスクの保留を届ける */
-        deliver = sig_pending[level] & old & ~now;
-        for (i = 0; i < 2; i++) {
-            int sig;
-            if (!(deliver & (1 << i))) {
-                continue;
-            }
-            sig_pending[level] &= ~(1 << i);
-            if (sig_disp[level][i] == SIG_ACT_IGN) {
-                continue;        /* 無視: 捨てる */
-            }
-            if (sig_disp[level][i] == SIG_ACT_CATCH) {
-                /* 保留に戻す。次の待ちの -4 か
-                 * 保留確認 (28 の a1 = 3) で気づく */
-                sig_pending[level] |= (1 << i);
-                continue;
-            }
-            sig = i == 0 ? SIG_INT : SIG_TERM;
-            if (send_signal(frame, cur_runner, sig)) {
-                return 1;  /* 終了して次の走者へ */
-            }
+    case SYS_SIG_MASK:
+        if (signal_sys_mask(frame)) {
+            return 1;
         }
         break;
-    }
     case SYS_OPEN_EX: {
         /* open_ex (86): 存在確認・作成・排他・切り捨て・
          * 追加書き・ロック取得を 1 回で行う
