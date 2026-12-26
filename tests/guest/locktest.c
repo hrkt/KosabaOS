@@ -30,7 +30,7 @@ enum {
     SYS_CLOSE = 6, SYS_LSEEK = 17, SYS_CREATE = 9,
     SYS_DUP2 = 18, SYS_STAT = 65, SYS_UNLINK = 12,
     SYS_FSTAT = 64, SYS_PIPE = 67, SYS_WRITEV = 69,
-    SYS_SLEEP_MS = 34, SYS_OPEN_EX = 86, SYS_FLOCK = 87,
+    SYS_EXIT = 3, SYS_SLEEP_MS = 34, SYS_OPEN_EX = 86, SYS_FLOCK = 87,
     SYS_FSYNC = 88, SYS_FTRUNCATE = 89
 };
 
@@ -289,6 +289,173 @@ static void test_fat(void)
     syscall3(SYS_UNLINK, (long)"/mnt/sd/LOCKT.TXT", 0, 0);
 }
 
+
+/* 同一走者内のロック検査 (段1)。別々に開いた OFD は
+ * 同じ走者の中でも競合し、dup2 の複製は競合しない */
+static void test_lock(void)
+{
+    long a, b;
+
+    syscall3(SYS_UNLINK, (long)"/tmp/lockdb", 0, 0);
+    a = open_ex("/tmp/lockdb", OX_RDWR | OX_CREAT, 0600);
+    b = open_ex("/tmp/lockdb", OX_RDWR, 0);
+    check("lock-open", a >= 3 && b >= 3);
+    /* 共有同士は両立 */
+    check("lock-sh-a", syscall3(SYS_FLOCK, a, LOCK_SH, 0) == 0);
+    check("lock-sh-b", syscall3(SYS_FLOCK, b, LOCK_SH, 0) == 0);
+    /* 共有保持中の排他は NONBLOCK で EWOULDBLOCK */
+    check("lock-ex-nb-busy",
+          syscall3(SYS_FLOCK, b, LOCK_EX | LOCK_NB, 0) ==
+              -E_EWOULDBLOCK);
+    /* 自分が保持している競合への待ちは EDEADLK
+     * (a の共有が残っている間の b の排他待ち) */
+    check("lock-ex-deadlk",
+          syscall3(SYS_FLOCK, b, LOCK_EX, 0) == -E_EDEADLK);
+    /* a が解放すれば b は排他へ変換できる */
+    check("lock-un-a", syscall3(SYS_FLOCK, a, LOCK_UN, 0) == 0);
+    check("lock-ex-b", syscall3(SYS_FLOCK, b, LOCK_EX, 0) == 0);
+    /* 排他保持中は共有も排他も NONBLOCK で失敗 */
+    check("lock-sh-nb-busy",
+          syscall3(SYS_FLOCK, a, LOCK_SH | LOCK_NB, 0) ==
+              -E_EWOULDBLOCK);
+    check("lock-ex-nb-busy2",
+          syscall3(SYS_FLOCK, a, LOCK_EX | LOCK_NB, 0) ==
+              -E_EWOULDBLOCK);
+    /* 同じ OFD の再取得・降格は成功 */
+    check("lock-ex-again",
+          syscall3(SYS_FLOCK, b, LOCK_EX, 0) == 0);
+    check("lock-downgrade",
+          syscall3(SYS_FLOCK, b, LOCK_SH, 0) == 0);
+    check("lock-sh-a2", syscall3(SYS_FLOCK, a, LOCK_SH, 0) == 0);
+    /* dup2 の複製は同じ OFD: 競合せず、複製を閉じても
+     * 保持は残る */
+    check("lock-un-b", syscall3(SYS_FLOCK, b, LOCK_UN, 0) == 0);
+    check("lock-un-a2", syscall3(SYS_FLOCK, a, LOCK_UN, 0) == 0);
+    check("lock-ex-a", syscall3(SYS_FLOCK, a, LOCK_EX, 0) == 0);
+    check("lock-dup2", syscall3(SYS_DUP2, a, 7, 0) == 7);
+    check("lock-dup-same",
+          syscall3(SYS_FLOCK, 7, LOCK_EX | LOCK_NB, 0) == 0);
+    syscall3(SYS_CLOSE, 7, 0, 0);
+    check("lock-dup-close-keeps",
+          syscall3(SYS_FLOCK, b, LOCK_EX | LOCK_NB, 0) ==
+              -E_EWOULDBLOCK);
+    /* 最後の参照を閉じると解放される */
+    syscall3(SYS_CLOSE, a, 0, 0);
+    check("lock-close-releases",
+          syscall3(SYS_FLOCK, b, LOCK_EX | LOCK_NB, 0) == 0);
+    /* open_ex の EXLOCK / SHLOCK */
+    check("open-exlock-busy",
+          open_ex("/tmp/lockdb",
+                  OX_RDWR | OX_EXLOCK | OX_NONBLOCK, 0) ==
+              -E_EWOULDBLOCK);
+    check("open-shlock-busy",
+          open_ex("/tmp/lockdb",
+                  OX_RDWR | OX_SHLOCK | OX_NONBLOCK, 0) ==
+              -E_EWOULDBLOCK);
+    check("lock-un-b2", syscall3(SYS_FLOCK, b, LOCK_UN, 0) == 0);
+    a = open_ex("/tmp/lockdb", OX_RDWR | OX_EXLOCK, 0);
+    check("open-exlock", a >= 3);
+    check("open-exlock-held",
+          syscall3(SYS_FLOCK, b, LOCK_SH | LOCK_NB, 0) ==
+              -E_EWOULDBLOCK);
+    syscall3(SYS_CLOSE, a, 0, 0);
+    a = open_ex("/tmp/lockdb", OX_RDONLY | OX_SHLOCK, 0);
+    check("open-shlock", a >= 3);
+    check("open-shlock-shared",
+          syscall3(SYS_FLOCK, b, LOCK_SH | LOCK_NB, 0) == 0);
+    syscall3(SYS_CLOSE, a, 0, 0);
+    /* CREAT|EXCL|EXLOCK で作って排他 */
+    syscall3(SYS_UNLINK, (long)"/tmp/lockdb2", 0, 0);
+    a = open_ex("/tmp/lockdb2",
+                OX_RDWR | OX_CREAT | OX_EXCL | OX_EXLOCK, 0600);
+    check("open-creat-exlock", a >= 3);
+    syscall3(SYS_CLOSE, a, 0, 0);
+    syscall3(SYS_UNLINK, (long)"/tmp/lockdb2", 0, 0);
+    /* 不正な op と対象 */
+    check("flock-badop",
+          syscall3(SYS_FLOCK, b, LOCK_SH | LOCK_EX, 0) ==
+              -E_EINVAL);
+    check("flock-op0", syscall3(SYS_FLOCK, b, 0, 0) == -E_EINVAL);
+    check("flock-console",
+          syscall3(SYS_FLOCK, 1, LOCK_EX, 0) == -E_EINVAL);
+    check("flock-badfd",
+          syscall3(SYS_FLOCK, 7, LOCK_EX, 0) == -E_EBADF);
+    syscall3(SYS_CLOSE, b, 0, 0);
+    syscall3(SYS_UNLINK, (long)"/tmp/lockdb", 0, 0);
+}
+
+/* 目印ファイルを作る */
+static void touch(const char *path)
+{
+    long fd = open_ex(path, OX_WRONLY | OX_CREAT | OX_TRUNC, 0644);
+    if (fd >= 0) {
+        syscall3(SYS_CLOSE, fd, 0, 0);
+    }
+}
+
+static long exists(const char *path)
+{
+    struct kstat st;
+    return syscall3(SYS_STAT, (long)path, (long)&st, 0) == 0;
+}
+
+/* hold <path> <ready> <release>: 排他ロックを持ち、
+ * <ready> を作って <release> が現れるまで待つ */
+static void mode_hold(const char *path, const char *ready,
+                      const char *release)
+{
+    long fd;
+    int i;
+    syscall3(SYS_UNLINK, (long)ready, 0, 0);
+    syscall3(SYS_UNLINK, (long)release, 0, 0);
+    fd = open_ex(path, OX_RDWR | OX_CREAT | OX_EXLOCK, 0600);
+    if (fd < 0) {
+        puts1("locktest FAIL hold-open\n");
+        fails++;
+        return;
+    }
+    touch(ready);
+    puts1("locktest hold ready\n");
+    for (i = 0; i < 600 && !exists(release); i++) {
+        syscall3(SYS_SLEEP_MS, 50, 0, 0);
+    }
+    syscall3(SYS_CLOSE, fd, 0, 0);
+    puts1("locktest hold done\n");
+}
+
+/* wait <path> <ready>: 排他ロック待ちに入り、取れたら
+ * <ready> を作る */
+static void mode_wait(const char *path, const char *ready)
+{
+    long fd;
+    syscall3(SYS_UNLINK, (long)ready, 0, 0);
+    puts1("locktest wait start\n");
+    fd = open_ex(path, OX_RDWR | OX_EXLOCK, 0);
+    if (fd < 0) {
+        puts1("locktest FAIL wait-open\n");
+        fails++;
+        return;
+    }
+    touch(ready);
+    puts1("locktest wait acquired\n");
+    syscall3(SYS_CLOSE, fd, 0, 0);
+}
+
+/* try <path>: 待たずに排他を試み、結果を出す */
+static void mode_try(const char *path)
+{
+    long fd = open_ex(path, OX_RDWR | OX_EXLOCK | OX_NONBLOCK, 0);
+    if (fd >= 0) {
+        puts1("locktest try acquired\n");
+        syscall3(SYS_CLOSE, fd, 0, 0);
+    } else if (fd == -E_EWOULDBLOCK) {
+        puts1("locktest try busy\n");
+    } else {
+        puts1("locktest FAIL try\n");
+        fails++;
+    }
+}
+
 void _start(long argc, char **argv)
 {
     const char *mode = argc >= 2 ? argv[1] : "self";
@@ -297,6 +464,14 @@ void _start(long argc, char **argv)
         test_self();
     } else if (streq(mode, "fat")) {
         test_fat();
+    } else if (streq(mode, "lock")) {
+        test_lock();
+    } else if (streq(mode, "hold") && argc >= 5) {
+        mode_hold(argv[2], argv[3], argv[4]);
+    } else if (streq(mode, "wait") && argc >= 4) {
+        mode_wait(argv[2], argv[3]);
+    } else if (streq(mode, "try") && argc >= 3) {
+        mode_try(argv[2]);
     } else {
         puts1("locktest FAIL mode\n");
         fails++;
@@ -310,4 +485,5 @@ void _start(long argc, char **argv)
         puts1(mode);
         puts1(" FAIL\n");
     }
+    syscall3(SYS_EXIT, fails == 0 ? 0 : 1, 0, 0);
 }

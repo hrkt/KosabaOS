@@ -25,6 +25,16 @@
 
 ### 追加
 
+- flock (87) と open_ex の SHLOCK / EXLOCK を実装した
+  (doc/file-lock-design.md 段1)。BSD flock 形の助言的
+  ロックで、保持単位は OFD (dup2・引き継ぎの複製は
+  同じ保持)。共有同士は両立し、排他はどちらとも
+  両立しない。競合時は既定で待ち、NONBLOCK では
+  EWOULDBLOCK、捕捉シグナルでは EINTR で戻る。
+  解放は明示の LOCK_UN、最後の参照の close、段・
+  ジョブの終了時後始末。自分・凍結した祖先との
+  競合は EDEADLK で返す (flock の仕様に無い拡張)
+
 - ファイル実体と OFD (開いたファイルの記述) を分離し、
   open_ex (86) / fsync (88) / ftruncate (89) を実装した
   (doc/file-lock-design.md 段0)。存在確認・作成・排他
@@ -34,9 +44,7 @@
   形に変わり、別々に開いた fd 間でもファイルの大きさは
   一致する。fsync は FAT の目録項確定を閉じる前に
   前倒しする (保証はデバイスへ出し終えたまで)。
-  ftruncate は縮小・零埋め延長ができる。flock (87) と
-  open_ex の SHLOCK / EXLOCK は段1で実装し、それまでは
-  ENOSYS を返す
+  ftruncate は縮小・零埋め延長ができる
 
 - シグナルマスク syscall 85 (sig_mask) を実装した
   (POSIX sigprocmask 相当、doc/signal-design.md)。
