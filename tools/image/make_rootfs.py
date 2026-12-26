@@ -91,7 +91,7 @@ def read_manifest(board):
     return rows
 
 
-def collect(rows):
+def collect(rows, build_dir):
     """成果物の中身を集める。素材の組は全部そろうか全部無いか。"""
     groups = {}
     for logical, artifact, kind, req in rows:
@@ -101,7 +101,7 @@ def collect(rows):
     skip = set()
     for group, members in sorted(groups.items()):
         present = [a for _, a in members
-                   if os.path.exists(os.path.join(BUILD, a))]
+                   if os.path.exists(os.path.join(build_dir, a))]
         if not present:
             skip.update(logical for logical, _ in members)
             print("rootfs: 素材 %s が無いので %d 件を入れない"
@@ -122,7 +122,7 @@ def collect(rows):
             data = gzip.compress(HELLO, compresslevel=9,
                                  mtime=0)
         else:
-            path = os.path.join(BUILD, artifact)
+            path = os.path.join(build_dir, artifact)
             if not os.path.exists(path):
                 raise SystemExit(
                     "成果物が無い: %s (%s)。先に ./build.sh を回す"
@@ -135,6 +135,9 @@ def collect(rows):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--arch", default="riscv64",
+                    choices=("riscv64", "arm64"),
+                    help="対象アーキテクチャ (既定: riscv64)")
     ap.add_argument("--board", default="virt",
                     choices=("virt", "k210"))
     ap.add_argument("--kernel-version", default="unknown",
@@ -143,13 +146,17 @@ def main():
                     help="VERSION.TXT に書くビルド番号 "
                          "(省略時は git rev-list --count HEAD)")
     ap.add_argument("--size-mib", type=int, default=8)
-    ap.add_argument("--out-dir", default=BUILD,
-                    help="rootfs/ と rootfs.img の置き場所")
+    ap.add_argument("--out-dir", default=None,
+                    help="rootfs/ と rootfs.img の置き場所 "
+                         "(省略時は build/<arch>)")
     ap.add_argument("--no-check", action="store_true",
                     help="生成直後の独立検証を省略する")
     args = ap.parse_args()
 
-    files = collect(read_manifest(args.board))
+    build_dir = os.path.join(REPO, "build", args.arch)
+    out_dir = args.out_dir or build_dir
+
+    files = collect(read_manifest(args.board), build_dir)
 
     # 番号はリポジトリ直下の VERSION が正本。カーネルと
     # rootfs が同じ番号を名乗ることで、対応が目で分かる。
@@ -206,7 +213,7 @@ def main():
     kfs_img = make_kfs.build_image(kfs_files)
 
     # 同期用ツリー: 実機カードへは KOSABA.IMG と ETC/ を置く
-    tree_dir = os.path.join(args.out_dir, "rootfs")
+    tree_dir = os.path.join(out_dir, "rootfs")
     if os.path.isdir(tree_dir):
         shutil.rmtree(tree_dir)
     os.makedirs(os.path.join(tree_dir, "ETC"), exist_ok=True)
@@ -225,7 +232,7 @@ def main():
                ("KOSABA.IMG", kfs_img, False)]
     total = size_mib * 1024 * 1024 // make_sd_image.SECTOR
     img = make_sd_image.build_tree(entries, total)
-    img_path = os.path.join(args.out_dir, "rootfs.img")
+    img_path = os.path.join(out_dir, "rootfs.img")
     with open(img_path, "wb") as f:
         f.write(img)
     total_bytes = sum(len(d) for _, d, _ in all_files)
