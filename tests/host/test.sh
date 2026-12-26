@@ -4590,6 +4590,37 @@ wait nish>
 send run /test/locktest fat\n
 wait locktest fat ok
 wait nish>
+send run /test/locktest lock\n
+wait locktest lock ok
+wait nish>
+send run /test/locktest hold /tmp/lockdb /tmp/lock-ready /tmp/lock-release &\n
+wait locktest hold ready
+send run /test/locktest try /tmp/lockdb\n
+wait locktest try busy
+wait nish>
+send run /test/locktest wait /tmp/lockdb /tmp/lock-waited &\n
+wait locktest wait start
+sleep 1
+send jobs\n
+wait /test/locktest lock
+wait nish>
+send niecho x > /tmp/lock-release\n
+wait locktest hold done
+wait locktest wait acquired
+send fg 3\n
+wait nish>
+send fg 4\n
+wait nish>
+send run /test/locktest hold /tmp/lockdb /tmp/lock-ready /tmp/lock-release &\n
+wait locktest hold ready
+send run /test/locktest try /tmp/lockdb\n
+wait locktest try busy
+wait nish>
+send nikill %3\n
+sleep 1
+send run /test/locktest try /tmp/lockdb\n
+wait locktest try acquired
+wait nish>
 send niecho cl-done\n
 wait cl-done
 wait nish>
@@ -4599,6 +4630,11 @@ EOF
 out=$(strip_ticks < test-cl.log)
 rc=0
 check_order "$out" "locktest self ok" "locktest fat ok" \
+    "locktest lock ok" "locktest hold ready" \
+    "locktest try busy" "locktest wait start" \
+    "/test/locktest lock" "locktest hold done" \
+    "locktest wait acquired" "locktest hold ready" \
+    "locktest try busy" "locktest try acquired" \
     "cl-done" "[kernel] back from user program" || rc=1
 case "$out" in
     *"locktest FAIL"*) echo "  unexpected: locktest FAIL"; rc=1 ;;

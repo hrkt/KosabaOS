@@ -579,6 +579,12 @@ struct ofd {
 static struct file_entity file_entities[FILE_ENTITY_MAX];
 static struct ofd ofds[OFD_MAX];
 
+/* ロック待ち中の open_ex が作った OFD (段ごと)。
+ * 待ちで走者を切り替えた後の syscall やり直しで、
+ * 作成からやり直さずこの OFD から再開する。
+ * 段の終了時後始末 (clear_fds) で解放する */
+static struct ofd *pending_open[VM_LEVELS];
+
 /* ロック解放で待ち手を起こす (実体はジョブの節。
  * 待ち状態の持ち主がそちらにあるため) */
 static void lock_wake_entity(int ent_index);
@@ -1214,6 +1220,13 @@ static int stat_of_fd(struct fd_entry *e, struct kstat *st)
 static void clear_fds(struct fd_entry *t)
 {
     int i;
+    int level = (int)(t - &fd_tables[0][0]) / MAX_FD;
+    /* ロック待ち中の open_ex が残っていれば、その OFD も
+     * 解放する (待ちのまま終わった段の後始末) */
+    if (pending_open[level] != 0) {
+        ofd_release(pending_open[level]);
+        pending_open[level] = 0;
+    }
     /* 使い回す前に前の持ち主の fd を閉じる (パイプの
      * 相手側の待ちもここで起こる) */
     for (i = 0; i < MAX_FD; i++) {
@@ -1811,6 +1824,7 @@ static int do_exec(uint64_t *frame, int argv_form)
 #define JOB_DONE 3     /* 終わった (回収待ち、status が有効) */
 #define JOB_SLEEPING 4 /* sleep_ms で寝ている (sleep_until まで) */
 #define JOB_PIPE_WAIT 5 /* パイプの読み書き待ち (pipe_wait の実体) */
+#define JOB_LOCK_WAIT 6 /* flock のロック待ち (lock_wait の実体番号) */
 
 struct job_slot {
     uint64_t frame[32];   /* 退避したレジスタ一式 */
@@ -1826,6 +1840,7 @@ struct job_slot {
     uint64_t sleep_until; /* JOB_SLEEPING の起床時刻 (time CSR) */
     int pipe_wait;        /* JOB_PIPE_WAIT のパイプ実体番号 (-1 = なし) */
     int pipe_wait_write;  /* 1 = 書き待ち、0 = 読み待ち */
+    int lock_wait;        /* JOB_LOCK_WAIT のファイル実体番号 (-1 = なし) */
 };
 
 static struct job_slot jobs[JOB_MAX];
@@ -1847,7 +1862,8 @@ static struct {
     uint64_t getc_until;  /* getc タイムアウトの期限 (0 = 無限) */
     int pipe_wait;        /* パイプ待ちの実体番号 (-1 = なし) */
     int pipe_wait_write;  /* 1 = 書き待ち、0 = 読み待ち */
-} fg_save = { .pipe_wait = -1 };
+    int lock_wait;        /* ロック待ちのファイル実体番号 (-1 = なし) */
+} fg_save = { .pipe_wait = -1, .lock_wait = -1 };
 
 static int cur_runner = 0;     /* 今走っている走者 (0 = 前面) */
 static int console_owner = 0;  /* コンソールの持ち主 (0 = 前面) */
@@ -2134,7 +2150,8 @@ static void charge_runner(void)
     }
     if (cur_runner == 0) {
         if (!fg_getc_wait && !fg_save.blocked && !fg_save.sleeping &&
-            fg_save.pipe_wait < 0) {
+            fg_save.pipe_wait < 0 &&
+            fg_save.lock_wait < 0) {
             fg_cpu[exec_depth] += now - runner_charge_last;
         }
     } else {
@@ -2222,6 +2239,7 @@ static int tasks_append_runners(char *buf, int n, int max)
                      fg_save.blocked ? "waiting" :
                      fg_save.sleeping ? "sleeping" :
                      fg_save.pipe_wait >= 0 ? "pipe" :
+                     fg_save.lock_wait >= 0 ? "lock" :
                      fg_getc_wait ? "input" : "running");
         n = buf_puts(buf, n, max, " cpu=");
         n = buf_put_dec(buf, n, max,
@@ -2244,7 +2262,8 @@ static int tasks_append_runners(char *buf, int n, int max)
                      j->state == JOB_RUNNING ? "running" :
                      j->state == JOB_STOPPED ? "stopped" :
                      j->state == JOB_SLEEPING ? "sleeping" :
-                     j->state == JOB_PIPE_WAIT ? "pipe" : "done");
+                     j->state == JOB_PIPE_WAIT ? "pipe" :
+                     j->state == JOB_LOCK_WAIT ? "lock" : "done");
         n = buf_puts(buf, n, max, " cpu=");
         n = buf_put_dec(buf, n, max, j->cpu / (TIMER_HZ / 1000));
         n = buf_puts(buf, n, max, " ppid=");
@@ -2354,7 +2373,8 @@ static void restore_runner(uint64_t *frame, int runner)
 static int runner_runnable(int r)
 {
     if (r == 0) {
-        if (fg_save.blocked || fg_save.pipe_wait >= 0) {
+        if (fg_save.blocked || fg_save.pipe_wait >= 0 ||
+            fg_save.lock_wait >= 0) {
             return 0;
         }
         /* 寝ている前面は、起床時刻を過ぎたら実行可能に戻る */
@@ -2401,11 +2421,25 @@ static void pipe_wake(int idx, int for_write)
     }
 }
 
-/* ロック解放で待ち手を起こす。段1で待ち状態と一緒に
- * 実装する (段0ではロック保持が無いので何もしない) */
+/* ロック解放で待ち手を起こす (lock_release_ofd と
+ * 降格変換から呼ぶ)。該当する待ち全員を起こして
+ * よい。最初に走った者が取り、他は syscall の
+ * やり直しで待ち直す (パイプ待ちと同じ割り切りで、
+ * 公平さは約束しない) */
 static void lock_wake_entity(int ent_index)
 {
-    (void)ent_index;
+    int i;
+    if (fg_save.lock_wait == ent_index) {
+        fg_save.lock_wait = -1;
+    }
+    for (i = 0; i < JOB_MAX; i++) {
+        struct job_slot *j = &jobs[i];
+        if (j->state == JOB_LOCK_WAIT &&
+            j->lock_wait == ent_index) {
+            j->lock_wait = -1;
+            j->state = JOB_RUNNING;
+        }
+    }
 }
 
 /* 生きているジョブ (FREE でないスロット) があるか */
@@ -2522,6 +2556,7 @@ static int terminate_job(uint64_t *frame, int jobno,
     lkput_sdec(status);
     lkputc('\n');
     j->pipe_wait = -1;
+    j->lock_wait = -1;
     j->sleep_until = 0;
 
     if (fg_save.blocked && fg_save.wait_job == jobno) {
@@ -2590,6 +2625,7 @@ static void jobs_kill_all(void)
     fg_save.sleep_until = 0;
     fg_save.getc_until = 0;
     fg_save.pipe_wait = -1;
+    fg_save.lock_wait = -1;
     console_owner = 0;
     cur_runner = 0;
     console_raw = 0;
@@ -2732,6 +2768,7 @@ static void do_job_run(uint64_t *frame, int argv_form)
         j->sleep_until = 0;
         j->pipe_wait = -1;
         j->pipe_wait_write = 0;
+        j->lock_wait = -1;
         sig_inherit(level, cur_level());
         j->state = JOB_RUNNING;
         gfx_window_open(slot + 1, j->name);  /* ジョブの窓 (段B) */
@@ -2757,6 +2794,7 @@ static int job_line(char *buf, int max, int n, int idx)
                  : j->state == JOB_STOPPED ? "stopped"
                  : j->state == JOB_SLEEPING ? "sleeping"
                  : j->state == JOB_PIPE_WAIT ? "pipe"
+                 : j->state == JOB_LOCK_WAIT ? "lock"
                                              : "done status=");
     if (j->state == JOB_DONE) {
         int64_t sv = (int64_t)j->status;
@@ -2825,6 +2863,12 @@ static int do_job_wait(uint64_t *frame)
         j->pipe_wait = -1;
         j->state = JOB_RUNNING;
     }
+    if (j->state == JOB_LOCK_WAIT) {
+        /* ロック待ちも同じくやり直させる (前面が job_wait で
+         * 待つ形になったことで、死活検出の判定も変わる) */
+        j->lock_wait = -1;
+        j->state = JOB_RUNNING;
+    }
     save_runner(frame, r_sepc());  /* ecall の位置で退避 */
     fg_save.blocked = 1;
     fg_save.wait_job = (int)num;
@@ -2867,8 +2911,10 @@ static int send_signal(uint64_t *frame, int runner, int sig)
                 struct job_slot *j = &jobs[runner - 1];
                 if (j->state == JOB_STOPPED ||
                     j->state == JOB_SLEEPING ||
-                    j->state == JOB_PIPE_WAIT) {
+                    j->state == JOB_PIPE_WAIT ||
+                    j->state == JOB_LOCK_WAIT) {
                     j->pipe_wait = -1;
+                    j->lock_wait = -1;
                     j->state = JOB_RUNNING;
                 }
             }
@@ -2901,6 +2947,8 @@ static int send_signal(uint64_t *frame, int runner, int sig)
     fg_save.sleeping = 0;
     fg_save.sleep_until = 0;
     fg_save.getc_until = 0;
+    fg_save.pipe_wait = -1;
+    fg_save.lock_wait = -1;
     fg_getc_wait = 0;
     resume_parent(frame, status);
     return 1;
@@ -2987,6 +3035,7 @@ static int kill_job(uint64_t *frame, int num, int sig)
     j->pid = 0;
     j->ppid = 0;
     j->pipe_wait = -1;
+    j->lock_wait = -1;
     j->sleep_until = 0;
     if (console_owner == num) {
         console_owner = 0;
@@ -4408,6 +4457,255 @@ static long entity_truncate(struct file_entity *ent, uint64_t length)
     return 0;
 }
 
+/* --- ファイルロック (flock 87、doc/file-lock-design.md 段1) ----------
+ * BSD flock 形: 保持単位は OFD、助言的、共有同士は
+ * 両立し排他はどちらとも両立しない。参照仕様は
+ * BSD flock(2) / open(2) の O_SHLOCK / O_EXLOCK の
+ * 公開仕様。待ちはパイプ待ちと同じ作法で、文脈を
+ * ecall の位置で退避して他の走者へ番を回し、解放で
+ * 起こして syscall をやり直す */
+
+/* OFD が want (LOCK_SHARED / LOCK_EXCLUSIVE) を
+ * 取れるか (自分の保持からの変換も含む) */
+static int lock_can_take(struct ofd *o, int want)
+{
+    struct file_entity *ent = o->ent;
+    if (want == LOCK_SHARED) {
+        return ent->lock_ex == 0 || ent->lock_ex == o;
+    }
+    if (ent->lock_ex != 0 && ent->lock_ex != o) {
+        return 0;
+    }
+    /* 共有保持者が自分だけなら昇格できる */
+    return ent->lock_shared == 0 ||
+           (o->lock == LOCK_SHARED && ent->lock_shared == 1);
+}
+
+/* ロックを付ける (変換含む)。排他を手放す変換では
+ * 待ち手を起こす */
+static void lock_apply(struct ofd *o, int want)
+{
+    struct file_entity *ent = o->ent;
+    int wake = 0;
+    if (o->lock == want) {
+        return;
+    }
+    if (o->lock == LOCK_SHARED) {
+        ent->lock_shared--;
+    } else if (o->lock == LOCK_EXCLUSIVE) {
+        ent->lock_ex = 0;
+        wake = 1;  /* 降格: 共有待ちが進める */
+    }
+    if (want == LOCK_SHARED) {
+        ent->lock_shared++;
+    } else {
+        ent->lock_ex = o;
+    }
+    o->lock = want;
+    if (wake) {
+        lock_wake_entity(entity_index(ent));
+    }
+}
+
+/* 保持 OFD が、進めない段から参照されているか。
+ * 今の段、exec で凍結中の祖先段、job_wait で待つ
+ * 前面の段が対象 (待つと永久に進まないため) */
+static int lock_holder_stuck(struct ofd *holder)
+{
+    int level, i;
+    for (level = 0; level < VM_LEVELS; level++) {
+        int stuck;
+        if (cur_runner == 0) {
+            stuck = level <= exec_depth;
+        } else {
+            stuck = level == cur_level() ||
+                    (fg_save.blocked &&
+                     fg_save.wait_job == cur_runner &&
+                     level <= exec_depth);
+        }
+        if (!stuck) {
+            continue;
+        }
+        if (pending_open[level] == holder) {
+            return 1;
+        }
+        for (i = 0; i < MAX_FD; i++) {
+            if (fd_tables[level][i].used &&
+                fd_tables[level][i].ofd == holder) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* 競合する保持者が進めない段にいるか (死活検出。
+ * flock の仕様には無い KosabaOS の拡張) */
+static int lock_deadlocked(struct ofd *o, int want)
+{
+    int i;
+    for (i = 0; i < OFD_MAX; i++) {
+        struct ofd *h = &ofds[i];
+        if (!h->used || h == o || h->ent != o->ent ||
+            h->lock == LOCK_NONE) {
+            continue;
+        }
+        if (want == LOCK_SHARED && h->lock != LOCK_EXCLUSIVE) {
+            continue;
+        }
+        if (lock_holder_stuck(h)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ロック待ちに入る (pipe_wait_block と同じ約束:
+ * 1 = 走者を切り替えた、0 = 誰も走れないので
+ * 呼び出し側のポーリングへ) */
+static int lock_wait_block(uint64_t *frame, int ent_index)
+{
+    int next;
+    charge_runner();  /* 待ちに入る前に走っていた分を精算 */
+    if (cur_runner == 0) {
+        fg_save.lock_wait = ent_index;
+    } else {
+        struct job_slot *j = &jobs[cur_runner - 1];
+        j->lock_wait = ent_index;
+        j->state = JOB_LOCK_WAIT;
+    }
+    next = pick_next_runner();
+    if (next == cur_runner) {
+        if (cur_runner == 0) {
+            fg_save.lock_wait = -1;
+        } else {
+            struct job_slot *j = &jobs[cur_runner - 1];
+            j->lock_wait = -1;
+            j->state = JOB_RUNNING;
+        }
+        return 0;
+    }
+    save_runner(frame, r_sepc());  /* ecall の位置で退避 */
+    restore_runner(frame, next);
+    return 1;
+}
+
+/* ロックを取る (変換含む)。nonblock でなければ
+ * 解放まで待つ。戻り値: 1 = 走者を切り替えた
+ * (syscall やり直しで再開)、0 = 完了で *result に
+ * 0 か負の errno。変換に失敗・待ちの間、変換前の
+ * 保持は保たれる */
+static int lock_acquire(uint64_t *frame, struct ofd *o,
+                        int want, int nonblock, long *result)
+{
+    for (;;) {
+        if (lock_can_take(o, want)) {
+            lock_apply(o, want);
+            *result = 0;
+            return 0;
+        }
+        if (nonblock) {
+            *result = -K_EWOULDBLOCK;
+            return 0;
+        }
+        if (lock_deadlocked(o, want)) {
+            *result = -K_EDEADLK;
+            return 0;
+        }
+        if (lock_wait_block(frame, entity_index(o->ent))) {
+            return 1;
+        }
+        /* 誰も走れない間はその場で回す (パイプ待ちと
+         * 同じ。寝ている相手の起床や Ctrl-C を拾う) */
+        if (signal_poll_input(frame)) {
+            return 1;
+        }
+        if (sig_take_pending_cur()) {
+            *result = -K_EINTR;
+            return 0;
+        }
+        trap_poll_priority();
+        sched_poll();
+    }
+}
+
+/* flock (87) 本体。a1 は LOCK_SH 1 / LOCK_EX 2 /
+ * LOCK_NB 4 / LOCK_UN 8 の組み合わせ (BSD の値)。
+ * 戻り値: 1 = 走者を切り替えた、0 = 完了 */
+static int do_flock(uint64_t *frame)
+{
+    uint64_t fd = frame[FRAME_A0];
+    int op = (int)frame[FRAME_A1];
+    int kinds = op & (1 | 2 | 8);
+    struct ofd *o;
+    long result;
+    if (fd >= MAX_FD || !fd_table[fd].used) {
+        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        return 0;
+    }
+    o = fd_table[fd].ofd;
+    if (o->kind != FD_KIND_FILE ||
+        (op & ~(1 | 2 | 4 | 8)) != 0 ||
+        (kinds != 1 && kinds != 2 && kinds != 8)) {
+        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        return 0;
+    }
+    if (kinds == 8) {  /* LOCK_UN (NB 併記は無効として受ける) */
+        lock_release_ofd(o);
+        frame[FRAME_A0] = 0;
+        return 0;
+    }
+    if (lock_acquire(frame, o,
+                     kinds == 1 ? LOCK_SHARED : LOCK_EXCLUSIVE,
+                     (op & 4) != 0, &result)) {
+        return 1;
+    }
+    frame[FRAME_A0] = (uint64_t)result;
+    return 0;
+}
+
+/* open_ex の仕上げ: ロック取得 → TRUNC → fd へ入れる。
+ * ロック待ちで走者を切り替えたら 1 を返し、OFD は
+ * pending_open に残して syscall やり直しで再開する。
+ * ロック取得に失敗したら OFD を解放して fd は返さない
+ * (作ったばかりの空ファイルは残る) */
+static int open_ex_finish(uint64_t *frame, struct ofd *o,
+                          int flags)
+{
+    int want = flags & OPEN_EX_SHLOCK ? LOCK_SHARED :
+               flags & OPEN_EX_EXLOCK ? LOCK_EXCLUSIVE :
+               LOCK_NONE;
+    if (want != LOCK_NONE) {
+        long result;
+        pending_open[cur_level()] = o;
+        if (lock_acquire(frame, o, want,
+                         (flags & OPEN_EX_NONBLOCK) != 0,
+                         &result)) {
+            return 1;  /* 待ち: pending から再開する */
+        }
+        pending_open[cur_level()] = 0;
+        if (result != 0) {
+            ofd_release(o);
+            frame[FRAME_A0] = (uint64_t)result;
+            return 0;
+        }
+    }
+    if (flags & OPEN_EX_TRUNC) {
+        long r = entity_truncate(o->ent, 0);
+        if (r != 0) {
+            ofd_release(o);  /* ロックもここで外れる */
+            frame[FRAME_A0] = (uint64_t)r;
+            return 0;
+        }
+    }
+    frame[FRAME_A0] = (uint64_t)fd_install(o);
+    if ((int64_t)frame[FRAME_A0] < 0) {
+        ofd_release(o);
+        frame[FRAME_A0] = (uint64_t)-K_EMFILE;
+    }
+    return 0;
+}
+
 /* open_ex (86) 本体。戻り値: 1 = 走者を切り替えた
  * (ロック待ち)、0 = 完了 (a0 に fd か負の errno) */
 static int do_open_ex(uint64_t *frame)
@@ -4430,11 +4728,12 @@ static int do_open_ex(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)-K_EINVAL;
         return 0;
     }
-    if (flags & (OPEN_EX_SHLOCK | OPEN_EX_EXLOCK)) {
-        /* ロックは段1で実装する。段0では黙って無視せず
-         * ENOSYS で失敗させる (libc の現行と同じ扱い) */
-        frame[FRAME_A0] = (uint64_t)-K_ENOSYS;
-        return 0;
+    if (pending_open[cur_level()] != 0) {
+        /* ロック待ちからの再開。作成・存在確認は
+         * 済んでいるので、作った OFD から仕上げる */
+        return open_ex_finish(frame,
+                              pending_open[cur_level()],
+                              flags);
     }
     if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
         frame[FRAME_A0] = (uint64_t)-K_EFAULT;
@@ -4509,16 +4808,7 @@ static int do_open_ex(uint64_t *frame)
             frame[FRAME_A0] = (uint64_t)-err;
             return 0;
         }
-        if (flags & OPEN_EX_TRUNC) {
-            long r = entity_truncate(o->ent, 0);
-            if (r != 0) {
-                ofd_release(o);
-                frame[FRAME_A0] = (uint64_t)r;
-                return 0;
-            }
-        }
-        frame[FRAME_A0] = (uint64_t)fd_install(o);
-        return 0;
+        return open_ex_finish(frame, o, flags);
     }
     /* 無いファイル */
     if (!(flags & OPEN_EX_CREAT)) {
@@ -4564,8 +4854,7 @@ static int do_open_ex(uint64_t *frame)
         frame[FRAME_A0] = (uint64_t)-err;
         return 0;
     }
-    frame[FRAME_A0] = (uint64_t)fd_install(o);
-    return 0;
+    return open_ex_finish(frame, o, flags);
 }
 
 /* fsync (88) 本体。保証は「デバイスへ出し終えた」
@@ -6377,9 +6666,11 @@ static int do_syscall(uint64_t *frame)
         break;
     }
     case SYS_FLOCK: {
-        /* flock (87): BSD flock 形の助言的ロック。
-         * 段1で実装するまでは ENOSYS */
-        frame[FRAME_A0] = (uint64_t)-K_ENOSYS;
+        /* flock (87): BSD flock 形の助言的ロック
+         * (doc/syscalls.md の 87 の節) */
+        if (do_flock(frame)) {
+            return 1;  /* ロック待ちで走者切り替え済み */
+        }
         break;
     }
     case SYS_FSYNC:
