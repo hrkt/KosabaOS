@@ -119,4 +119,10 @@ struct arch_trap_frame;
 /* 待ちのポーリングで回す周期仕事 (doc/realtime-design.md) */
 void trap_poll_priority(void);
 
+/* ホストブリッジの所有者終了時リセット (signal.c から呼ぶ) */
+void bridge_reset_owner(int runner);
+
+/* システムコール全体のディスパッチ (arch の trap_handler から呼ぶ) */
+int syscall_dispatch(struct arch_trap_frame *frame);
+
 #endif

@@ -8,6 +8,7 @@
 #include "console.h"
 #include "signal.h"
 #include "syscall.h"
+#include "uproc.h"
 #include "fd.h"
 #include "arch_trap.h"
 #include "uaccess.h"
@@ -15,14 +16,6 @@
 #include "input.h"
 #include "saver.h"
 #include "proc.h"
-
-/* 走者層との連携口 (uproc.c 分離後にヘッダ化) */
-extern int uproc_cur_runner(void);
-extern int uproc_cur_level(void);
-extern void uproc_charge_runner(void);
-extern void uproc_stop_current_for_console(struct arch_trap_frame *frame,
-                                           int owner);
-extern int uproc_yield_to_job(struct arch_trap_frame *frame);
 
 int console_owner = 0;      /* コンソールの持ち主の走者番号 (0 = 前面) */
 int console_raw = 0;        /* 1 = raw モード */

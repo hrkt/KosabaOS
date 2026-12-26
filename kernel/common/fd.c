@@ -3,23 +3,14 @@
 #include <stdint.h>
 #include "fd.h"
 #include "syscall.h"
+#include "uproc.h"
+#include "signal.h"
+#include "console.h"
 #include "arch_trap.h"
 #include "uaccess.h"
 #include "page.h"
 #include "fs.h"
 #include "proc.h"
-
-/* 走者・シグナル・コンソールとの連携口 (uproc / signal / console 分離後にヘッダ化) */
-extern int uproc_cur_level(void);
-extern int uproc_is_level_stuck(int level);
-extern int uproc_pipe_wait_block(struct arch_trap_frame *frame, int idx, int is_write);
-extern int uproc_lock_wait_block(struct arch_trap_frame *frame, int ent_index);
-extern void pipe_wake(int idx, int for_write);
-extern void lock_wake_entity(int ent_index);
-extern int signal_poll_input(struct arch_trap_frame *frame);
-extern int sig_take_pending_cur(void);
-extern void console_putc(char c);
-extern int do_console_read(struct arch_trap_frame *frame, int is_read, uint64_t iov_total);
 
 struct fd_entry fd_tables[VM_LEVELS][MAX_FD];  /* exec の段 + ジョブの段 */
 struct fd_entry *fd_table;  /* trap_init で fd_tables[0] を指す */

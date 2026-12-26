@@ -8,25 +8,13 @@
 #include <stdint.h>
 #include "signal.h"
 #include "console.h"
+#include "uproc.h"
 #include "audio.h"
+#include "syscall.h"
 #include "arch_trap.h"
 #include "vm.h"
 #include "input.h"
 #include "saver.h"
-
-/* 走者層・ホストブリッジとの連携口 (uproc.c / syscall.c 分離後にヘッダ化) */
-extern int uproc_cur_runner(void);
-extern int uproc_cur_level(void);
-extern int uproc_level_of_runner(int runner);
-extern void uproc_wake_job_for_signal(int runner);
-extern int uproc_kill_runner_default(struct arch_trap_frame *frame,
-                                     int runner, uint64_t status);
-extern int uproc_job_is_free(int jobno);
-extern int uproc_job_is_done(int jobno);
-extern void uproc_reap_done_job(int jobno);
-extern void uproc_force_kill_job_from_fg(int jobno);
-extern int uproc_find_pid(int pid, int *is_ancestor_out);
-extern void bridge_reset_owner(int runner);
 
 static int sig_disp[VM_LEVELS][2];     /* [段][0=INT, 1=TERM] */
 static int sig_pending[VM_LEVELS];     /* ビット 0=INT、1=TERM */

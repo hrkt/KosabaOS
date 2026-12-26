@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 #include "audio.h"
+#include "signal.h"
+#include "syscall.h"
 #include "board.h"
 #include "arch_trap.h"
 #include "uaccess.h"
@@ -16,12 +18,7 @@
 #include "smp.h"
 #include "host_audio.h"
 
-/* シグナル・優先ポーリングの連携口 (trap.c → 将来 signal.c / syscall.c) */
-extern int signal_poll_input(struct arch_trap_frame *frame);
-extern int sig_take_pending_cur(void);
-extern void trap_poll_priority(void);
-
-#define AUDIO_SIG_EINTR (-4)
+#define AUDIO_SIG_EINTR SIG_EINTR
 #define FNV1A64_OFFSET 14695981039346656037ULL /* 0xcbf29ce484222325 */
 #define FNV1A64_PRIME 1099511628211ULL         /* 0x100000001b3 */
 
