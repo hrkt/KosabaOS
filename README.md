@@ -40,6 +40,12 @@ OS (カーネル＋自作ユーザーランド)、単独で進化するもの
 移植 (OpenBSD ユーティリティ等) と外部由来の例外は
 [`doc/clean-room.md`](doc/clean-room.md) に置く。
 
+二つのエージェント (Muse と Gemini) がこの
+リポジトリを触るための引き継ぎ連絡は
+[`doc/handoff/README.md`](doc/handoff/README.md)
+の手順で置く。作業開始前に未完了の引き継ぎを
+確認すること。
+
 ## ブラウザで試す
 
 KosabaOS virt 版を Wasm 化した RISC-V エミュレータの上で
