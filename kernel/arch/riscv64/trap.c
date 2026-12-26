@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include "trap.h"
+#include "uaccess.h"
 #include "uart.h"
 #include "klog.h"
 #include "page.h"
@@ -382,106 +383,7 @@ static inline void w_sscratch(uint64_t x)
     asm volatile("csrw sscratch, %0" : : "r"(x));
 }
 
-/* --- ユーザーメモリの読み書き ---------------------------------------
- * ポインタはユーザーの仮想アドレスで渡される。現在の段の
- * 割り当て (vm.c の user_va_to_pa) で訳せる範囲だけを触る。
- * スタックの未割り当てページは、カーネル経由のコピーでも
- * demand paging が効くよう、伸ばしてから訳し直す (プログラムが
- * まだ触っていないスタック上のバッファを渡されても動くように) */
-
-static uint64_t user_pa(uint64_t va)
-{
-    uint64_t pa = user_va_to_pa(va);
-    if (pa == 0 && vm_stack_grow(va)) {
-        pa = user_va_to_pa(va);
-    }
-    return pa;
-}
-
-static int copy_user_string(uint64_t va, char *buf, int max)
-{
-    int i;
-    for (i = 0; i < max - 1; i++) {
-        uint64_t pa = user_pa(va + (uint64_t)i);
-        char c;
-        if (pa == 0) {
-            return -1;
-        }
-        c = *(char *)pa;
-        buf[i] = c;
-        if (c == '\0') {
-            return 0;
-        }
-    }
-    buf[max - 1] = '\0';
-    return 0;
-}
-
-static int copy_to_user(uint64_t va, const unsigned char *src, uint64_t n)
-{
-    uint64_t i;
-    for (i = 0; i < n; i++) {
-        uint64_t pa = user_pa(va + i);
-        if (pa == 0) {
-            return -1;
-        }
-        *(unsigned char *)pa = src[i];
-    }
-    return 0;
-}
-
-static int copy_from_user(unsigned char *dst, uint64_t va, uint64_t n)
-{
-    uint64_t i;
-    for (i = 0; i < n; i++) {
-        uint64_t pa = user_pa(va + i);
-        if (pa == 0) {
-            return -1;
-        }
-        dst[i] = *(unsigned char *)pa;
-    }
-    return 0;
-}
-
-/* 範囲 [va, va+n) が全部訳せるかを、ページごとに見る。
- * バイトごとに user_pa を呼ぶ版と意味は同じだが、
- * ページ表引きがページあたり 1 回で済む */
-static int user_range_ok(uint64_t va, uint64_t n)
-{
-    uint64_t end = va + n;
-    while (va < end) {
-        if (user_pa(va) == 0) {
-            return 0;
-        }
-        va = (va & ~4095ULL) + 4096;
-    }
-    return 1;
-}
-
-/* ページごとに訳して、そのページの中は一気に写す版。
- * 意味は copy_from_user と同じ (訳せないページが
- * あれば -1)。大きな塊を運ぶ経路 (オーディオ) では、
- * バイトごとのページ表引き直しが実時間の予算を食い
- * 潰すので、こちらを使う (doc/audio-driver-design.md
- * の追補 2) */
-static int copy_from_user_bulk(unsigned char *dst, uint64_t va,
-                               uint64_t n)
-{
-    while (n > 0) {
-        uint64_t pa = user_pa(va);
-        uint64_t room, take;
-        if (pa == 0) {
-            return -1;
-        }
-        room = 4096 - (va & 4095);
-        take = (n < room) ? n : room;
-        memcpy(dst, (const unsigned char *)pa, take);
-        dst += take;
-        va += take;
-        n -= take;
-    }
-    return 0;
-}
+/* ユーザーメモリの読み書きは uaccess.h (arch/<arch>/uaccess.c) へ分離済み */
 
 /* --- ファイルディスクリプタ (ステップ 6) ------------------------------
  * fd テーブルは exec の段ごとに持つ (exec 多段化、doc/
@@ -1373,34 +1275,7 @@ void trap_fg_root_env(uint64_t envp_va, int count, int total)
     env_records[0].total = total;
 }
 
-/* ユーザーメモリのポインタ 1 本を読む (整列は問わない) */
-static int copy_user_ptr(uint64_t va, uint64_t *out)
-{
-    return copy_from_user((unsigned char *)out, va, 8);
-}
-
-/* ユーザー文字列を上限付きで厳密に読む。max は NUL 込みの
- * 上限で、超えたら切り捨てず -1。読めた長さ (NUL 込み) が
- * *len_out に返る */
-static int copy_user_string_strict(uint64_t va, char *dst, int max,
-                                   int *len_out)
-{
-    int i;
-    for (i = 0; i < max; i++) {
-        uint64_t pa = user_pa(va + (uint64_t)i);
-        char c;
-        if (pa == 0) {
-            return -1;
-        }
-        c = *(char *)pa;
-        dst[i] = c;
-        if (c == '\0') {
-            *len_out = i + 1;
-            return 0;
-        }
-    }
-    return -1;  /* 上限以内に NUL が無い */
-}
+/* copy_user_ptr / copy_user_string_strict は uaccess.h へ分離済み */
 
 static int env_name_start(char c)
 {
@@ -1445,7 +1320,7 @@ static int parse_env_array(uint64_t va, int expected)
         if (expected >= 0 && count >= expected) {
             break;
         }
-        if (copy_user_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
+        if (uaccess_copy_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
             return -1;
         }
         if (ptr == 0) {
@@ -1462,7 +1337,7 @@ static int parse_env_array(uint64_t va, int expected)
             limit = ENV_MAX_ELEM;
         }
         if (limit <= 0 ||
-            copy_user_string_strict(ptr, env_scratch + total,
+            uaccess_copy_string_strict(ptr, env_scratch + total,
                                     limit, &len) != 0) {
             return -1;
         }
@@ -1536,7 +1411,7 @@ static int parse_argv_array(uint64_t va, const char *name,
         uint64_t ptr;
         int len, limit;
 
-        if (copy_user_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
+        if (uaccess_copy_ptr(va + (uint64_t)count * 8, &ptr) != 0) {
             return -1;
         }
         if (ptr == 0) {
@@ -1550,7 +1425,7 @@ static int parse_argv_array(uint64_t va, const char *name,
             limit = ARGV_ARRAY_MAX_ELEM;
         }
         if (limit <= 0 ||
-            copy_user_string_strict(ptr, argv_scratch + total,
+            uaccess_copy_string_strict(ptr, argv_scratch + total,
                                     limit, &len) != 0) {
             return -1;
         }
@@ -1580,7 +1455,7 @@ static void parse_args_string(uint64_t a1, const char *name,
 
     argsbuf[0] = '\0';
     if (a1 != 0 &&
-        copy_user_string(a1, argsbuf, EXEC_ARGS_MAX) != 0) {
+        uaccess_copy_string(a1, argsbuf, EXEC_ARGS_MAX) != 0) {
         argsbuf[0] = '\0';
     }
     p = argsbuf;
@@ -1662,7 +1537,7 @@ static int do_exec(uint64_t *frame, int argv_form)
     uint64_t entry;
     int i;
 
-    if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
+    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
@@ -2690,7 +2565,7 @@ static void do_job_run(uint64_t *frame, int argv_form)
     struct vfs_vnode vn;
     int i, slot = -1;
 
-    if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
         resolve_path(name, abs) != 0) {
         frame[FRAME_A0] = (uint64_t)-1;
         return;
@@ -2819,7 +2694,7 @@ static void do_job_list(uint64_t *frame)
             n = job_line(kbuf, (int)sizeof(kbuf), n, i);
         }
     }
-    if (copy_to_user(frame[FRAME_A0],
+    if (uaccess_copy_to_user(frame[FRAME_A0],
                      (const unsigned char *)kbuf, (uint64_t)n) != 0) {
         frame[FRAME_A0] = (uint64_t)-1;
     } else {
@@ -3893,7 +3768,7 @@ static int iov_read_entry(uint64_t iov_va, int idx,
                           uint64_t *base, uint64_t *len)
 {
     uint64_t ent[2];
-    if (copy_from_user((unsigned char *)ent,
+    if (uaccess_copy_from_user((unsigned char *)ent,
                        iov_va + (uint64_t)idx * IOV_ENTRY_SIZE,
                        IOV_ENTRY_SIZE) != 0) {
         return -1;
@@ -3920,7 +3795,7 @@ static int iov_validate(uint64_t *frame, uint64_t *total_out)
         *total_out = 0;  /* 配列は見ない (NULL でもよい) */
         return 0;
     }
-    if (!user_range_ok(frame[FRAME_A1],
+    if (!uaccess_range_ok(frame[FRAME_A1],
                        (uint64_t)cnt * IOV_ENTRY_SIZE)) {
         return -1;
     }
@@ -3936,7 +3811,7 @@ static int iov_validate(uint64_t *frame, uint64_t *total_out)
          * アドレス + 長さの巻き戻しもここで落とす */
         if (base == 0 || len > 0x7fffffffffffffffULL - total ||
             base + len < base ||
-            !user_range_ok(base, len)) {
+            !uaccess_range_ok(base, len)) {
             return -1;
         }
         total += len;
@@ -4011,7 +3886,7 @@ static int iov_scatter(struct iov_iter *it,
         uint64_t user_va;
         int64_t take = iov_iter_chunk(it, n, &user_va);
         if (take <= 0 ||
-            copy_to_user(user_va, src, (uint64_t)take) != 0) {
+            uaccess_copy_to_user(user_va, src, (uint64_t)take) != 0) {
             return -1;
         }
         src += take;
@@ -4029,7 +3904,7 @@ static int iov_gather(struct iov_iter *it,
         uint64_t user_va;
         int64_t take = iov_iter_chunk(it, n, &user_va);
         if (take <= 0 ||
-            copy_from_user(dst, user_va, (uint64_t)take) != 0) {
+            uaccess_copy_from_user(dst, user_va, (uint64_t)take) != 0) {
             return -1;
         }
         dst += take;
@@ -4094,7 +3969,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
     }
     /* バッファの範囲は待つ前に確かめる (データを消費して
      * から失敗しない) */
-    if (!is_getc && !user_range_ok(frame[FRAME_A1], max)) {
+    if (!is_getc && !uaccess_range_ok(frame[FRAME_A1], max)) {
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
@@ -4113,7 +3988,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
                     seg = room;
                 }
                 if (!is_getc &&
-                    copy_to_user(frame[FRAME_A1] + done,
+                    uaccess_copy_to_user(frame[FRAME_A1] + done,
                                  ring + pp->head, seg) != 0) {
                     frame[FRAME_A0] = (uint64_t)-1;
                     return 0;
@@ -4162,7 +4037,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
         return 0;
     }
     /* fd の向きと範囲を先に確かめ、その後に読み手不在を見る */
-    if (!is_putc && !user_range_ok(frame[FRAME_A1], len)) {
+    if (!is_putc && !uaccess_range_ok(frame[FRAME_A1], len)) {
         frame[FRAME_A0] = (uint64_t)-1;
         return 0;
     }
@@ -4187,7 +4062,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
                 }
                 if (is_putc) {
                     ring[pp->tail] = (unsigned char)frame[FRAME_A0];
-                } else if (copy_from_user(ring + pp->tail,
+                } else if (uaccess_copy_from_user(ring + pp->tail,
                                           frame[FRAME_A1] + done,
                                           seg) != 0) {
                     frame[FRAME_A0] = (uint64_t)-1;
@@ -4735,7 +4610,7 @@ static int do_open_ex(uint64_t *frame)
                               pending_open[cur_level()],
                               flags);
     }
-    if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
+    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
         frame[FRAME_A0] = (uint64_t)-K_EFAULT;
         return 0;
     }
@@ -5001,7 +4876,7 @@ static int do_console_read(uint64_t *frame, int is_read,
                     copy_failed = iov_scatter(&it, buf, n) != 0;
                 } else {
                     copy_failed =
-                        copy_to_user(frame[FRAME_A1], buf, n) != 0;
+                        uaccess_copy_to_user(frame[FRAME_A1], buf, n) != 0;
                 }
                 if (copy_failed) {
                     frame[FRAME_A0] = (uint64_t)-1;
@@ -5113,9 +4988,9 @@ static int do_host_bridge(uint64_t *frame)
         uint64_t i;
         if (req_len == 0 || req_len > BRIDGE_REQ_MAX ||
             resp_cap == 0 || resp_cap > BRIDGE_RESP_MAX ||
-            !user_range_ok(req_va, req_len) ||
-            !user_range_ok(resp_va, resp_cap) ||
-            copy_from_user(req, req_va, req_len) != 0) {
+            !uaccess_range_ok(req_va, req_len) ||
+            !uaccess_range_ok(resp_va, resp_cap) ||
+            uaccess_copy_from_user(req, req_va, req_len) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             return 0;
         }
@@ -5151,7 +5026,7 @@ static int do_host_bridge(uint64_t *frame)
                 uint64_t room = bridge_xfer.resp_cap -
                                 bridge_xfer.resp_stored;
                 uint64_t take = n < room ? n : room;
-                if (copy_to_user(bridge_xfer.resp_va +
+                if (uaccess_copy_to_user(bridge_xfer.resp_va +
                                      bridge_xfer.resp_stored,
                                  buf, take) != 0) {
                     bridge_reset();
@@ -5654,7 +5529,7 @@ static int do_syscall(uint64_t *frame)
         struct vfs_vnode vn;
         struct ofd *o;
         if (access < 0 || access > 2 ||
-            copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             vfs_lookup_abs(abs, &vn) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -5702,7 +5577,7 @@ static int do_syscall(uint64_t *frame)
             fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null は常に終端、/dev/zero は 0 の列。
              * 状態を持たないので位置も進めない */
-            if (max > 0 && !user_range_ok(frame[FRAME_A1], max)) {
+            if (max > 0 && !uaccess_range_ok(frame[FRAME_A1], max)) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
@@ -5719,7 +5594,7 @@ static int do_syscall(uint64_t *frame)
                 for (k = 0; k < chunk; k++) {
                     buf[k] = 0;
                 }
-                if (copy_to_user(frame[FRAME_A1] + done, buf,
+                if (uaccess_copy_to_user(frame[FRAME_A1] + done, buf,
                                  chunk) != 0) {
                     frame[FRAME_A0] = (uint64_t)-1;
                     done = (uint64_t)-1;
@@ -5743,7 +5618,7 @@ static int do_syscall(uint64_t *frame)
                 frame[FRAME_A0] = 0;
                 break;
             }
-            if (!user_range_ok(frame[FRAME_A1], max)) {
+            if (!uaccess_range_ok(frame[FRAME_A1], max)) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
@@ -5777,7 +5652,7 @@ static int do_syscall(uint64_t *frame)
             if (got == 0) {
                 break;
             }
-            if (copy_to_user(frame[FRAME_A1] + done, buf, got) != 0) {
+            if (uaccess_copy_to_user(frame[FRAME_A1] + done, buf, got) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 done = (uint64_t)-1;
                 break;
@@ -5821,7 +5696,7 @@ static int do_syscall(uint64_t *frame)
         int r;
         struct vfs_classified c;
         if (frame[FRAME_A2] != 0) {
-            if (copy_user_string(frame[FRAME_A2], dirbuf,
+            if (uaccess_copy_string(frame[FRAME_A2], dirbuf,
                                  sizeof(dirbuf)) != 0 ||
                 resolve_path(dirbuf, abs) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
@@ -5918,7 +5793,7 @@ static int do_syscall(uint64_t *frame)
         while (namebuf[len] != '\0') {
             len++;
         }
-        if (copy_to_user(frame[FRAME_A1],
+        if (uaccess_copy_to_user(frame[FRAME_A1],
                          (const unsigned char *)namebuf,
                          len + 1) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -5948,7 +5823,7 @@ static int do_syscall(uint64_t *frame)
         charge_runner();    /* 走者の CPU も精算 */
         n = proc_list(kbuf, sizeof(kbuf));
         n = tasks_append_runners(kbuf, n, sizeof(kbuf));
-        if (copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)kbuf,
                          (uint64_t)n) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -5989,7 +5864,7 @@ static int do_syscall(uint64_t *frame)
         char abs[PATH_MAX];
         struct vfs_classified c;
         struct vfs_vnode vn;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6010,7 +5885,7 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6029,7 +5904,7 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6051,7 +5926,7 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_vnode vn;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             vfs_lookup_abs(abs, &vn) != 0 ||
             vn.type != VFS_TYPE_DIR) {
@@ -6070,7 +5945,7 @@ static int do_syscall(uint64_t *frame)
         }
         len++;  /* NUL まで含めた長さ */
         if (frame[FRAME_A1] < len ||
-            copy_to_user(frame[FRAME_A0],
+            uaccess_copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)cwd, len) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6090,7 +5965,7 @@ static int do_syscall(uint64_t *frame)
         }
         len++;  /* NUL まで含めた長さ */
         if (frame[FRAME_A1] < len ||
-            copy_to_user(frame[FRAME_A0],
+            uaccess_copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)ver, len) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6104,7 +5979,7 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             frame[FRAME_A1] > 0777) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -6133,7 +6008,7 @@ static int do_syscall(uint64_t *frame)
          * 候補かを知るための口。FAT 配下は別名から合成 */
         char name[PATH_MAX];
         char abs[PATH_MAX];
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6148,7 +6023,7 @@ static int do_syscall(uint64_t *frame)
         struct kstat st;
         uint64_t fd = frame[FRAME_A0];
         if (fd >= MAX_FD || stat_of_fd(&fd_table[fd], &st) != 0 ||
-            copy_to_user(frame[FRAME_A1],
+            uaccess_copy_to_user(frame[FRAME_A1],
                          (const unsigned char *)&st,
                          KSTAT_SIZE) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -6165,10 +6040,10 @@ static int do_syscall(uint64_t *frame)
         char abs[PATH_MAX];
         struct kstat st;
         if (frame[FRAME_A2] != 0 ||
-            copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             stat_of_abs(abs, &st) != 0 ||
-            copy_to_user(frame[FRAME_A1],
+            uaccess_copy_to_user(frame[FRAME_A1],
                          (const unsigned char *)&st,
                          KSTAT_SIZE) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -6188,7 +6063,7 @@ static int do_syscall(uint64_t *frame)
         int i, rfd = -1, wfd = -1, idx = -1;
         uint64_t page;
         if (frame[FRAME_A1] != 0 ||
-            !user_range_ok(frame[FRAME_A0], sizeof(fds))) {
+            !uaccess_range_ok(frame[FRAME_A0], sizeof(fds))) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -6246,7 +6121,7 @@ static int do_syscall(uint64_t *frame)
         }
         fds[0] = (uint32_t)rfd;
         fds[1] = (uint32_t)wfd;
-        if (copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)fds,
                          sizeof(fds)) != 0) {
             /* 範囲は確認済みなので通常来ない。来たら巻き戻す */
@@ -6294,7 +6169,7 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         append = (int)frame[FRAME_A1];
-        if (copy_user_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6362,7 +6237,7 @@ static int do_syscall(uint64_t *frame)
             fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null / /dev/zero への書き込みは捨てて
              * バイト数を返す。ポインタだけは確かめる */
-            if (len > 0 && !user_range_ok(frame[FRAME_A1], len)) {
+            if (len > 0 && !uaccess_range_ok(frame[FRAME_A1], len)) {
                 frame[FRAME_A0] = (uint64_t)-1;
             } else {
                 frame[FRAME_A0] = len;
@@ -6380,7 +6255,7 @@ static int do_syscall(uint64_t *frame)
                 if (chunk > sizeof(buf)) {
                     chunk = sizeof(buf);
                 }
-                if (copy_from_user(buf, frame[FRAME_A1] + done,
+                if (uaccess_copy_from_user(buf, frame[FRAME_A1] + done,
                                    chunk) != 0) {
                     frame[FRAME_A0] = (uint64_t)-1;
                     done = (uint64_t)-1;
@@ -6404,7 +6279,7 @@ static int do_syscall(uint64_t *frame)
          * (doc/syscalls.md の 86 の節。バッファの範囲は
          * 先に確かめ、失敗で位置だけ動かさない) */
         if (fd_table[fd].ofd->append && len > 0) {
-            if (!user_range_ok(frame[FRAME_A1], len)) {
+            if (!uaccess_range_ok(frame[FRAME_A1], len)) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 break;
             }
@@ -6418,7 +6293,7 @@ static int do_syscall(uint64_t *frame)
             if (chunk > sizeof(buf)) {
                 chunk = sizeof(buf);
             }
-            if (copy_from_user(buf, frame[FRAME_A1] + done, chunk) != 0) {
+            if (uaccess_copy_from_user(buf, frame[FRAME_A1] + done, chunk) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 done = (uint64_t)-1;
                 break;
@@ -6718,7 +6593,7 @@ static int do_syscall(uint64_t *frame)
             if (got == 0) {
                 break;  /* 最新まで読んだ */
             }
-            if (copy_to_user(frame[FRAME_A0] + done,
+            if (uaccess_copy_to_user(frame[FRAME_A0] + done,
                              (const unsigned char *)kbuf, got) != 0) {
                 frame[FRAME_A0] = (uint64_t)-1;
                 done = (uint64_t)-1;
@@ -6750,7 +6625,7 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         if (len > 0 &&
-            copy_from_user((unsigned char *)kbuf,
+            uaccess_copy_from_user((unsigned char *)kbuf,
                            frame[FRAME_A0], len) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
@@ -6883,7 +6758,7 @@ static int do_syscall(uint64_t *frame)
          * ページごと (バイトごとだと、最初のフレームを
          * 流す前にページ表引きだけで数 ms 食い、浅い
          * I2S FIFO が書き込みのたびに枯れる) */
-        if (!user_range_ok(frame[FRAME_A0], nbytes)) {
+        if (!uaccess_range_ok(frame[FRAME_A0], nbytes)) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -6894,7 +6769,7 @@ static int do_syscall(uint64_t *frame)
             if (chunk > sizeof(buf)) {
                 chunk = sizeof(buf);
             }
-            if (copy_from_user_bulk(buf, frame[FRAME_A0] + done,
+            if (uaccess_copy_from_user_bulk(buf, frame[FRAME_A0] + done,
                                     chunk) != 0) {
                 /* 全範囲を確認済みなので、ここへは来ないはず */
                 frame[FRAME_A0] = (uint64_t)-1;
@@ -7168,7 +7043,7 @@ static int do_syscall(uint64_t *frame)
          * u32 x4 で書く (doc/gfx-design.md) */
         uint32_t out[4];
         gfx_info(cur_runner, out);
-        if (copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(frame[FRAME_A0],
                          (const unsigned char *)out, 16) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
         } else {
@@ -7197,7 +7072,7 @@ static int do_syscall(uint64_t *frame)
          * (scale<<16)。文字列はカーネルに写してから描く
          * (最大 48 文字。写せなければ -1) */
         char buf[49];
-        if (copy_user_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
+        if (uaccess_copy_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -7305,7 +7180,7 @@ static int do_syscall(uint64_t *frame)
         }
         if (n == 0) {
             frame[FRAME_A0] = 0;
-        } else if (copy_to_user(frame[FRAME_A0],
+        } else if (uaccess_copy_to_user(frame[FRAME_A0],
                                 (const unsigned char *)buf, n) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
         } else {
@@ -7335,7 +7210,7 @@ static int do_syscall(uint64_t *frame)
         int ev[4];
         if (!input_read_event(ev)) {
             frame[FRAME_A0] = 0;
-        } else if (copy_to_user(frame[FRAME_A0],
+        } else if (uaccess_copy_to_user(frame[FRAME_A0],
                                 (const unsigned char *)ev,
                                 sizeof(ev)) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
@@ -7349,7 +7224,7 @@ static int do_syscall(uint64_t *frame)
          * (doc/oled-design.md)。最大 175 文字 (8 行 x 21 文字
          * + 改行の合図)。写せなければ -1、OLED が無くても -1 */
         char buf[176];
-        if (copy_user_string(frame[FRAME_A0], buf, sizeof(buf)) != 0) {
+        if (uaccess_copy_string(frame[FRAME_A0], buf, sizeof(buf)) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -7367,7 +7242,7 @@ static int do_syscall(uint64_t *frame)
          * -1、行が範囲外なら -2、ポインタが範囲外なら -1 */
         char buf[24];
         long row = (long)frame[FRAME_A0];
-        if (copy_user_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
+        if (uaccess_copy_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
             frame[FRAME_A0] = (uint64_t)-1;
             break;
         }
@@ -7434,7 +7309,7 @@ static int do_syscall(uint64_t *frame)
         for (r = 0; r < h && ok; r++) {
             uint64_t va = buf + (uint64_t)(y + r) * stride +
                           (uint64_t)x * 2;
-            if (!user_range_ok(va, (uint64_t)w * 2)) {
+            if (!uaccess_range_ok(va, (uint64_t)w * 2)) {
                 ok = 0;
             }
         }
@@ -7446,7 +7321,7 @@ static int do_syscall(uint64_t *frame)
             uint64_t va = buf + (uint64_t)(y + r) * stride +
                           (uint64_t)x * 2;
             int i;
-            copy_from_user_bulk(fb_row, va, (uint64_t)w * 2);
+            uaccess_copy_from_user_bulk(fb_row, va, (uint64_t)w * 2);
             for (i = 0; i < w * 2; i++) {
                 fnv ^= fb_row[i];
                 fnv *= 1099511628211ULL;
