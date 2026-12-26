@@ -145,6 +145,20 @@
 
 ### 変更
 
+- `kernel/arch/riscv64/trap.c` (7,675 行) を
+  分割した。RISC-V 固有のトラップ入口・
+  CSR・タイマとユーザー文脈のアクセサは
+  arch 側 (`arch_trap.h` / `trap.c` /
+  `uaccess.c`) に残し、syscall
+  ディスパッチ、fd・OFD・パイプ・
+  ファイルロック、exec・ジョブ・PID、
+  シグナル、コンソール、パス解決、
+  オーディオ供給は `kernel/common/` の
+  ドメイン別ファイル (`syscall.c` /
+  `fd.c` / `uproc.c` / `signal.c` /
+  `console.c` / `path.c` / `audio.c`) へ
+  移した。将来の Arm64 対応の下準備で、
+  挙動は変えていない
 - 同梱する IwaC を BDB 段12
   (btree 誤訳の修正: 配列メンバに
   ポインタ演算を 2 回続けたとき
