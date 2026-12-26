@@ -116,4 +116,7 @@ uint64_t arch_perf_read(uint64_t kind);
  * (BOARD_FEATURE_AUDIO の高速フィード刻み用) */
 void arch_timer_rearm(uint64_t deadline);
 
+/* 現在の 100ms 本刻みの次回予定時刻 (arch_time_raw 基準) を返す */
+uint64_t arch_timer_next_deadline(void);
+
 #endif

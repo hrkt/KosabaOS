@@ -3,13 +3,82 @@
 #include "smp.h"
 #include "board.h"
 #include "klog.h"
-#include "audio.h"
+#include "proc.h"
+#include "arch_trap.h"
 
 struct hart_state hart1_state;
 
 volatile uint64_t smp_heartbeat;
 volatile uint64_t smp_hart1_alive;
 volatile uint64_t smp_hart1_fault;
+
+/* hart1 オーディオ供給係との受け渡し (段1 案B、doc/realtime-audio-design.md)。
+ * request は hart0 が書き hart1 が読み、acked はその逆。
+ * キャッシュ非コヒーレント (K210) の追い出し作法もここに閉じる */
+static volatile uint64_t audio_feed_request; /* 0 = 停止要求 */
+static volatile uint64_t audio_feed_acked;   /* 0 = 停止済み */
+static uint64_t audio_feed_gen;
+static arch_audio_step_fn audio_step_cb;
+
+static int hart1_audio_poll(void)
+{
+    uint64_t req = audio_feed_request;
+    if (req == 0) {
+        if (audio_feed_acked != 0) {
+            audio_feed_acked = 0;
+        }
+        return 0;
+    }
+    if (audio_feed_acked != req) {
+        audio_feed_acked = req;
+    }
+    if (audio_step_cb != 0) {
+        audio_step_cb();
+    }
+    return 1;
+}
+
+int arch_audio_worker_start(arch_audio_step_fn step_fn)
+{
+    smp_evict_cache();
+    if (!smp_hart1_alive || smp_hart1_fault != 0 || step_fn == 0) {
+        return 0;
+    }
+    audio_step_cb = step_fn;
+    audio_feed_gen++;
+    if (audio_feed_gen == 0) {
+        audio_feed_gen = 1;
+    }
+    audio_feed_request = audio_feed_gen;
+    smp_evict_cache();
+    return 1;
+}
+
+void arch_audio_worker_stop(void)
+{
+    uint64_t t0 = arch_time_raw();
+    audio_feed_request = 0;
+    smp_evict_cache();
+    while (audio_feed_acked != 0 && smp_hart1_fault == 0) {
+        if (arch_time_raw() - t0 > arch_time_freq() / 10) {
+            kputs("audio: hart1 feeder stop timeout\n");
+            break;
+        }
+        sched_poll();
+        smp_evict_cache();
+    }
+    smp_evict_cache();
+}
+
+int arch_audio_worker_faulted(void)
+{
+    return smp_hart1_fault != 0;
+}
+
+void arch_audio_worker_sync(void)
+{
+    smp_evict_cache();
+}
 
 /* キャッシュ追い出し用のダミー領域 (128KB)。K210 の
  * D キャッシュ (32KB と言われる) より大きく流し読み
@@ -67,7 +136,7 @@ void hart1_main(uint64_t hartid)
          * 要求フラグ・tail) を捨てて読み直させる。
          * K210 ではこれをしないと相手の更新が見えない */
         smp_evict_cache();
-        if (audio_hart1_feed_poll()) {
+        if (hart1_audio_poll()) {
             smp_heartbeat++;
             continue;
         }

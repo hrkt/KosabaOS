@@ -55,4 +55,14 @@ int board_start_hart1(void);
 void board_hart1_mark(uint64_t mark);
 uint64_t board_hart1_mark_read(void);
 
+/* 副コアへのオーディオ DMA 供給係の委譲 (arch SMP 境界)。
+ * 共通コード audio.c は hart1 の存在やキャッシュ追い出し作法を
+ * 知らず、この 4 本だけを使う。副コアを持たない・未稼働の
+ * アーキテクチャでは start が 0 を返して主コア駆動へフォールバックする */
+typedef void (*arch_audio_step_fn)(void);
+int  arch_audio_worker_start(arch_audio_step_fn step_fn);
+void arch_audio_worker_stop(void);
+int  arch_audio_worker_faulted(void);
+void arch_audio_worker_sync(void);
+
 #endif

@@ -56,20 +56,32 @@ uint64_t board_audio_now(void);
  * ここでカーネルログへ出す */
 void board_audio_close(void);
 
-/* いま audio が開いているか (共通コード trap.c が持つ
+/* いま audio が開いているか (共通コード audio.c が持つ
  * open 状態を読む口)。I2S の FIFO は 1ms 分も無いので、
  * 再生中に ms 単位で CPU を占有する仕事 (時計帯の LCD
  * 再描画、tick のコンソール印字) が入ると DAC が飢えて
  * 音が周期的に欠ける。そちら側が後回しにするために使う */
 int audio_is_open(void);
 
-/* hart1 供給係の入口 (段1 案B、doc/realtime-audio-design
- * .md)。smp.c の hart1_main が毎周呼ぶ: 供給の担当中なら
- * 1 回分の管理 (ブロック完了の後始末と次の装填) を行い
- * 1 を返し、担当でなければ何もせず 0 を返す。管理状態は
- * trap.c の static のまま、触るのはこの口だけに閉じる。
- * 音の実体の無いボード (virt、BOARD_FEATURE_AUDIO=0)
- * では常に 0 を返すスタブになる */
-int audio_hart1_feed_poll(void);
+struct arch_trap_frame;
+
+/* オーディオの強制後始末 (所有者が閉じずに終了したとき) */
+void audio_force_close_level(int level);
+
+/* 早いタイマ割り込み (100µs フィード刻み) からの供給コールバック */
+void audio_on_fast_timer(void);
+
+/* 次のタイマ割り込み時刻の計算 (100ms 本刻みと 100µs フィード刻みの早い方) */
+uint64_t audio_timer_deadline(uint64_t next_deadline);
+
+/* 待ちのポーリング (trap_poll_priority) から呼ぶ DMA 管理ステップ */
+void audio_poll_step(void);
+
+/* オーディオ関連システムコール (40〜42, 50, 53) の本体 */
+void audio_sys_open(struct arch_trap_frame *tf, int owner_level);
+int  audio_sys_write(struct arch_trap_frame *tf);
+int  audio_sys_close(struct arch_trap_frame *tf);
+void audio_sys_set_volume(struct arch_trap_frame *tf);
+void audio_sys_clock(struct arch_trap_frame *tf);
 
 #endif
