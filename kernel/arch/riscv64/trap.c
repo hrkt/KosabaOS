@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include "trap.h"
+#include "arch_trap.h"
 #include "uaccess.h"
 #include "uart.h"
 #include "klog.h"
@@ -200,7 +201,7 @@ uint64_t trap_uptime_ms(void)
  * 集計ではない)。区間の前後で読んで差を取り、かかった
  * サイクル数や命令数を測るのが使い方 (仕様は
  * doc/syscalls.md の 33 番)。種類が不正なら (uint64_t)-1 */
-static uint64_t trap_perf_read(uint64_t kind)
+uint64_t arch_perf_read(uint64_t kind)
 {
     uint64_t v;
 
@@ -212,6 +213,158 @@ static uint64_t trap_perf_read(uint64_t kind)
         return (uint64_t)-1;
     }
     return v;
+}
+
+uint64_t arch_time_raw(void)
+{
+    return r_time();
+}
+
+uint64_t arch_time_freq(void)
+{
+    return (uint64_t)TIMER_HZ;
+}
+
+void arch_timer_rearm(uint64_t deadline)
+{
+    sbi_set_timer(deadline);
+}
+
+/* --- arch_trap.h の riscv64 実装 ------------------------------------
+ * trap.S が退避したレジスタ一式 (struct arch_trap_frame) の並び:
+ *   ra, gp, tp, t0, t1, t2, s0, s1, a0..a7, s2..s11, t3..t6
+ * なので a0 が [8]、a1..a4 が [9..12]、a7 が [15]。 */
+
+#define FRAME_A0 8
+#define FRAME_A1 9
+#define FRAME_A2 10
+#define FRAME_A3 11
+#define FRAME_A4 12
+#define FRAME_A7 15
+
+extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
+
+static inline uint64_t r_sscratch(void)
+{
+    uint64_t x;
+    asm volatile("csrr %0, sscratch" : "=r"(x));
+    return x;
+}
+
+static inline void w_sscratch(uint64_t x)
+{
+    asm volatile("csrw sscratch, %0" : : "r"(x));
+}
+
+uint64_t arch_tf_syscall_num(const struct arch_trap_frame *tf)
+{
+    return tf->regs[FRAME_A7];
+}
+
+uint64_t arch_tf_arg(const struct arch_trap_frame *tf, int idx)
+{
+    return tf->regs[FRAME_A0 + idx];
+}
+
+void arch_tf_set_ret(struct arch_trap_frame *tf, uint64_t val)
+{
+    tf->regs[FRAME_A0] = val;
+}
+
+void arch_tf_advance_syscall(struct arch_trap_frame *tf)
+{
+    (void)tf;
+    w_sepc(r_sepc() + 4);
+}
+
+void arch_tf_setup_entry(struct arch_trap_frame *tf, uint64_t entry,
+                         uint64_t sp, uint64_t argc,
+                         uint64_t argv, uint64_t envp)
+{
+    int i;
+    for (i = 0; i < 32; i++) {
+        tf->regs[i] = 0;
+    }
+    tf->regs[FRAME_A0] = argc;
+    tf->regs[FRAME_A1] = argv;
+    tf->regs[FRAME_A2] = envp;
+    user_fp_init();
+    w_sepc(entry);
+    w_sscratch(sp);
+}
+
+void arch_user_ctx_save(struct arch_user_ctx *dst,
+                        const struct arch_trap_frame *tf)
+{
+    int i;
+    for (i = 0; i < 32; i++) {
+        dst->regs[i] = tf->regs[i];
+    }
+    dst->sepc = r_sepc();
+    dst->sp = r_sscratch();
+}
+
+void arch_user_ctx_save_syscall_retry(struct arch_user_ctx *dst,
+                                      const struct arch_trap_frame *tf)
+{
+    /* riscv64 の sepc は ecall 自身を指しているのでそのまま保存 */
+    arch_user_ctx_save(dst, tf);
+}
+
+void arch_user_ctx_save_syscall_next(struct arch_user_ctx *dst,
+                                     const struct arch_trap_frame *tf)
+{
+    arch_user_ctx_save(dst, tf);
+    dst->sepc += 4;
+}
+
+void arch_user_ctx_save_preempt(struct arch_user_ctx *dst,
+                                const struct arch_trap_frame *tf)
+{
+    /* riscv64 では割り込み・syscall 再実行とも sepc そのまま */
+    arch_user_ctx_save(dst, tf);
+}
+
+void arch_user_ctx_restore(struct arch_trap_frame *tf,
+                           const struct arch_user_ctx *src)
+{
+    int i;
+    for (i = 0; i < 32; i++) {
+        tf->regs[i] = src->regs[i];
+    }
+    w_sepc(src->sepc);
+    w_sscratch(src->sp);
+}
+
+void arch_user_ctx_set_ret(struct arch_user_ctx *ctx, uint64_t val)
+{
+    ctx->regs[FRAME_A0] = val;
+}
+
+void arch_user_ctx_finish_syscall(struct arch_user_ctx *ctx, uint64_t ret)
+{
+    ctx->regs[FRAME_A0] = ret;
+    ctx->sepc += 4;
+}
+
+void arch_user_ctx_init_entry(struct arch_user_ctx *ctx, uint64_t entry,
+                              uint64_t sp, uint64_t argc,
+                              uint64_t argv, uint64_t envp)
+{
+    int i;
+    for (i = 0; i < 32; i++) {
+        ctx->regs[i] = 0;
+    }
+    ctx->regs[FRAME_A0] = argc;
+    ctx->regs[FRAME_A1] = argv;
+    ctx->regs[FRAME_A2] = envp;
+    ctx->sepc = entry;
+    ctx->sp = sp;
+}
+
+void arch_user_exit_jump(void)
+{
+    user_exit_jump();
 }
 
 /* fd テーブル (下の方で定義) の初期化: 根の段の表を指させる */
@@ -236,20 +389,8 @@ void trap_init(void)
 }
 
 /* --- システムコール (ステップ 4) -------------------------------------
- * 仕様は doc/syscalls.md。frame は trap.S が退避したレジスタの
- * 配列で、並びは退避の順番: [8] = a0 (引数・戻り値)、[16] = a7
- * (番号)。戻り値を返したいときは frame[8] を書き換えると、
- * 復元されてユーザープログラムの a0 に入る。 */
-
-/* 退避順は ra, gp, tp, t0, t1, t2, s0, s1, a0, a1, ..., a7, s2, ...
- * なので a0 が 8 番目、a7 が 15 番目 */
-#define FRAME_A0 8
-#define FRAME_A7 15
-
-#define FRAME_A1 9
-#define FRAME_A2 10
-#define FRAME_A3 11  /* host_bridge (59) が a3 / a4 まで使う */
-#define FRAME_A4 12
+ * 仕様は doc/syscalls.md。トラップフレーム (struct arch_trap_frame) は
+ * arch_trap.h のアクセサ経由でのみ読み書きする。 */
 
 #define SYS_PUTC 1
 #define SYS_GETC 2
@@ -368,20 +509,6 @@ void trap_init(void)
 #define OPEN_EX_EXLOCK   (1 << 7)
 #define OPEN_EX_NONBLOCK (1 << 8)
 #define OPEN_EX_KNOWN    0x1FF
-
-extern void user_exit_jump(void);  /* user.S: カーネルの文脈へ戻る */
-
-static inline uint64_t r_sscratch(void)
-{
-    uint64_t x;
-    asm volatile("csrr %0, sscratch" : "=r"(x));
-    return x;
-}
-
-static inline void w_sscratch(uint64_t x)
-{
-    asm volatile("csrw sscratch, %0" : : "r"(x));
-}
 
 /* ユーザーメモリの読み書きは uaccess.h (arch/<arch>/uaccess.c) へ分離済み */
 
@@ -1150,9 +1277,7 @@ static void clear_fds(struct fd_entry *t)
  * それより先はプールの残量が実質の上限になる。 */
 
 static struct {
-    uint64_t frame[32];
-    uint64_t sepc;
-    uint64_t sp;
+    struct arch_user_ctx ctx;
     char cwd[PATH_MAX];  /* 親の cwd (子が chdir しても戻せるように) */
 } exec_stack[EXEC_MAX_DEPTH];
 
@@ -1173,9 +1298,8 @@ static void bridge_reset_owner(int runner);
 static void sig_inherit(int dst_level, int src_level);
 static void env_record_clear(int level);  /* 実体は環境の節 */
 
-static void resume_parent(uint64_t *frame, uint64_t result)
+static void resume_parent(struct arch_trap_frame *frame, uint64_t result)
 {
-    int i;
     gfx_fb_release_level(exec_depth);  /* 表示の持ち主なら返す (WM 段2) */
     sig_level_cleanup(exec_depth, 0);
     exec_charge_pop();  /* 子の CPU を精算してから段を戻す */
@@ -1188,12 +1312,8 @@ static void resume_parent(uint64_t *frame, uint64_t result)
     vm_pages_release(exec_depth);  /* 子のページをプールへ返す */
     env_record_clear(exec_depth);  /* 子の envp 台帳も消す */
     exec_depth--;
-    for (i = 0; i < 32; i++) {
-        frame[i] = exec_stack[exec_depth].frame[i];
-    }
-    frame[FRAME_A0] = result;
-    w_sepc(exec_stack[exec_depth].sepc + 4);
-    w_sscratch(exec_stack[exec_depth].sp);
+    arch_user_ctx_set_ret(&exec_stack[exec_depth].ctx, result);
+    arch_user_ctx_restore(frame, &exec_stack[exec_depth].ctx);
     vm_apply_pages(exec_depth);  /* 親の台帳をページ表へ戻す */
     proc_set_cwd(exec_stack[exec_depth].cwd);
     fd_table = fd_tables[exec_depth];  /* 親の fd テーブルに戻す */
@@ -1486,20 +1606,20 @@ static void parse_args_string(uint64_t a1, const char *name,
  * カーネル側の作業領域へ読み込む。argv_form = 1 なら
  * a1 は argv 配列、0 なら空白区切り文字列。envp は
  * env_scratch へ入る。成功 0、失敗 -1 (起動しない) */
-static int prepare_launch_args(uint64_t *frame, int argv_form,
+static int prepare_launch_args(struct arch_trap_frame *frame, int argv_form,
                                const char *name, char *argsbuf,
                                const char **tokens, int *argc_out)
 {
     if (argv_form) {
-        if (parse_argv_array(frame[FRAME_A1], name, tokens,
+        if (parse_argv_array(arch_tf_arg(frame, 1), name, tokens,
                              argc_out) != 0) {
             return -1;
         }
     } else {
-        parse_args_string(frame[FRAME_A1], name, argsbuf, tokens,
+        parse_args_string(arch_tf_arg(frame, 1), name, argsbuf, tokens,
                           argc_out);
     }
-    return parse_env_arg(frame[FRAME_A2]);
+    return parse_env_arg(arch_tf_arg(frame, 2));
 }
 
 
@@ -1525,7 +1645,7 @@ static int file_is_open(const struct vfs_vnode *target,
 /* exec (8) と exec_argv (26) の共通本体。argv_form = 1 なら
  * a1 は argv 配列、0 なら従来の空白区切り文字列。どちらも
  * a2 は envp 配列 (NULL = 起動時環境の引き継ぎ) */
-static int do_exec(uint64_t *frame, int argv_form)
+static int do_exec(struct arch_trap_frame *frame, int argv_form)
 {
     char name[PATH_MAX];
     char abs[PATH_MAX];
@@ -1537,8 +1657,8 @@ static int do_exec(uint64_t *frame, int argv_form)
     uint64_t entry;
     int i;
 
-    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+    if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0) {
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (exec_depth >= EXEC_MAX_DEPTH) {
@@ -1548,11 +1668,11 @@ static int do_exec(uint64_t *frame, int argv_form)
         kputs("exec: denied, depth limit: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (resolve_path(name, abs) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     /* 引数 (a1) と環境 (a2) を親のメモリから検証して読む。
@@ -1563,7 +1683,7 @@ static int do_exec(uint64_t *frame, int argv_form)
         kputs("exec: bad argv/env: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     /* 相手によらず vnode で引く。実行ビットはモードの実物
@@ -1571,21 +1691,21 @@ static int do_exec(uint64_t *frame, int argv_form)
      * 書き込み用に開かれているファイルは、書き戻しが
      * close まで済んでいないので実行しない (決め事4) */
     if (vfs_lookup_abs(abs, &vn) != 0 || vn.type != VFS_TYPE_REG) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (!(vn.mode & FS_MODE_X)) {
         kputs("exec: not executable: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (file_is_open(&vn, 1)) {
         kputs("exec: file open for writing: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     /* 子の段の台帳へ ELF を読み、スタックの初期分 (16KB) を
@@ -1601,16 +1721,12 @@ static int do_exec(uint64_t *frame, int argv_form)
         kputs(name);
         kputc('\n');
         vm_pages_release(exec_depth + 1);
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
 
-    /* 親の状態を退避スタックへ積む */
-    for (i = 0; i < 32; i++) {
-        exec_stack[exec_depth].frame[i] = frame[i];
-    }
-    exec_stack[exec_depth].sepc = r_sepc();
-    exec_stack[exec_depth].sp = r_sscratch();
+    /* 親の状態を退避スタックへ積む (復帰時は exec の次命令から再開) */
+    arch_user_ctx_save_syscall_next(&exec_stack[exec_depth].ctx, frame);
     /* cwd は子へ引き継ぐ (そのまま)。親の分は退避しておき、
      * 子が chdir しても resume_parent で戻す */
     {
@@ -1651,19 +1767,12 @@ static int do_exec(uint64_t *frame, int argv_form)
             return 1;  /* sepc は resume_parent が親側に設定済み */
         }
         /* レジスタは汚れたまま渡さないようゼロにしておく。
-         * 入口の約束どおり a0 = argc、a1 = argv、a2 = envp
-         * で渡す。envp の所在は台帳へ記録し、子が a2 = NULL
-         * で孫を起動したときの引き継ぎ元にする */
-        for (i = 0; i < 32; i++) {
-            frame[i] = 0;
-        }
-        frame[FRAME_A0] = (uint64_t)argc;
-        frame[FRAME_A1] = argv_va;
-        frame[FRAME_A2] = envp_va;
+         * 入口の約束どおり argc / argv / envp を渡し、
+         * FPU も使える状態で始める。envp の所在は台帳へ記録し、
+         * 子が a2 = NULL で孫を起動したときの引き継ぎ元にする */
+        arch_tf_setup_entry(frame, entry, sp, (uint64_t)argc,
+                            argv_va, envp_va);
         env_record_set(exec_depth, envp_va);
-        user_fp_init();  /* 子も FPU が使える状態で始める */
-        w_sepc(entry);
-        w_sscratch(sp);
     }
     /* 前面の窓のタイトルを実行したプログラム名へ
      * (画面表示 段B。do_exec は前面からしか呼ばれない。
@@ -1702,9 +1811,7 @@ static int do_exec(uint64_t *frame, int argv_form)
 #define JOB_LOCK_WAIT 6 /* flock のロック待ち (lock_wait の実体番号) */
 
 struct job_slot {
-    uint64_t frame[32];   /* 退避したレジスタ一式 */
-    uint64_t sepc;
-    uint64_t sp;          /* ユーザーの sp (sscratch の中身) */
+    struct arch_user_ctx ctx; /* 退避したレジスタ・PC・ユーザー sp */
     uint64_t status;      /* JOB_DONE のときの終了ステータス */
     int pid;              /* プロセス ID (上限で一周し、空きを再利用) */
     int ppid;             /* 起動した前面プログラムの PID */
@@ -1725,9 +1832,7 @@ static struct job_slot jobs[JOB_MAX];
  * 待っている状態で、wait_job のジョブが終わるまで前面は
  * 実行可能にならない */
 static struct {
-    uint64_t frame[32];
-    uint64_t sepc;
-    uint64_t sp;
+    struct arch_user_ctx ctx;
     char cwd[PATH_MAX];
     int valid;
     int blocked;
@@ -2017,7 +2122,7 @@ static void copy_str(char *dst, const char *src, int max);
 
 static void charge_runner(void)
 {
-    uint64_t now = r_time();
+    uint64_t now = arch_time_raw();
     if (!runner_charge_started) {
         runner_charge_started = 1;
         runner_charge_last = now;
@@ -2118,7 +2223,7 @@ static int tasks_append_runners(char *buf, int n, int max)
                      fg_getc_wait ? "input" : "running");
         n = buf_puts(buf, n, max, " cpu=");
         n = buf_put_dec(buf, n, max,
-                        fg_cpu[d] / (TIMER_HZ / 1000));
+                        fg_cpu[d] / (arch_time_freq() / 1000));
         n = buf_puts(buf, n, max, " ppid=");
         n = buf_put_dec(buf, n, max, (uint64_t)fg_ppid[d]);
         n = buf_put_ch(buf, n, max, '\n');
@@ -2140,7 +2245,7 @@ static int tasks_append_runners(char *buf, int n, int max)
                      j->state == JOB_PIPE_WAIT ? "pipe" :
                      j->state == JOB_LOCK_WAIT ? "lock" : "done");
         n = buf_puts(buf, n, max, " cpu=");
-        n = buf_put_dec(buf, n, max, j->cpu / (TIMER_HZ / 1000));
+        n = buf_put_dec(buf, n, max, j->cpu / (arch_time_freq() / 1000));
         n = buf_puts(buf, n, max, " ppid=");
         n = buf_put_dec(buf, n, max, (uint64_t)j->ppid);
         n = buf_puts(buf, n, max, " job=");
@@ -2182,45 +2287,55 @@ static void copy_str(char *dst, const char *src, int max)
     dst[i] = '\0';
 }
 
-/* 今の走者の文脈 (レジスタ・sepc・ユーザー sp・cwd) を
- * その走者の退避場所へ保存する。sepc は呼び出し側が決める
- * (通常の切り替えは今の値、syscall の再実行をしたい場所
- * では ecall の位置 = 今の値のまま) */
-static void save_runner(uint64_t *frame, uint64_t sepc)
+/* 今の走者の文脈 (レジスタ・PC・ユーザー sp・cwd) を
+ * その走者の退避場所へ保存する。mode:
+ *   0 = 割り込みで中断した現在位置そのまま (ラウンドロビン用)
+ *   1 = syscall 再実行位置 (ブロック待ち用)
+ *   2 = 割り込み・syscall 待ちのどちらでも続行できる位置 (先取り用) */
+static void save_runner_mode(struct arch_trap_frame *frame, int mode)
 {
-    int i;
+    struct arch_user_ctx *dst;
     if (cur_runner == 0) {
-        for (i = 0; i < 32; i++) {
-            fg_save.frame[i] = frame[i];
-        }
-        fg_save.sepc = sepc;
-        fg_save.sp = r_sscratch();
+        dst = &fg_save.ctx;
         copy_str(fg_save.cwd, proc_cwd(), PATH_MAX);
         fg_save.valid = 1;
     } else {
         struct job_slot *j = &jobs[cur_runner - 1];
-        for (i = 0; i < 32; i++) {
-            j->frame[i] = frame[i];
-        }
-        j->sepc = sepc;
-        j->sp = r_sscratch();
+        dst = &j->ctx;
         copy_str(j->cwd, proc_cwd(), PATH_MAX);
     }
+    if (mode == 0) {
+        arch_user_ctx_save(dst, frame);
+    } else if (mode == 1) {
+        arch_user_ctx_save_syscall_retry(dst, frame);
+    } else {
+        arch_user_ctx_save_preempt(dst, frame);
+    }
+}
+
+static void save_runner_interrupt(struct arch_trap_frame *frame)
+{
+    save_runner_mode(frame, 0);
+}
+
+static void save_runner_syscall_retry(struct arch_trap_frame *frame)
+{
+    save_runner_mode(frame, 1);
+}
+
+static void save_runner_preempt(struct arch_trap_frame *frame)
+{
+    save_runner_mode(frame, 2);
 }
 
 /* 走者 runner の退避済み文脈を今のトラップの frame へ戻し、
  * ページ台帳・fd テーブル・cwd をその走者のものに切り替える。
- * この後のトラップ復帰 (sret) で、その走者の続きが走る */
-static void restore_runner(uint64_t *frame, int runner)
+ * この後のトラップ復帰で、その走者の続きが走る */
+static void restore_runner(struct arch_trap_frame *frame, int runner)
 {
-    int i;
     charge_runner();  /* 切り替わる前に今の走者へ精算する */
     if (runner == 0) {
-        for (i = 0; i < 32; i++) {
-            frame[i] = fg_save.frame[i];
-        }
-        w_sepc(fg_save.sepc);
-        w_sscratch(fg_save.sp);
+        arch_user_ctx_restore(frame, &fg_save.ctx);
         proc_set_cwd(fg_save.cwd);
         fg_save.valid = 0;
         fd_table = fd_tables[exec_depth];  /* 前面の今の段の表 */
@@ -2231,11 +2346,7 @@ static void restore_runner(uint64_t *frame, int runner)
         if (j->state == JOB_SLEEPING) {
             j->state = JOB_RUNNING;  /* 寝ていたジョブの再開 */
         }
-        for (i = 0; i < 32; i++) {
-            frame[i] = j->frame[i];
-        }
-        w_sepc(j->sepc);
-        w_sscratch(j->sp);
+        arch_user_ctx_restore(frame, &j->ctx);
         proc_set_cwd(j->cwd);
         fd_table = fd_tables[level];
         vm_apply_pages(level);
@@ -2253,10 +2364,10 @@ static int runner_runnable(int r)
             return 0;
         }
         /* 寝ている前面は、起床時刻を過ぎたら実行可能に戻る */
-        return !fg_save.sleeping || r_time() >= fg_save.sleep_until;
+        return !fg_save.sleeping || arch_time_raw() >= fg_save.sleep_until;
     }
     if (jobs[r - 1].state == JOB_SLEEPING) {
-        return r_time() >= jobs[r - 1].sleep_until;
+        return arch_time_raw() >= jobs[r - 1].sleep_until;
     }
     return jobs[r - 1].state == JOB_RUNNING;
 }
@@ -2377,7 +2488,7 @@ int trap_saver_env(void)
 /* タイマ割り込みからのラウンドロビン (trap_handler が
  * ユーザーモードからの割り込みで呼ぶ)。ジョブが 1 つも
  * 無ければ従来の挙動と完全に同じ (何もしない) */
-static void job_round_robin(uint64_t *frame)
+static void job_round_robin(struct arch_trap_frame *frame)
 {
     int next;
     if (!jobs_any_active()) {
@@ -2385,7 +2496,7 @@ static void job_round_robin(uint64_t *frame)
     }
     next = pick_next_runner();
     if (next != cur_runner) {
-        save_runner(frame, r_sepc());
+        save_runner_interrupt(frame);
         restore_runner(frame, next);
     }
 }
@@ -2412,7 +2523,7 @@ static void lkput_sdec(uint64_t v)
  * 残す。戻り値: 1 = frame に次の走者の文脈が入っている
  * (呼び出し側はそのままトラップから戻る)、0 = frame は
  * 呼び出し側のまま (他ジョブの後始末だけした) */
-static int terminate_job(uint64_t *frame, int jobno,
+static int terminate_job(struct arch_trap_frame *frame, int jobno,
                          uint64_t status)
 {
     struct job_slot *j = &jobs[jobno - 1];
@@ -2436,8 +2547,7 @@ static int terminate_job(uint64_t *frame, int jobno,
 
     if (fg_save.blocked && fg_save.wait_job == jobno) {
         j->state = JOB_FREE;
-        fg_save.frame[FRAME_A0] = status;
-        fg_save.sepc += 4;  /* job_wait の ecall を抜ける */
+        arch_user_ctx_finish_syscall(&fg_save.ctx, status);
         fg_save.blocked = 0;
         fg_save.wait_job = 0;
         console_owner = 0;
@@ -2445,7 +2555,7 @@ static int terminate_job(uint64_t *frame, int jobno,
         gfx_set_focus(0);         /* フォーカスは前面へ戻る */
         if (cur_runner != 0) {
             if (cur_runner != jobno) {
-                save_runner(frame, r_sepc());
+                save_runner_preempt(frame);
             }
             restore_runner(frame, 0);
             return 1;
@@ -2471,7 +2581,7 @@ static int terminate_job(uint64_t *frame, int jobno,
 }
 
 /* 今走っているジョブを終わらせる (exit / フォルト共通) */
-static void job_finish(uint64_t *frame, uint64_t status)
+static void job_finish(struct arch_trap_frame *frame, uint64_t status)
 {
     terminate_job(frame, cur_runner, status);
 }
@@ -2555,7 +2665,7 @@ static int file_is_open(const struct vfs_vnode *target,
  * 形が変わり、a2 は envp) で、違うのは親を凍らせるのでは
  * なく、文脈を用意して RUNNING にするだけなこと。
  * 実際の開始は次の切り替えのタイミング */
-static void do_job_run(uint64_t *frame, int argv_form)
+static void do_job_run(struct arch_trap_frame *frame, int argv_form)
 {
     char name[PATH_MAX];
     char abs[PATH_MAX];
@@ -2565,9 +2675,9 @@ static void do_job_run(uint64_t *frame, int argv_form)
     struct vfs_vnode vn;
     int i, slot = -1;
 
-    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+    if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
         resolve_path(name, abs) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return;
     }
     /* 引数 (a1) と環境 (a2) の検証は do_exec と同じ */
@@ -2576,12 +2686,12 @@ static void do_job_run(uint64_t *frame, int argv_form)
         kputs("job: bad argv/env: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return;
     }
     if (vfs_lookup_abs(abs, &vn) != 0 || vn.type != VFS_TYPE_REG ||
         !(vn.mode & FS_MODE_X) || file_is_open(&vn, 1)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return;
     }
     for (i = 0; i < JOB_MAX; i++) {
@@ -2594,7 +2704,7 @@ static void do_job_run(uint64_t *frame, int argv_form)
         kputs("job: table full: ");
         kputs(name);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return;
     }
     {
@@ -2610,7 +2720,7 @@ static void do_job_run(uint64_t *frame, int argv_form)
             kputs(name);
             kputc('\n');
             vm_pages_release(level);
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return;
         }
         sp = user_stack_setup_argv_env(up, argc, tokens,
@@ -2619,21 +2729,15 @@ static void do_job_run(uint64_t *frame, int argv_form)
                                        &argv_va, &envp_va);
         if (sp == 0) {
             vm_pages_release(level);
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return;
         }
         clear_fds(fd_tables[level]);  /* ジョブの表を初期化し、 */
         fd_inherit_std(fd_tables[level], fd_table);
         /* 標準 fd (0/1/2) は前面の今の段から引き継ぐ */
-        for (i = 0; i < 32; i++) {
-            j->frame[i] = 0;
-        }
-        j->frame[FRAME_A0] = (uint64_t)argc;
-        j->frame[FRAME_A1] = argv_va;
-        j->frame[FRAME_A2] = envp_va;
+        arch_user_ctx_init_entry(&j->ctx, entry, sp, (uint64_t)argc,
+                                 argv_va, envp_va);
         env_record_set(level, envp_va);  /* envp 所在の台帳 */
-        j->sepc = entry;
-        j->sp = sp;
         j->status = 0;
         j->pid = pid_alloc();
         j->ppid = fg_pid[exec_depth];  /* 起動元は前面の最深の段 */
@@ -2647,7 +2751,7 @@ static void do_job_run(uint64_t *frame, int argv_form)
         sig_inherit(level, cur_level());
         j->state = JOB_RUNNING;
         gfx_window_open(slot + 1, j->name);  /* ジョブの窓 (段B) */
-        frame[FRAME_A0] = (uint64_t)(slot + 1);
+        arch_tf_set_ret(frame, (uint64_t)(slot + 1));
     }
 }
 
@@ -2684,7 +2788,7 @@ static int job_line(char *buf, int max, int n, int idx)
     return n;
 }
 
-static void do_job_list(uint64_t *frame)
+static void do_job_list(struct arch_trap_frame *frame)
 {
     char kbuf[256];
     int n = 0;
@@ -2694,11 +2798,11 @@ static void do_job_list(uint64_t *frame)
             n = job_line(kbuf, (int)sizeof(kbuf), n, i);
         }
     }
-    if (uaccess_copy_to_user(frame[FRAME_A0],
+    if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                      (const unsigned char *)kbuf, (uint64_t)n) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
     } else {
-        frame[FRAME_A0] = (uint64_t)n;
+        arch_tf_set_ret(frame, (uint64_t)n);
     }
 }
 
@@ -2707,22 +2811,22 @@ static void do_job_list(uint64_t *frame)
  * 持ち主にして、前面は待ちに入る (戻り値 1 = frame に
  * 対象ジョブの文脈を入れて切り替え済み)。完了は
  * job_finish が待ち前面の保存済み frame へ書き込む */
-static int do_job_wait(uint64_t *frame)
+static int do_job_wait(struct arch_trap_frame *frame)
 {
-    uint64_t num = frame[FRAME_A0];
+    uint64_t num = arch_tf_arg(frame, 0);
     struct job_slot *j;
 
     if (num < 1 || num > JOB_MAX) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     j = &jobs[num - 1];
     if (j->state == JOB_FREE) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (j->state == JOB_DONE) {
-        frame[FRAME_A0] = j->status;
+        arch_tf_set_ret(frame, j->status);
         j->state = JOB_FREE;  /* 回収 */
         gfx_window_close((int)num);  /* 窓も消す (段B) */
         return 0;
@@ -2744,7 +2848,7 @@ static int do_job_wait(uint64_t *frame)
         j->lock_wait = -1;
         j->state = JOB_RUNNING;
     }
-    save_runner(frame, r_sepc());  /* ecall の位置で退避 */
+    save_runner_syscall_retry(frame);  /* ecall の位置で退避 */
     fg_save.blocked = 1;
     fg_save.wait_job = (int)num;
     restore_runner(frame, (int)num);
@@ -2758,7 +2862,7 @@ static int do_job_wait(uint64_t *frame)
  * 既定と SIGKILL は対象を終了させる。
  * 戻り値: 1 = frame に次の走者の文脈が入っている、
  * 0 = frame は呼び出し側のまま */
-static int send_signal(uint64_t *frame, int runner, int sig)
+static int send_signal(struct arch_trap_frame *frame, int runner, int sig)
 {
     int level = level_of_runner(runner);
     int idx = sig_index(sig);
@@ -2807,13 +2911,13 @@ static int send_signal(uint64_t *frame, int runner, int sig)
         gfx_fb_release_level(0);
         jobs_kill_all();
         clear_fds(fd_table);
-        user_exit_jump();
+        arch_user_exit_jump();
         return 1;
     }
     if (cur_runner != 0) {
         /* 前面の子が凍結したままジョブが走っている間。
          * 今のジョブを退避し、前面へ戻してから親へ返す */
-        save_runner(frame, r_sepc());
+        save_runner_preempt(frame);
         restore_runner(frame, 0);
     }
     /* sleep / getc 待ちの途中で止めた子の待ち印を消す。
@@ -2835,7 +2939,7 @@ static int send_signal(uint64_t *frame, int runner, int sig)
  * 遅れない。Ctrl-C の時点でキューにあった未読文字は
  * 破棄する。戻り値: 1 = frame に次の走者の文脈が
  * 入っている、0 = そのまま続けてよい */
-static int signal_poll_input(uint64_t *frame)
+static int signal_poll_input(struct arch_trap_frame *frame)
 {
     int target, level;
     input_poll();
@@ -2867,18 +2971,18 @@ static int signal_poll_input(uint64_t *frame)
  * SIGKILL は回収だけし、SIGINT / SIGTERM は -1。
  * 戻り値: 1 = frame に次の走者の文脈が入っている、
  * 0 = frame は呼び出し側のまま (a0 は設定済み) */
-static int kill_job(uint64_t *frame, int num, int sig)
+static int kill_job(struct arch_trap_frame *frame, int num, int sig)
 {
     struct job_slot *j = &jobs[num - 1];
     int level;
 
     if (j->state == JOB_FREE) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (j->state == JOB_DONE) {
         if (sig != SIG_KILL) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return 0;
         }
         j->state = JOB_FREE;  /* 回収だけ */
@@ -2887,12 +2991,12 @@ static int kill_job(uint64_t *frame, int num, int sig)
         sig_level_cleanup(JOB_LEVEL_BASE + (num - 1), num);
         gfx_fb_release_level(JOB_LEVEL_BASE + (num - 1));
         gfx_window_close(num);
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         return 0;
     }
     if (sig != SIG_KILL) {
         if (!send_signal(frame, num, sig)) {
-            frame[FRAME_A0] = 0;
+            arch_tf_set_ret(frame, 0);
             return 0;
         }
         return 1;
@@ -2920,7 +3024,7 @@ static int kill_job(uint64_t *frame, int num, int sig)
     lkputs("job: killed ");
     lkputs(j->name);
     lkputc('\n');
-    frame[FRAME_A0] = 0;
+    arch_tf_set_ret(frame, 0);
     return 0;
 }
 
@@ -2929,17 +3033,17 @@ static int kill_job(uint64_t *frame, int num, int sig)
  * PID で送る kill (84) が本命で、こちらは互換として
  * 残す (Nish の nikill %N と既存プログラム用)。
  * 呼べるのは前面プログラムだけ (dispatch 側で制限) */
-static void do_job_kill(uint64_t *frame)
+static void do_job_kill(struct arch_trap_frame *frame)
 {
-    uint64_t num = frame[FRAME_A0];
-    uint64_t sig = frame[FRAME_A1];
+    uint64_t num = arch_tf_arg(frame, 0);
+    uint64_t sig = arch_tf_arg(frame, 1);
 
     if (sig == 0) {
         sig = SIG_KILL;
     }
     if (num < 1 || num > JOB_MAX ||
         (sig != SIG_INT && sig != SIG_KILL && sig != SIG_TERM)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return;
     }
     kill_job(frame, (int)num, (int)sig);
@@ -2955,22 +3059,22 @@ static void do_job_kill(uint64_t *frame)
  * 自分自身への送信もできる (raise 相当)。
  * 戻り値: 1 = frame に次の走者の文脈が入っている、
  * 0 = frame は呼び出し側のまま (a0 は設定済み) */
-static int do_kill_pid(uint64_t *frame)
+static int do_kill_pid(struct arch_trap_frame *frame)
 {
-    int pid = (int)frame[FRAME_A0];
-    int sig = (int)frame[FRAME_A1];
+    int pid = (int)arch_tf_arg(frame, 0);
+    int sig = (int)arch_tf_arg(frame, 1);
     int i, d;
 
     if (pid <= 0 ||
         (sig != 0 && sig != SIG_INT && sig != SIG_KILL &&
          sig != SIG_TERM)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     for (i = 0; i < JOB_MAX; i++) {
         if (jobs[i].state != JOB_FREE && jobs[i].pid == pid) {
             if (sig == 0) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 return 0;
             }
             return kill_job(frame, i + 1, sig);
@@ -2979,22 +3083,22 @@ static int do_kill_pid(uint64_t *frame)
     for (d = 0; d <= exec_depth; d++) {
         if (fg_pid[d] == pid) {
             if (sig == 0) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 return 0;
             }
             if (d < exec_depth) {
                 /* 凍結中の祖先は対象にできない */
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 return 0;
             }
             if (!send_signal(frame, 0, sig)) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 return 0;
             }
             return 1;
         }
     }
-    frame[FRAME_A0] = (uint64_t)-1;
+    arch_tf_set_ret(frame, (uint64_t)-1);
     return 0;
 }
 
@@ -3081,7 +3185,7 @@ static int audio_vol_shift = 1;  /* 音量シフト (syscall 50、既定は半�
  * は必ずメモリにある */
 #define AUDIO_RING_BYTES 65536u  /* 2 の冪。8192 フレーム = 約 186ms 分 */
 #define AUDIO_RING_MASK  (AUDIO_RING_BYTES - 1)
-#define AUDIO_FEED_TICKS (TIMER_HZ / 10000)  /* フィード間隔 100µs */
+#define AUDIO_FEED_TICKS (arch_time_freq() / 10000)  /* フィード間隔 100µs */
 
 static unsigned char audio_ring[AUDIO_RING_BYTES]
     __attribute__((aligned(8)));
@@ -3182,7 +3286,7 @@ static void dma_arm_set_due(uint64_t frames)
     }
     /* マネージャの時計は board_audio_now (hart1 の S からも
      * 読める口。csrr time は使わない、audio.h 参照) */
-    dma_block_due = board_audio_now() + frames * TIMER_HZ / rate;
+    dma_block_due = board_audio_now() + frames * arch_time_freq() / rate;
 }
 
 /* ブロックの完了を観測した時に遅れを帳簿へ入れる */
@@ -3193,7 +3297,7 @@ static void dma_note_late(void)
     if (dma_block_due == 0 || now <= dma_block_due) {
         return;
     }
-    late_us = (now - dma_block_due) * 1000000 / TIMER_HZ;
+    late_us = (now - dma_block_due) * 1000000 / arch_time_freq();
     if (late_us <= AUDIO_LATE_FIFO_US) {
         return;
     }
@@ -3215,7 +3319,7 @@ static uint64_t ring_used(void)
  * 両方が要る */
 static uint64_t timer_arm_value(void)
 {
-    uint64_t feed = r_time() + AUDIO_FEED_TICKS;
+    uint64_t feed = arch_time_raw() + AUDIO_FEED_TICKS;
     /* hart1 供給係の担当中は、供給のための 100µs 刻みは
      * 要らない (hart0 は本刻みだけでよい) */
     if (audio_open_flag && !audio_feed_hart1 && feed < next_deadline) {
@@ -3276,7 +3380,7 @@ static void audio_dma_step(void)
         if (audio_step_last != 0 &&
             (dma_block_active || ring_used() >= 8)) {
             uint64_t gap_us =
-                (now - audio_step_last) * 1000000 / TIMER_HZ;
+                (now - audio_step_last) * 1000000 / arch_time_freq();
             if (gap_us > audio_step_gap_max_us) {
                 audio_step_gap_max_us = gap_us;
             }
@@ -3406,11 +3510,11 @@ int audio_hart1_feed_poll(void)
  * メモリに出ていて、自分のキャッシュは捨ててある */
 static void audio_feed_stop_hart1(void)
 {
-    uint64_t t0 = r_time();
+    uint64_t t0 = arch_time_raw();
     audio_feed_request = 0;
     smp_evict_cache();
     while (audio_feed_acked != 0 && smp_hart1_fault == 0) {
-        if (r_time() - t0 > (uint64_t)TIMER_HZ / 10) {
+        if (arch_time_raw() - t0 > (uint64_t)arch_time_freq() / 10) {
             kputs("audio: hart1 feeder stop timeout\n");
             break;
         }
@@ -3783,9 +3887,9 @@ static int iov_read_entry(uint64_t iov_va, int idx,
  * 転送してしまう形を避けるためで、その代わり終端より
  * 先の不正なバッファでも -1 になる (割り切りは
  * doc/syscalls.md に明記) */
-static int iov_validate(uint64_t *frame, uint64_t *total_out)
+static int iov_validate(struct arch_trap_frame *frame, uint64_t *total_out)
 {
-    int64_t cnt = (int64_t)frame[FRAME_A2];
+    int64_t cnt = (int64_t)arch_tf_arg(frame, 2);
     uint64_t total = 0;
     int i;
     if (cnt < 0 || cnt > IOV_MAX_KERNEL) {
@@ -3795,13 +3899,13 @@ static int iov_validate(uint64_t *frame, uint64_t *total_out)
         *total_out = 0;  /* 配列は見ない (NULL でもよい) */
         return 0;
     }
-    if (!uaccess_range_ok(frame[FRAME_A1],
+    if (!uaccess_range_ok(arch_tf_arg(frame, 1),
                        (uint64_t)cnt * IOV_ENTRY_SIZE)) {
         return -1;
     }
     for (i = 0; i < (int)cnt; i++) {
         uint64_t base, len;
-        if (iov_read_entry(frame[FRAME_A1], i, &base, &len) != 0) {
+        if (iov_read_entry(arch_tf_arg(frame, 1), i, &base, &len) != 0) {
             return -1;
         }
         if (len == 0) {
@@ -3833,10 +3937,10 @@ struct iov_iter {
     int loaded;     /* base / len が有効か */
 };
 
-static void iov_iter_init(struct iov_iter *it, uint64_t *frame)
+static void iov_iter_init(struct iov_iter *it, struct arch_trap_frame *frame)
 {
-    it->iov_va = frame[FRAME_A1];
-    it->cnt = (int)frame[FRAME_A2];
+    it->iov_va = arch_tf_arg(frame, 1);
+    it->cnt = (int)arch_tf_arg(frame, 2);
     it->idx = 0;
     it->off = 0;
     it->base = 0;
@@ -3921,7 +4025,7 @@ static int iov_gather(struct iov_iter *it,
  * その場で trap_poll_priority と sched_poll を回しながら
  * 条件を見直す (寝ている相手の起床もここで拾う)。 */
 
-static int pipe_wait_block(uint64_t *frame, int idx, int is_write)
+static int pipe_wait_block(struct arch_trap_frame *frame, int idx, int is_write)
 {
     int next;
     charge_runner();  /* 待ちに入る前に走っていた分を精算 */
@@ -3947,7 +4051,7 @@ static int pipe_wait_block(uint64_t *frame, int idx, int is_write)
         }
         return 0;
     }
-    save_runner(frame, r_sepc());  /* ecall の位置で退避 */
+    save_runner_syscall_retry(frame);  /* ecall の位置で退避 */
     restore_runner(frame, next);
     return 1;
 }
@@ -3955,22 +4059,22 @@ static int pipe_wait_block(uint64_t *frame, int idx, int is_write)
 /* パイプから読む。is_getc = 1 は getc (1 バイト、EOF は -1)、
  * 0 は read (a1 = バッファ、a2 = 最大バイト数、EOF は 0)。
  * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
-static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
+static int do_pipe_read(struct arch_trap_frame *frame, struct fd_entry *e,
                         int is_getc)
 {
-    uint64_t max = is_getc ? 1 : frame[FRAME_A2];
+    uint64_t max = is_getc ? 1 : arch_tf_arg(frame, 2);
     if (e->ofd->access != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;  /* 書き端からは読めない */
+        arch_tf_set_ret(frame, (uint64_t)-1);  /* 書き端からは読めない */
         return 0;
     }
     if (max == 0) {
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         return 0;
     }
     /* バッファの範囲は待つ前に確かめる (データを消費して
      * から失敗しない) */
-    if (!is_getc && !uaccess_range_ok(frame[FRAME_A1], max)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+    if (!is_getc && !uaccess_range_ok(arch_tf_arg(frame, 1), max)) {
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     for (;;) {
@@ -3988,9 +4092,9 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
                     seg = room;
                 }
                 if (!is_getc &&
-                    uaccess_copy_to_user(frame[FRAME_A1] + done,
+                    uaccess_copy_to_user(arch_tf_arg(frame, 1) + done,
                                  ring + pp->head, seg) != 0) {
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                     return 0;
                 }
                 pp->head = (pp->head + (int)seg) % PIPE_CAPACITY;
@@ -3998,11 +4102,11 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
                 done += seg;
             }
             pipe_wake(e->ofd->pipe, 1);  /* 空きができたので書き手を起こす */
-            frame[FRAME_A0] = is_getc ? (uint64_t)first : n;
+            arch_tf_set_ret(frame, is_getc ? (uint64_t)first : n);
             return 0;
         }
         if (pp->writers == 0) {
-            frame[FRAME_A0] = is_getc ? (uint64_t)-1 : 0;  /* EOF */
+            arch_tf_set_ret(frame, is_getc ? (uint64_t)-1 : 0);  /* EOF */
             return 0;
         }
         if (pipe_wait_block(frame, e->ofd->pipe, 0)) {
@@ -4012,7 +4116,7 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
             return 1;
         }
         if (sig_take_pending_cur()) {
-            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
             return 0;
         }
         trap_poll_priority();
@@ -4024,21 +4128,21 @@ static int do_pipe_read(uint64_t *frame, struct fd_entry *e,
  * 0 で、読み手が居なければ捨てる)、0 は write (a1 = バッファ、
  * a2 = バイト数、部分書き込み可、読み手不在は -1)。
  * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
-static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
+static int do_pipe_write(struct arch_trap_frame *frame, struct fd_entry *e,
                          int is_putc)
 {
-    uint64_t len = is_putc ? 1 : frame[FRAME_A2];
+    uint64_t len = is_putc ? 1 : arch_tf_arg(frame, 2);
     if (e->ofd->access != 1) {
-        frame[FRAME_A0] = is_putc ? 0 : (uint64_t)-1;
+        arch_tf_set_ret(frame, is_putc ? 0 : (uint64_t)-1);
         return 0;
     }
     if (len == 0) {
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         return 0;
     }
     /* fd の向きと範囲を先に確かめ、その後に読み手不在を見る */
-    if (!is_putc && !uaccess_range_ok(frame[FRAME_A1], len)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+    if (!is_putc && !uaccess_range_ok(arch_tf_arg(frame, 1), len)) {
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     for (;;) {
@@ -4046,7 +4150,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
         unsigned char *ring = (unsigned char *)pp->page;
         int space;
         if (pp->readers == 0) {
-            frame[FRAME_A0] = is_putc ? 0 : (uint64_t)-1;
+            arch_tf_set_ret(frame, is_putc ? 0 : (uint64_t)-1);
             return 0;
         }
         space = PIPE_CAPACITY - pp->count;
@@ -4061,11 +4165,11 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
                     seg = room;
                 }
                 if (is_putc) {
-                    ring[pp->tail] = (unsigned char)frame[FRAME_A0];
+                    ring[pp->tail] = (unsigned char)arch_tf_arg(frame, 0);
                 } else if (uaccess_copy_from_user(ring + pp->tail,
-                                          frame[FRAME_A1] + done,
+                                          arch_tf_arg(frame, 1) + done,
                                           seg) != 0) {
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                     return 0;
                 }
                 pp->tail = (pp->tail + (int)seg) % PIPE_CAPACITY;
@@ -4073,7 +4177,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
                 done += seg;
             }
             pipe_wake(e->ofd->pipe, 0);  /* データが入ったので読み手を起こす */
-            frame[FRAME_A0] = is_putc ? 0 : n;
+            arch_tf_set_ret(frame, is_putc ? 0 : n);
             return 0;
         }
         if (pipe_wait_block(frame, e->ofd->pipe, 1)) {
@@ -4083,7 +4187,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
             return 1;
         }
         if (sig_take_pending_cur()) {
-            frame[FRAME_A0] = is_putc ? 0 : (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, is_putc ? 0 : (uint64_t)SIG_EINTR);
             return 0;
         }
         trap_poll_priority();
@@ -4097,7 +4201,7 @@ static int do_pipe_write(uint64_t *frame, struct fd_entry *e,
  * 待たない (read と同じ)。空なら転送を始める前に
  * 待ち、再開時は syscall ごとやり直す。
  * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
-static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
+static int do_pipe_readv(struct arch_trap_frame *frame, struct fd_entry *e,
                          uint64_t total)
 {
     for (;;) {
@@ -4118,8 +4222,8 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
                 if (iov_scatter(&it, ring + pp->head, seg) != 0) {
                     /* 検証済みなので通常来ない。来たら
                      * 進んだ分があればそれを返す */
-                    frame[FRAME_A0] = done > 0 ? done
-                                               : (uint64_t)-1;
+                    arch_tf_set_ret(frame, done > 0 ? done
+                                               : (uint64_t)-1);
                     if (done > 0) {
                         pipe_wake(e->ofd->pipe, 1);
                     }
@@ -4130,11 +4234,11 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
                 done += seg;
             }
             pipe_wake(e->ofd->pipe, 1);  /* 空きができたので書き手を起こす */
-            frame[FRAME_A0] = n;
+            arch_tf_set_ret(frame, n);
             return 0;
         }
         if (pp->writers == 0) {
-            frame[FRAME_A0] = 0;  /* EOF */
+            arch_tf_set_ret(frame, 0);  /* EOF */
             return 0;
         }
         if (pipe_wait_block(frame, e->ofd->pipe, 0)) {
@@ -4144,7 +4248,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
             return 1;
         }
         if (sig_take_pending_cur()) {
-            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
             return 0;
         }
         trap_poll_priority();
@@ -4164,7 +4268,7 @@ static int do_pipe_readv(uint64_t *frame, struct fd_entry *e,
  * 場合は原子性を約束せず、空きに入る分だけ書いて
  * その数を返す (write と同じ部分書き込み)。
  * 戻り値: 1 = 走者を切り替えた、0 = 完了 (a0 に結果) */
-static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
+static int do_pipe_writev(struct arch_trap_frame *frame, struct fd_entry *e,
                           uint64_t total)
 {
     for (;;) {
@@ -4173,7 +4277,7 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
         int space;
         uint64_t need;
         if (pp->readers == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return 0;
         }
         space = PIPE_CAPACITY - pp->count;
@@ -4196,8 +4300,8 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
                     /* 検証済みなので通常来ない。集めた分は
                      * まだ数に入れていないので、進んだ分
                      * だけを確定して返す */
-                    frame[FRAME_A0] = done > 0 ? done
-                                               : (uint64_t)-1;
+                    arch_tf_set_ret(frame, done > 0 ? done
+                                               : (uint64_t)-1);
                     if (done > 0) {
                         pipe_wake(e->ofd->pipe, 0);
                     }
@@ -4208,7 +4312,7 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
                 done += seg;
             }
             pipe_wake(e->ofd->pipe, 0);  /* データが入ったので読み手を起こす */
-            frame[FRAME_A0] = n;
+            arch_tf_set_ret(frame, n);
             return 0;
         }
         if (pipe_wait_block(frame, e->ofd->pipe, 1)) {
@@ -4218,7 +4322,7 @@ static int do_pipe_writev(uint64_t *frame, struct fd_entry *e,
             return 1;
         }
         if (sig_take_pending_cur()) {
-            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
             return 0;
         }
         trap_poll_priority();
@@ -4438,7 +4542,7 @@ static int lock_deadlocked(struct ofd *o, int want)
 /* ロック待ちに入る (pipe_wait_block と同じ約束:
  * 1 = 走者を切り替えた、0 = 誰も走れないので
  * 呼び出し側のポーリングへ) */
-static int lock_wait_block(uint64_t *frame, int ent_index)
+static int lock_wait_block(struct arch_trap_frame *frame, int ent_index)
 {
     int next;
     charge_runner();  /* 待ちに入る前に走っていた分を精算 */
@@ -4460,7 +4564,7 @@ static int lock_wait_block(uint64_t *frame, int ent_index)
         }
         return 0;
     }
-    save_runner(frame, r_sepc());  /* ecall の位置で退避 */
+    save_runner_syscall_retry(frame);  /* ecall の位置で退避 */
     restore_runner(frame, next);
     return 1;
 }
@@ -4470,7 +4574,7 @@ static int lock_wait_block(uint64_t *frame, int ent_index)
  * (syscall やり直しで再開)、0 = 完了で *result に
  * 0 か負の errno。変換に失敗・待ちの間、変換前の
  * 保持は保たれる */
-static int lock_acquire(uint64_t *frame, struct ofd *o,
+static int lock_acquire(struct arch_trap_frame *frame, struct ofd *o,
                         int want, int nonblock, long *result)
 {
     for (;;) {
@@ -4507,27 +4611,27 @@ static int lock_acquire(uint64_t *frame, struct ofd *o,
 /* flock (87) 本体。a1 は LOCK_SH 1 / LOCK_EX 2 /
  * LOCK_NB 4 / LOCK_UN 8 の組み合わせ (BSD の値)。
  * 戻り値: 1 = 走者を切り替えた、0 = 完了 */
-static int do_flock(uint64_t *frame)
+static int do_flock(struct arch_trap_frame *frame)
 {
-    uint64_t fd = frame[FRAME_A0];
-    int op = (int)frame[FRAME_A1];
+    uint64_t fd = arch_tf_arg(frame, 0);
+    int op = (int)arch_tf_arg(frame, 1);
     int kinds = op & (1 | 2 | 8);
     struct ofd *o;
     long result;
     if (fd >= MAX_FD || !fd_table[fd].used) {
-        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        arch_tf_set_ret(frame, (uint64_t)-K_EBADF);
         return 0;
     }
     o = fd_table[fd].ofd;
     if (o->kind != FD_KIND_FILE ||
         (op & ~(1 | 2 | 4 | 8)) != 0 ||
         (kinds != 1 && kinds != 2 && kinds != 8)) {
-        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
         return 0;
     }
     if (kinds == 8) {  /* LOCK_UN (NB 併記は無効として受ける) */
         lock_release_ofd(o);
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         return 0;
     }
     if (lock_acquire(frame, o,
@@ -4535,7 +4639,7 @@ static int do_flock(uint64_t *frame)
                      (op & 4) != 0, &result)) {
         return 1;
     }
-    frame[FRAME_A0] = (uint64_t)result;
+    arch_tf_set_ret(frame, (uint64_t)result);
     return 0;
 }
 
@@ -4544,7 +4648,7 @@ static int do_flock(uint64_t *frame)
  * pending_open に残して syscall やり直しで再開する。
  * ロック取得に失敗したら OFD を解放して fd は返さない
  * (作ったばかりの空ファイルは残る) */
-static int open_ex_finish(uint64_t *frame, struct ofd *o,
+static int open_ex_finish(struct arch_trap_frame *frame, struct ofd *o,
                           int flags)
 {
     int want = flags & OPEN_EX_SHLOCK ? LOCK_SHARED :
@@ -4561,7 +4665,7 @@ static int open_ex_finish(uint64_t *frame, struct ofd *o,
         pending_open[cur_level()] = 0;
         if (result != 0) {
             ofd_release(o);
-            frame[FRAME_A0] = (uint64_t)result;
+            arch_tf_set_ret(frame, (uint64_t)result);
             return 0;
         }
     }
@@ -4569,30 +4673,30 @@ static int open_ex_finish(uint64_t *frame, struct ofd *o,
         long r = entity_truncate(o->ent, 0);
         if (r != 0) {
             ofd_release(o);  /* ロックもここで外れる */
-            frame[FRAME_A0] = (uint64_t)r;
+            arch_tf_set_ret(frame, (uint64_t)r);
             return 0;
         }
     }
-    frame[FRAME_A0] = (uint64_t)fd_install(o);
-    if ((int64_t)frame[FRAME_A0] < 0) {
+    arch_tf_set_ret(frame, (uint64_t)fd_install(o));
+    if ((int64_t)arch_tf_arg(frame, 0) < 0) {
         ofd_release(o);
-        frame[FRAME_A0] = (uint64_t)-K_EMFILE;
+        arch_tf_set_ret(frame, (uint64_t)-K_EMFILE);
     }
     return 0;
 }
 
 /* open_ex (86) 本体。戻り値: 1 = 走者を切り替えた
  * (ロック待ち)、0 = 完了 (a0 に fd か負の errno) */
-static int do_open_ex(uint64_t *frame)
+static int do_open_ex(struct arch_trap_frame *frame)
 {
     char name[PATH_MAX];
     char abs[PATH_MAX];
     struct vfs_classified c;
     struct vfs_vnode vn;
     struct ofd *o;
-    int flags = (int)frame[FRAME_A1];
+    int flags = (int)arch_tf_arg(frame, 1);
     int access = flags & 3;
-    uint32_t mode = (uint32_t)frame[FRAME_A2] & 0777;
+    uint32_t mode = (uint32_t)arch_tf_arg(frame, 2) & 0777;
     int err = 0;
     int exists;
 
@@ -4600,7 +4704,7 @@ static int do_open_ex(uint64_t *frame)
         ((flags & OPEN_EX_SHLOCK) && (flags & OPEN_EX_EXLOCK)) ||
         ((flags & OPEN_EX_EXCL) && !(flags & OPEN_EX_CREAT)) ||
         ((flags & OPEN_EX_TRUNC) && access == 0)) {
-        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
         return 0;
     }
     if (pending_open[cur_level()] != 0) {
@@ -4610,31 +4714,31 @@ static int do_open_ex(uint64_t *frame)
                               pending_open[cur_level()],
                               flags);
     }
-    if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0) {
-        frame[FRAME_A0] = (uint64_t)-K_EFAULT;
+    if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0) {
+        arch_tf_set_ret(frame, (uint64_t)-K_EFAULT);
         return 0;
     }
     if (resolve_path(name, abs) != 0) {
-        frame[FRAME_A0] = (uint64_t)-K_ENAMETOOLONG;
+        arch_tf_set_ret(frame, (uint64_t)-K_ENAMETOOLONG);
         return 0;
     }
     vfs_classify(abs, &c);
     if (c.is_point) {
-        frame[FRAME_A0] = (uint64_t)-K_EISDIR;
+        arch_tf_set_ret(frame, (uint64_t)-K_EISDIR);
         return 0;
     }
     if (str_eq(c.mnt->ops->name, "fat") &&
         fat_ensure_mounted() != 0) {
-        frame[FRAME_A0] = (uint64_t)-K_EIO;  /* メディアが無い */
+        arch_tf_set_ret(frame, (uint64_t)-K_EIO);  /* メディアが無い */
         return 0;
     }
     if (!fd_slot_available()) {
-        frame[FRAME_A0] = (uint64_t)-K_EMFILE;
+        arch_tf_set_ret(frame, (uint64_t)-K_EMFILE);
         return 0;
     }
     exists = vfs_lookup_rel(&c, &vn) == 0;
     if (exists && vn.type == VFS_TYPE_DIR) {
-        frame[FRAME_A0] = (uint64_t)-K_EISDIR;
+        arch_tf_set_ret(frame, (uint64_t)-K_EISDIR);
         return 0;
     }
     if (exists && vn.type == VFS_TYPE_CHR) {
@@ -4642,15 +4746,15 @@ static int do_open_ex(uint64_t *frame)
         if (flags & (OPEN_EX_CREAT | OPEN_EX_EXCL |
                      OPEN_EX_TRUNC | OPEN_EX_APPEND |
                      OPEN_EX_SHLOCK | OPEN_EX_EXLOCK)) {
-            frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+            arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
             return 0;
         }
         o = ofd_new_device(vn.u.dev, access, &err);
         if (o == 0) {
-            frame[FRAME_A0] = (uint64_t)-err;
+            arch_tf_set_ret(frame, (uint64_t)-err);
             return 0;
         }
-        frame[FRAME_A0] = (uint64_t)fd_install(o);
+        arch_tf_set_ret(frame, (uint64_t)fd_install(o));
         return 0;
     }
     if (exists) {
@@ -4659,48 +4763,47 @@ static int do_open_ex(uint64_t *frame)
          * 中身が消える前に、失敗する条件は全部見る */
         if ((flags & (OPEN_EX_CREAT | OPEN_EX_EXCL)) ==
             (OPEN_EX_CREAT | OPEN_EX_EXCL)) {
-            frame[FRAME_A0] = (uint64_t)-K_EEXIST;
+            arch_tf_set_ret(frame, (uint64_t)-K_EEXIST);
             return 0;
         }
         if ((c.mnt->flags & VFS_MNT_RDONLY) &&
             (access != 0 || (flags & OPEN_EX_TRUNC))) {
-            frame[FRAME_A0] = (uint64_t)-K_EROFS;
+            arch_tf_set_ret(frame, (uint64_t)-K_EROFS);
             return 0;
         }
         if (is_kfs_image_abs(abs) &&
             (access != 0 || (flags & (OPEN_EX_TRUNC |
                                       OPEN_EX_CREAT)))) {
-            frame[FRAME_A0] = (uint64_t)-K_EROFS;
+            arch_tf_set_ret(frame, (uint64_t)-K_EROFS);
             return 0;
         }
         if (!entity_available(&vn) || !ofd_available()) {
-            frame[FRAME_A0] = (uint64_t)-K_ENOMEM;
+            arch_tf_set_ret(frame, (uint64_t)-K_ENOMEM);
             return 0;
         }
         o = ofd_new_file(&vn, access,
                          (flags & OPEN_EX_APPEND) != 0, &err);
         if (o == 0) {
-            frame[FRAME_A0] = (uint64_t)-err;
+            arch_tf_set_ret(frame, (uint64_t)-err);
             return 0;
         }
         return open_ex_finish(frame, o, flags);
     }
     /* 無いファイル */
     if (!(flags & OPEN_EX_CREAT)) {
-        frame[FRAME_A0] =
-            (uint64_t)-open_missing_errno(abs);
+        arch_tf_set_ret(frame, (uint64_t)-open_missing_errno(abs));
         return 0;
     }
     if (c.mnt->flags & VFS_MNT_RDONLY) {
-        frame[FRAME_A0] = (uint64_t)-K_EROFS;
+        arch_tf_set_ret(frame, (uint64_t)-K_EROFS);
         return 0;
     }
     if (c.mnt->ops->create == 0 || is_mnt_child(abs)) {
-        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
         return 0;
     }
     if (!entity_available(0) || !ofd_available()) {
-        frame[FRAME_A0] = (uint64_t)-K_ENOMEM;
+        arch_tf_set_ret(frame, (uint64_t)-K_ENOMEM);
         return 0;
     }
     {
@@ -4711,22 +4814,22 @@ static int do_open_ex(uint64_t *frame)
         struct vfs_vnode pvn;
         parent_abs(abs, parent);
         if (vfs_lookup_abs(parent, &pvn) != 0) {
-            frame[FRAME_A0] = (uint64_t)-K_ENOENT;
+            arch_tf_set_ret(frame, (uint64_t)-K_ENOENT);
             return 0;
         }
         if (pvn.type != VFS_TYPE_DIR) {
-            frame[FRAME_A0] = (uint64_t)-K_ENOTDIR;
+            arch_tf_set_ret(frame, (uint64_t)-K_ENOTDIR);
             return 0;
         }
         if (c.mnt->ops->create(c.mnt, c.rel, 1, mode, &vn) != 0) {
-            frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+            arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
             return 0;
         }
     }
     o = ofd_new_file(&vn, access,
                      (flags & OPEN_EX_APPEND) != 0, &err);
     if (o == 0) {
-        frame[FRAME_A0] = (uint64_t)-err;
+        arch_tf_set_ret(frame, (uint64_t)-err);
         return 0;
     }
     return open_ex_finish(frame, o, flags);
@@ -4734,47 +4837,45 @@ static int do_open_ex(uint64_t *frame)
 
 /* fsync (88) 本体。保証は「デバイスへ出し終えた」
  * まで (doc/syscalls.md の 88 の節) */
-static void do_fsync(uint64_t *frame)
+static void do_fsync(struct arch_trap_frame *frame)
 {
-    uint64_t fd = frame[FRAME_A0];
+    uint64_t fd = arch_tf_arg(frame, 0);
     struct ofd *o;
     if (fd >= MAX_FD || !fd_table[fd].used) {
-        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        arch_tf_set_ret(frame, (uint64_t)-K_EBADF);
         return;
     }
     o = fd_table[fd].ofd;
     if (o->kind != FD_KIND_FILE) {
-        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
         return;
     }
     if (o->ent->vn.mnt->ops->sync == 0) {
-        frame[FRAME_A0] = 0;  /* RAM / kfs: 確定するものが無い */
+        arch_tf_set_ret(frame, 0);  /* RAM / kfs: 確定するものが無い */
         return;
     }
-    frame[FRAME_A0] =
-        o->ent->vn.mnt->ops->sync(&o->ent->vn) == 0
-            ? 0 : (uint64_t)-K_EIO;
+    arch_tf_set_ret(frame, o->ent->vn.mnt->ops->sync(&o->ent->vn) == 0
+            ? 0 : (uint64_t)-K_EIO);
 }
 
 /* ftruncate (89) 本体。位置は動かさない
  * (POSIX ftruncate の約束) */
-static void do_ftruncate(uint64_t *frame)
+static void do_ftruncate(struct arch_trap_frame *frame)
 {
-    uint64_t fd = frame[FRAME_A0];
-    int64_t length = (int64_t)frame[FRAME_A1];
+    uint64_t fd = arch_tf_arg(frame, 0);
+    int64_t length = (int64_t)arch_tf_arg(frame, 1);
     struct ofd *o;
     if (fd >= MAX_FD || !fd_table[fd].used) {
-        frame[FRAME_A0] = (uint64_t)-K_EBADF;
+        arch_tf_set_ret(frame, (uint64_t)-K_EBADF);
         return;
     }
     o = fd_table[fd].ofd;
     if (o->kind != FD_KIND_FILE || o->access == 0 ||
         length < 0) {
-        frame[FRAME_A0] = (uint64_t)-K_EINVAL;
+        arch_tf_set_ret(frame, (uint64_t)-K_EINVAL);
         return;
     }
-    frame[FRAME_A0] =
-        (uint64_t)entity_truncate(o->ent, (uint64_t)length);
+    arch_tf_set_ret(frame, (uint64_t)entity_truncate(o->ent, (uint64_t)length));
 }
 
 /* コンソール入力の読み (getc syscall と、コンソール入力 fd
@@ -4794,11 +4895,11 @@ static void do_ftruncate(uint64_t *frame)
  * 持ち主でないジョブは入力待ちで停止する。
  * 戻り値: 1 = 走者を切り替えた (sepc は処理済み)、
  * 0 = 完了した (frame の a0 に結果が入っている) */
-static int do_console_read(uint64_t *frame, int is_read,
+static int do_console_read(struct arch_trap_frame *frame, int is_read,
                            uint64_t iov_total)
 {
     if (sig_take_pending_cur()) {
-        frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+        arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
         return 0;
     }
     /* コンソール仲裁: 文字は持ち主にだけ配る。ジョブが
@@ -4809,7 +4910,7 @@ static int do_console_read(uint64_t *frame, int is_read,
          * ecall の位置で保存するので、持ち主になって
          * 再開されたときに読みがやり直される */
         int next;
-        save_runner(frame, r_sepc());
+        save_runner_syscall_retry(frame);
         jobs[cur_runner - 1].state = JOB_STOPPED;
         if (runner_runnable(console_owner)) {
             next = console_owner;
@@ -4825,9 +4926,9 @@ static int do_console_read(uint64_t *frame, int is_read,
      * 待ちにだけ付ける。期限は fg_save に持ち、ジョブへ
      * 番が移って戻ってきても数え直さない。read には
      * タイムアウトが無い */
-    if (!is_read && frame[FRAME_A1] != 0 && fg_save.getc_until == 0) {
-        fg_save.getc_until = r_time() +
-            frame[FRAME_A1] * (TIMER_HZ / 1000);
+    if (!is_read && arch_tf_arg(frame, 1) != 0 && fg_save.getc_until == 0) {
+        fg_save.getc_until = arch_time_raw() +
+            arch_tf_arg(frame, 1) * (arch_time_freq() / 1000);
     }
     for (;;) {
         int c;
@@ -4839,7 +4940,7 @@ static int do_console_read(uint64_t *frame, int is_read,
         if (sig_take_pending_cur()) {
             fg_getc_wait = 0;
             fg_save.getc_until = 0;
-            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
             return 0;
         }
         c = input_try_getc();
@@ -4853,13 +4954,13 @@ static int do_console_read(uint64_t *frame, int is_read,
              * 画面が戻ってから文字が配られる) */
             saver_note_activity();
             if (!is_read) {
-                frame[FRAME_A0] = (uint64_t)(unsigned char)c;
+                arch_tf_set_ret(frame, (uint64_t)(unsigned char)c);
             } else {
                 /* read: 1 文字目を置き、手元にある分を
                  * 最大バイト数まで待たずに集める */
                 unsigned char buf[256];
                 uint64_t max = iov_total > 0 ? iov_total
-                                             : frame[FRAME_A2];
+                                             : arch_tf_arg(frame, 2);
                 uint64_t n = 0;
                 int copy_failed;
                 buf[n++] = (unsigned char)c;
@@ -4876,22 +4977,22 @@ static int do_console_read(uint64_t *frame, int is_read,
                     copy_failed = iov_scatter(&it, buf, n) != 0;
                 } else {
                     copy_failed =
-                        uaccess_copy_to_user(frame[FRAME_A1], buf, n) != 0;
+                        uaccess_copy_to_user(arch_tf_arg(frame, 1), buf, n) != 0;
                 }
                 if (copy_failed) {
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                 } else {
-                    frame[FRAME_A0] = n;
+                    arch_tf_set_ret(frame, n);
                 }
             }
             return 0;
         }
         if (!is_read && fg_save.getc_until != 0 &&
-            r_time() >= fg_save.getc_until) {
+            arch_time_raw() >= fg_save.getc_until) {
             charge_runner();  /* 待ちの間は数えない */
             fg_getc_wait = 0;
             fg_save.getc_until = 0;
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return 0;
         }
         /* 文字が無い間は、実行可能なジョブに番を回す。
@@ -4907,7 +5008,7 @@ static int do_console_read(uint64_t *frame, int is_read,
                 }
             }
             if (target != 0) {
-                save_runner(frame, r_sepc());
+                save_runner_syscall_retry(frame);
                 restore_runner(frame, target);
                 return 1;
             }
@@ -4948,7 +5049,7 @@ static int do_console_read(uint64_t *frame, int is_read,
 static struct {
     int busy;            /* 交換中か */
     int owner;           /* 持ち主の走者番号 */
-    uint64_t deadline;   /* r_time() の期限 */
+    uint64_t deadline;   /* arch_time_raw() の期限 */
     uint64_t resp_va;    /* 応答バッファ (ユーザーの VA) */
     uint64_t resp_cap;   /* バッファの大きさ */
     uint64_t resp_stored; /* バッファへ書いた分 */
@@ -4965,25 +5066,25 @@ static void bridge_reset_owner(int runner)
     }
 }
 
-static int do_host_bridge(uint64_t *frame)
+static int do_host_bridge(struct arch_trap_frame *frame)
 {
     if (!bridge_present()) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (bridge_xfer.busy && bridge_xfer.owner != cur_runner) {
-        frame[FRAME_A0] = (uint64_t)-3;
+        arch_tf_set_ret(frame, (uint64_t)-3);
         return 0;
     }
     if (!bridge_xfer.busy) {
         /* 交換の開始: 引数を確かめてリクエストを送る。
          * 応答バッファの範囲も待つ前に全部確かめる
          * (届いてから書けない、を避ける) */
-        uint64_t req_va = frame[FRAME_A0];
-        uint64_t req_len = frame[FRAME_A1];
-        uint64_t resp_va = frame[FRAME_A2];
-        uint64_t resp_cap = frame[FRAME_A3];
-        uint64_t timeout_ms = frame[FRAME_A4];
+        uint64_t req_va = arch_tf_arg(frame, 0);
+        uint64_t req_len = arch_tf_arg(frame, 1);
+        uint64_t resp_va = arch_tf_arg(frame, 2);
+        uint64_t resp_cap = arch_tf_arg(frame, 3);
+        uint64_t timeout_ms = arch_tf_arg(frame, 4);
         unsigned char req[BRIDGE_REQ_MAX];
         uint64_t i;
         if (req_len == 0 || req_len > BRIDGE_REQ_MAX ||
@@ -4991,7 +5092,7 @@ static int do_host_bridge(uint64_t *frame)
             !uaccess_range_ok(req_va, req_len) ||
             !uaccess_range_ok(resp_va, resp_cap) ||
             uaccess_copy_from_user(req, req_va, req_len) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             return 0;
         }
         if (timeout_ms == 0) {
@@ -5006,8 +5107,8 @@ static int do_host_bridge(uint64_t *frame)
         }
         bridge_xfer.busy = 1;
         bridge_xfer.owner = cur_runner;
-        bridge_xfer.deadline = r_time() +
-            timeout_ms * (TIMER_HZ / 1000);
+        bridge_xfer.deadline = arch_time_raw() +
+            timeout_ms * (arch_time_freq() / 1000);
         bridge_xfer.resp_va = resp_va;
         bridge_xfer.resp_cap = resp_cap;
         bridge_xfer.resp_stored = 0;
@@ -5031,7 +5132,7 @@ static int do_host_bridge(uint64_t *frame)
                                  buf, take) != 0) {
                     bridge_reset();
                     bridge_xfer.busy = 0;
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                     return 0;
                 }
                 bridge_xfer.resp_stored += take;
@@ -5041,13 +5142,13 @@ static int do_host_bridge(uint64_t *frame)
             /* ホストが全部入れ終わり、FIFO も空 (上の
              * 運び出しで空になっている) */
             bridge_xfer.busy = 0;
-            frame[FRAME_A0] = bridge_xfer.resp_stored;
+            arch_tf_set_ret(frame, bridge_xfer.resp_stored);
             return 0;
         }
-        if (r_time() >= bridge_xfer.deadline) {
+        if (arch_time_raw() >= bridge_xfer.deadline) {
             bridge_reset();
             bridge_xfer.busy = 0;
-            frame[FRAME_A0] = (uint64_t)-2;
+            arch_tf_set_ret(frame, (uint64_t)-2);
             return 0;
         }
         /* まだ届かない: 実行可能な他の走者に番を回す。
@@ -5067,7 +5168,7 @@ static int do_host_bridge(uint64_t *frame)
                 target = 0;
             }
             if (target >= 0) {
-                save_runner(frame, r_sepc());
+                save_runner_syscall_retry(frame);
                 restore_runner(frame, target);
                 return 1;
             }
@@ -5086,9 +5187,9 @@ static int do_host_bridge(uint64_t *frame)
  * 転送前に済ませ、行き先ごとの経路へ振り分ける。
  * 向きの規則は SYS_READ と同じ。戻り値: 1 = 走者を
  * 切り替えた、0 = 完了 (a0 に結果) */
-static int do_readv(uint64_t *frame)
+static int do_readv(struct arch_trap_frame *frame)
 {
-    uint64_t fd = frame[FRAME_A0];
+    uint64_t fd = arch_tf_arg(frame, 0);
     uint64_t total;
     unsigned char buf[256];
     uint64_t remain, n, done = 0;
@@ -5103,16 +5204,16 @@ static int do_readv(uint64_t *frame)
          fd_table[fd].ofd->access != 0) ||
         (fd_table[fd].ofd->kind == FD_KIND_FILE &&
          fd_table[fd].ofd->access == 1)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     e = &fd_table[fd];
     if (iov_validate(frame, &total) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (total == 0) {
-        frame[FRAME_A0] = 0;  /* 待たずに 0 (read と同じ) */
+        arch_tf_set_ret(frame, 0);  /* 待たずに 0 (read と同じ) */
         return 0;
     }
     if (e->ofd->kind == FD_KIND_PIPE) {
@@ -5122,7 +5223,7 @@ static int do_readv(uint64_t *frame)
         /* /dev/null は常に終端、/dev/zero は 0 の列を
          * 全バッファへ分けて埋める */
         if (e->ofd->dev == DEV_NULL) {
-            frame[FRAME_A0] = 0;
+            arch_tf_set_ret(frame, 0);
             return 0;
         }
         {
@@ -5138,13 +5239,13 @@ static int do_readv(uint64_t *frame)
                 chunk = sizeof(buf);
             }
             if (iov_scatter(&it, buf, chunk) != 0) {
-                frame[FRAME_A0] = done > 0 ? done
-                                           : (uint64_t)-1;
+                arch_tf_set_ret(frame, done > 0 ? done
+                                           : (uint64_t)-1);
                 return 0;
             }
             done += chunk;
         }
-        frame[FRAME_A0] = done;
+        arch_tf_set_ret(frame, done);
         return 0;
     }
     if (e->ofd->kind == FD_KIND_CONSOLE_IN ||
@@ -5172,22 +5273,22 @@ static int do_readv(uint64_t *frame)
             break;
         }
         if (iov_scatter(&it, buf, got) != 0) {
-            frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
+            arch_tf_set_ret(frame, done > 0 ? done : (uint64_t)-1);
             e->ofd->pos += done;
             return 0;
         }
         done += got;
     }
     e->ofd->pos += done;
-    frame[FRAME_A0] = done;
+    arch_tf_set_ret(frame, done);
     return 0;
 }
 
 /* writev (69) 本体。約束は do_readv と同じで、
  * 向きの規則は SYS_WRITE と同じ */
-static int do_writev(uint64_t *frame)
+static int do_writev(struct arch_trap_frame *frame)
 {
-    uint64_t fd = frame[FRAME_A0];
+    uint64_t fd = arch_tf_arg(frame, 0);
     uint64_t total, done = 0;
     unsigned char buf[256];
     struct fd_entry *e;
@@ -5201,16 +5302,16 @@ static int do_writev(uint64_t *frame)
          fd_table[fd].ofd->access != 1) ||
         (fd_table[fd].ofd->kind == FD_KIND_FILE &&
          fd_table[fd].ofd->access == 0)) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     e = &fd_table[fd];
     if (iov_validate(frame, &total) != 0) {
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         return 0;
     }
     if (total == 0) {
-        frame[FRAME_A0] = 0;  /* 読み手不在でも 0 (write と同じ) */
+        arch_tf_set_ret(frame, 0);  /* 読み手不在でも 0 (write と同じ) */
         return 0;
     }
     if (e->ofd->kind == FD_KIND_PIPE) {
@@ -5218,7 +5319,7 @@ static int do_writev(uint64_t *frame)
     }
     if (e->ofd->kind == FD_KIND_DEVICE && e->ofd->dev != DEV_CONSOLE) {
         /* /dev/null / /dev/zero への書き込みは捨てる */
-        frame[FRAME_A0] = total;
+        arch_tf_set_ret(frame, total);
         return 0;
     }
     iov_iter_init(&it, frame);
@@ -5233,8 +5334,8 @@ static int do_writev(uint64_t *frame)
                 chunk = sizeof(buf);
             }
             if (iov_gather(&it, buf, chunk) != 0) {
-                frame[FRAME_A0] = done > 0 ? done
-                                           : (uint64_t)-1;
+                arch_tf_set_ret(frame, done > 0 ? done
+                                           : (uint64_t)-1);
                 return 0;
             }
             for (k = 0; k < chunk; k++) {
@@ -5242,7 +5343,7 @@ static int do_writev(uint64_t *frame)
             }
             done += chunk;
         }
-        frame[FRAME_A0] = done;
+        arch_tf_set_ret(frame, done);
         return 0;
     }
     /* 通常ファイル: 現在位置へ順に書き、容量いっぱいで
@@ -5258,7 +5359,7 @@ static int do_writev(uint64_t *frame)
             chunk = sizeof(buf);
         }
         if (iov_gather(&it, buf, chunk) != 0) {
-            frame[FRAME_A0] = done > 0 ? done : (uint64_t)-1;
+            arch_tf_set_ret(frame, done > 0 ? done : (uint64_t)-1);
             e->ofd->pos += done;
             return 0;
         }
@@ -5272,13 +5373,13 @@ static int do_writev(uint64_t *frame)
         }
     }
     e->ofd->pos += done;
-    frame[FRAME_A0] = done;
+    arch_tf_set_ret(frame, done);
     return 0;
 }
 
-static int do_syscall(uint64_t *frame)
+static int do_syscall(struct arch_trap_frame *frame)
 {
-    uint64_t num = frame[FRAME_A7];
+    uint64_t num = arch_tf_syscall_num(frame);
 
     switch (num) {
     case SYS_PUTC: {
@@ -5289,7 +5390,7 @@ static int do_syscall(uint64_t *frame)
          * 読む向きなら文字を捨てる。戻り値は常に 0
          * (従来どおり)。カーネル自身の出力はここを
          * 通らない */
-        char c = (char)frame[FRAME_A0];
+        char c = (char)arch_tf_arg(frame, 0);
         struct fd_entry *e = &fd_table[1];
         if (e->used && e->ofd->kind == FD_KIND_PIPE) {
             if (do_pipe_write(frame, e, 1)) {
@@ -5315,7 +5416,7 @@ static int do_syscall(uint64_t *frame)
                 : 0;
             e->ofd->pos += w;
         }
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_SLEEP_MS: {
@@ -5324,7 +5425,7 @@ static int do_syscall(uint64_t *frame)
          * し、再開時に syscall をやり直す)。ジョブは
          * JOB_SLEEPING で止める。寝ている間は CPU 積算に
          * 数えない (charge_runner が旗と状態を見て外す) */
-        uint64_t ms = frame[FRAME_A0];
+        uint64_t ms = arch_tf_arg(frame, 0);
         if (sig_take_pending_cur()) {
             if (cur_runner == 0) {
                 fg_save.sleeping = 0;
@@ -5333,27 +5434,27 @@ static int do_syscall(uint64_t *frame)
                 jobs[cur_runner - 1].sleep_until = 0;
                 jobs[cur_runner - 1].state = JOB_RUNNING;
             }
-            frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+            arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
             break;
         }
         if (ms == 0) {
-            frame[FRAME_A0] = 0;
+            arch_tf_set_ret(frame, 0);
             break;
         }
         if (cur_runner == 0) {
             if (!fg_save.sleeping) {
                 charge_runner();  /* 寝る前に走っていた分を精算 */
-                fg_save.sleep_until = r_time() +
-                    ms * (TIMER_HZ / 1000);
+                fg_save.sleep_until = arch_time_raw() +
+                    ms * (arch_time_freq() / 1000);
                 fg_save.sleeping = 1;
             }
             for (;;) {
                 int k, n, target = 0;
-                if (r_time() >= fg_save.sleep_until) {
+                if (arch_time_raw() >= fg_save.sleep_until) {
                     charge_runner();  /* 寝ていた間は数えない */
                     fg_save.sleeping = 0;
                     fg_save.sleep_until = 0;
-                    frame[FRAME_A0] = 0;
+                    arch_tf_set_ret(frame, 0);
                     break;
                 }
                 for (k = 0; k < JOB_MAX; k++) {
@@ -5364,7 +5465,7 @@ static int do_syscall(uint64_t *frame)
                     }
                 }
                 if (target != 0) {
-                    save_runner(frame, r_sepc());
+                    save_runner_syscall_retry(frame);
                     restore_runner(frame, target);
                     return 1;
                 }
@@ -5374,7 +5475,7 @@ static int do_syscall(uint64_t *frame)
                 if (sig_take_pending_cur()) {
                     fg_save.sleeping = 0;
                     fg_save.sleep_until = 0;
-                    frame[FRAME_A0] = (uint64_t)SIG_EINTR;
+                    arch_tf_set_ret(frame, (uint64_t)SIG_EINTR);
                     break;
                 }
                 trap_poll_priority();
@@ -5387,12 +5488,12 @@ static int do_syscall(uint64_t *frame)
             int next;
             if (j->sleep_until == 0) {
                 charge_runner();  /* 寝る前に走っていた分を精算 */
-                j->sleep_until = r_time() +
-                    ms * (TIMER_HZ / 1000);
+                j->sleep_until = arch_time_raw() +
+                    ms * (arch_time_freq() / 1000);
             }
-            if (r_time() >= j->sleep_until) {
+            if (arch_time_raw() >= j->sleep_until) {
                 j->sleep_until = 0;
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 break;
             }
             if (console_owner != cur_runner &&
@@ -5402,7 +5503,7 @@ static int do_syscall(uint64_t *frame)
                 next = pick_next_runner();
             }
             if (next != cur_runner) {
-                save_runner(frame, r_sepc());
+                save_runner_syscall_retry(frame);
                 j->state = JOB_SLEEPING;
                 restore_runner(frame, next);
                 return 1;
@@ -5420,7 +5521,7 @@ static int do_syscall(uint64_t *frame)
             j->state = JOB_SLEEPING;
             for (;;) {
                 int next2;
-                if (r_time() >= j->sleep_until) {
+                if (arch_time_raw() >= j->sleep_until) {
                     break;
                 }
                 if (console_owner != cur_runner &&
@@ -5430,7 +5531,7 @@ static int do_syscall(uint64_t *frame)
                     next2 = pick_next_runner();
                 }
                 if (next2 != cur_runner) {
-                    save_runner(frame, r_sepc());
+                    save_runner_syscall_retry(frame);
                     restore_runner(frame, next2);
                     return 1;
                 }
@@ -5446,8 +5547,8 @@ static int do_syscall(uint64_t *frame)
             }
             j->state = JOB_RUNNING;
             j->sleep_until = 0;
-            frame[FRAME_A0] = sig_take_pending_cur()
-                ? (uint64_t)SIG_EINTR : 0;
+            arch_tf_set_ret(frame, sig_take_pending_cur()
+                ? (uint64_t)SIG_EINTR : 0);
             break;
         }
     }
@@ -5471,9 +5572,9 @@ static int do_syscall(uint64_t *frame)
         } else if (e->used && e->ofd->kind == FD_KIND_DEVICE &&
                    e->ofd->access != 1) {
             /* /dev/null は終端 (-1)、/dev/zero は 0 バイト */
-            frame[FRAME_A0] = e->ofd->dev == DEV_ZERO
+            arch_tf_set_ret(frame, e->ofd->dev == DEV_ZERO
                                   ? 0
-                                  : (uint64_t)-1;
+                                  : (uint64_t)-1);
         } else if (e->used && e->ofd->kind == FD_KIND_FILE &&
                    e->ofd->access != 1) {
             unsigned char ch;
@@ -5481,13 +5582,13 @@ static int do_syscall(uint64_t *frame)
                 ? e->ofd->ent->vn.mnt->ops->read(&e->ofd->ent->vn, e->ofd->pos, &ch, 1)
                 : 0;
             if (got == 0) {
-                frame[FRAME_A0] = (uint64_t)-1;  /* 終端 */
+                arch_tf_set_ret(frame, (uint64_t)-1);  /* 終端 */
             } else {
                 e->ofd->pos += got;
-                frame[FRAME_A0] = (uint64_t)ch;
+                arch_tf_set_ret(frame, (uint64_t)ch);
             }
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         }
         break;
     }
@@ -5495,7 +5596,7 @@ static int do_syscall(uint64_t *frame)
         if (cur_runner != 0) {
             /* ジョブの終了: そのジョブだけを終わらせ、
              * 次の走者へ移る (job_finish が frame を差し替える) */
-            job_finish(frame, frame[FRAME_A0]);
+            job_finish(frame, arch_tf_arg(frame, 0));
             return 1;
         }
         if (exec_depth > 0) {
@@ -5503,7 +5604,7 @@ static int do_syscall(uint64_t *frame)
              * なる (0 が正常。-1 / -2 は exec 自身の失敗と
              * 保護違反用に予約されているので、ステータスは
              * 0 以上を使う約束) */
-            uint64_t status = frame[FRAME_A0];
+            uint64_t status = arch_tf_arg(frame, 0);
             resume_parent(frame, status);  /* 親の exec へ戻る */
             return 1;
         }
@@ -5515,7 +5616,7 @@ static int do_syscall(uint64_t *frame)
         gfx_fb_release_level(0);  /* 表示の持ち主なら返す (WM 段2) */
         jobs_kill_all();
         clear_fds(fd_table);  /* SD の締めとパイプ参照の解放 */
-        user_exit_jump();  /* ここからは戻ってこない */
+        arch_user_exit_jump();  /* ここからは戻ってこない */
         break;
     case SYS_OPEN: {
         /* a1 = アクセス方式 (0 = 読み専用、1 = 書き専用、
@@ -5524,15 +5625,15 @@ static int do_syscall(uint64_t *frame)
          * create (9) と open_ex (86) を正とする */
         char name[PATH_MAX];
         char abs[PATH_MAX];
-        int access = (int)frame[FRAME_A1];
+        int access = (int)arch_tf_arg(frame, 1);
         int err = 0;
         struct vfs_vnode vn;
         struct ofd *o;
         if (access < 0 || access > 2 ||
-            uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+            uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             vfs_lookup_abs(abs, &vn) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (vn.type == VFS_TYPE_CHR) {
@@ -5540,23 +5641,23 @@ static int do_syscall(uint64_t *frame)
         } else if (vn.type == VFS_TYPE_REG && access == 0) {
             o = ofd_new_file(&vn, access, 0, &err);
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (o == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         /* 割り当ては 3 番から (0/1/2 は標準 fd 用に予約) */
-        frame[FRAME_A0] = (uint64_t)fd_install(o);
-        if ((int64_t)frame[FRAME_A0] < 0) {
+        arch_tf_set_ret(frame, (uint64_t)fd_install(o));
+        if ((int64_t)arch_tf_arg(frame, 0) < 0) {
             ofd_release(o);
         }
         break;
     }
     case SYS_READ: {
-        uint64_t fd = frame[FRAME_A0];
-        uint64_t max = frame[FRAME_A2];
+        uint64_t fd = arch_tf_arg(frame, 0);
+        uint64_t max = arch_tf_arg(frame, 2);
         unsigned char buf[256];
         uint64_t remain, n, done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
@@ -5564,7 +5665,7 @@ static int do_syscall(uint64_t *frame)
             (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
              fd_table[fd].ofd->access == 1)) {
             /* 書き専用で開いたデバイスからは読めない */
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (fd_table[fd].ofd->kind == FD_KIND_PIPE) {
@@ -5577,12 +5678,12 @@ static int do_syscall(uint64_t *frame)
             fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null は常に終端、/dev/zero は 0 の列。
              * 状態を持たないので位置も進めない */
-            if (max > 0 && !uaccess_range_ok(frame[FRAME_A1], max)) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (max > 0 && !uaccess_range_ok(arch_tf_arg(frame, 1), max)) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             if (fd_table[fd].ofd->dev == DEV_NULL) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 break;
             }
             while (done < max) {
@@ -5594,16 +5695,16 @@ static int do_syscall(uint64_t *frame)
                 for (k = 0; k < chunk; k++) {
                     buf[k] = 0;
                 }
-                if (uaccess_copy_to_user(frame[FRAME_A1] + done, buf,
+                if (uaccess_copy_to_user(arch_tf_arg(frame, 1) + done, buf,
                                  chunk) != 0) {
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                     done = (uint64_t)-1;
                     break;
                 }
                 done += chunk;
             }
             if (done != (uint64_t)-1) {
-                frame[FRAME_A0] = done;
+                arch_tf_set_ret(frame, done);
             }
             break;
         }
@@ -5615,11 +5716,11 @@ static int do_syscall(uint64_t *frame)
              * 待たずに 0。バッファの範囲は待つ前に
              * 確かめる (文字を消費してから失敗しない) */
             if (max == 0) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 break;
             }
-            if (!uaccess_range_ok(frame[FRAME_A1], max)) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (!uaccess_range_ok(arch_tf_arg(frame, 1), max)) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             if (do_console_read(frame, 1, 0)) {
@@ -5628,7 +5729,7 @@ static int do_syscall(uint64_t *frame)
             break;
         }
         if (fd_table[fd].ofd->access == 1) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         remain = fd_table[fd].ofd->pos < fd_table[fd].ofd->ent->vn.size
@@ -5652,8 +5753,8 @@ static int do_syscall(uint64_t *frame)
             if (got == 0) {
                 break;
             }
-            if (uaccess_copy_to_user(frame[FRAME_A1] + done, buf, got) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (uaccess_copy_to_user(arch_tf_arg(frame, 1) + done, buf, got) != 0) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 done = (uint64_t)-1;
                 break;
             }
@@ -5661,21 +5762,20 @@ static int do_syscall(uint64_t *frame)
         }
         if (done != (uint64_t)-1) {
             fd_table[fd].ofd->pos += done;
-            frame[FRAME_A0] = done;
+            arch_tf_set_ret(frame, done);
         }
         break;
     }
     case SYS_CLOSE: {
-        uint64_t fd = frame[FRAME_A0];
+        uint64_t fd = arch_tf_arg(frame, 0);
         if (fd >= MAX_FD || !fd_table[fd].used) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
             /* SD の書き込み用 fd は、閉じるときに目録への
              * 書き戻しまで済ませる (書き込み対応 段2/3)。
              * パイプは参照を減らして相手側の待ちを起こす。
              * SD の書き戻しが失敗したら -1 を返す */
-            frame[FRAME_A0] =
-                (uint64_t)fd_close_entry(&fd_table[fd]);
+            arch_tf_set_ret(frame, (uint64_t)fd_close_entry(&fd_table[fd]));
         }
         break;
     }
@@ -5695,21 +5795,21 @@ static int do_syscall(uint64_t *frame)
         uint32_t mode = 0;
         int r;
         struct vfs_classified c;
-        if (frame[FRAME_A2] != 0) {
-            if (uaccess_copy_string(frame[FRAME_A2], dirbuf,
+        if (arch_tf_arg(frame, 2) != 0) {
+            if (uaccess_copy_string(arch_tf_arg(frame, 2), dirbuf,
                                  sizeof(dirbuf)) != 0 ||
                 resolve_path(dirbuf, abs) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
         } else if (resolve_path(".", abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         vfs_classify(abs, &c);
         r = c.mnt->ops->readdir != 0
                 ? c.mnt->ops->readdir(c.mnt, c.rel,
-                                      (int)frame[FRAME_A0],
+                                      (int)arch_tf_arg(frame, 0),
                                       namebuf, &type, &mode)
                 : -1;
         if (r == 0 && c.mnt == &vfs_mounts[0]) {
@@ -5728,14 +5828,14 @@ static int do_syscall(uint64_t *frame)
                                     &dt, &dm) < 0 &&
                 !c.is_point) {
                 /* ディレクトリ自体が無い */
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             while (c.mnt->ops->readdir(c.mnt, c.rel, count, dummy,
                                        &dt, &dm) == 1) {
                 count++;
             }
-            syn = (int)frame[FRAME_A0] - count;
+            syn = (int)arch_tf_arg(frame, 0) - count;
             for (mi = 1; mi < VFS_MOUNT_COUNT && syn >= 0; mi++) {
                 const char *point = vfs_mounts[mi].point;
                 int plen = 0, alen = 0, same = 1, k;
@@ -5771,7 +5871,7 @@ static int do_syscall(uint64_t *frame)
                 syn--;
             }
             if (nm == 0) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
                 break;
             }
             {
@@ -5787,21 +5887,21 @@ static int do_syscall(uint64_t *frame)
             r = 1;
         }
         if (r <= 0) {
-            frame[FRAME_A0] = (uint64_t)r;
+            arch_tf_set_ret(frame, (uint64_t)r);
             break;
         }
         while (namebuf[len] != '\0') {
             len++;
         }
-        if (uaccess_copy_to_user(frame[FRAME_A1],
+        if (uaccess_copy_to_user(arch_tf_arg(frame, 1),
                          (const unsigned char *)namebuf,
                          len + 1) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = type == VFS_TYPE_DIR
+        arch_tf_set_ret(frame, type == VFS_TYPE_DIR
                               ? 2
-                              : ((mode & FS_MODE_X) ? 3 : 1);
+                              : ((mode & FS_MODE_X) ? 3 : 1));
         break;
     }
     case SYS_EXEC:
@@ -5809,7 +5909,7 @@ static int do_syscall(uint64_t *frame)
         if (cur_runner != 0) {
             /* bg ジョブからの exec は作らない (入れ子に
              * しない、doc/jobs-design.md の割り切り) */
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (do_exec(frame, num == SYS_EXEC_ARGV)) {
@@ -5823,12 +5923,12 @@ static int do_syscall(uint64_t *frame)
         charge_runner();    /* 走者の CPU も精算 */
         n = proc_list(kbuf, sizeof(kbuf));
         n = tasks_append_runners(kbuf, n, sizeof(kbuf));
-        if (uaccess_copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                          (const unsigned char *)kbuf,
                          (uint64_t)n) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = (uint64_t)n;
+            arch_tf_set_ret(frame, (uint64_t)n);
         }
         break;
     }
@@ -5842,7 +5942,7 @@ static int do_syscall(uint64_t *frame)
          * になったので、深さは問わず前面であることを見る。
          * ジョブの中からは使えない */
         if (cur_runner != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (num == SYS_JOB_RUN || num == SYS_JOB_RUN_ARGV) {
@@ -5864,9 +5964,9 @@ static int do_syscall(uint64_t *frame)
         char abs[PATH_MAX];
         struct vfs_classified c;
         struct vfs_vnode vn;
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         vfs_classify(abs, &c);
@@ -5874,29 +5974,27 @@ static int do_syscall(uint64_t *frame)
             c.mnt->ops->unlink == 0 ||
             vfs_lookup_rel(&c, &vn) != 0 ||
             vn.type == VFS_TYPE_DIR || file_is_open(&vn, 0)) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] =
-            (uint64_t)c.mnt->ops->unlink(c.mnt, c.rel);
+        arch_tf_set_ret(frame, (uint64_t)c.mnt->ops->unlink(c.mnt, c.rel));
         break;
     }
     case SYS_MKDIR: {
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         vfs_classify(abs, &c);
         if (c.is_point || is_trunk(abs) || is_mnt_child(abs) ||
             c.mnt->ops->mkdir == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] =
-                (uint64_t)c.mnt->ops->mkdir(c.mnt, c.rel);
+            arch_tf_set_ret(frame, (uint64_t)c.mnt->ops->mkdir(c.mnt, c.rel));
         }
         break;
     }
@@ -5904,21 +6002,20 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (str_eq(abs, proc_cwd())) {
-            frame[FRAME_A0] = (uint64_t)-1;  /* 自分の cwd は消せない */
+            arch_tf_set_ret(frame, (uint64_t)-1);  /* 自分の cwd は消せない */
             break;
         }
         vfs_classify(abs, &c);
         if (c.is_point || is_trunk(abs) || c.mnt->ops->rmdir == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] =
-                (uint64_t)c.mnt->ops->rmdir(c.mnt, c.rel);
+            arch_tf_set_ret(frame, (uint64_t)c.mnt->ops->rmdir(c.mnt, c.rel));
         }
         break;
     }
@@ -5926,15 +6023,15 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_vnode vn;
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             vfs_lookup_abs(abs, &vn) != 0 ||
             vn.type != VFS_TYPE_DIR) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         proc_set_cwd(abs);
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_GETCWD: {
@@ -5944,13 +6041,13 @@ static int do_syscall(uint64_t *frame)
             len++;
         }
         len++;  /* NUL まで含めた長さ */
-        if (frame[FRAME_A1] < len ||
-            uaccess_copy_to_user(frame[FRAME_A0],
+        if (arch_tf_arg(frame, 1) < len ||
+            uaccess_copy_to_user(arch_tf_arg(frame, 0),
                          (const unsigned char *)cwd, len) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = len;
+        arch_tf_set_ret(frame, len);
         break;
     }
     case SYS_KERNEL_VERSION: {
@@ -5964,13 +6061,13 @@ static int do_syscall(uint64_t *frame)
             len++;
         }
         len++;  /* NUL まで含めた長さ */
-        if (frame[FRAME_A1] < len ||
-            uaccess_copy_to_user(frame[FRAME_A0],
+        if (arch_tf_arg(frame, 1) < len ||
+            uaccess_copy_to_user(arch_tf_arg(frame, 0),
                          (const unsigned char *)ver, len) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = len;
+        arch_tf_set_ret(frame, len);
         break;
     }
     case SYS_CHMOD: {
@@ -5979,26 +6076,29 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct vfs_classified c;
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
-            frame[FRAME_A1] > 0777) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_arg(frame, 1) > 0777) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         vfs_classify(abs, &c);
         if (c.is_point || is_trunk(abs) || c.mnt->ops->chmod == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = (uint64_t)c.mnt->ops->chmod(
-            c.mnt, c.rel, (uint32_t)frame[FRAME_A1]);
-        if (frame[FRAME_A0] == 0) {
-            /* 開いている実体の写しにも新しいモードを映す */
-            struct vfs_vnode vn;
-            struct file_entity *ent;
-            if (vfs_lookup_rel(&c, &vn) == 0 &&
-                (ent = entity_find(&vn)) != 0) {
-                ent->vn.mode = vn.mode;
+        {
+            uint64_t r = (uint64_t)c.mnt->ops->chmod(
+                c.mnt, c.rel, (uint32_t)arch_tf_arg(frame, 1));
+            arch_tf_set_ret(frame, r);
+            if (r == 0) {
+                /* 開いている実体の写しにも新しいモードを映す */
+                struct vfs_vnode vn;
+                struct file_entity *ent;
+                if (vfs_lookup_rel(&c, &vn) == 0 &&
+                    (ent = entity_find(&vn)) != 0) {
+                    ent->vn.mode = vn.mode;
+                }
             }
         }
         break;
@@ -6008,12 +6108,12 @@ static int do_syscall(uint64_t *frame)
          * 候補かを知るための口。FAT 配下は別名から合成 */
         char name[PATH_MAX];
         char abs[PATH_MAX];
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = (uint64_t)mode_of_abs(abs);
+        arch_tf_set_ret(frame, (uint64_t)mode_of_abs(abs));
         break;
     }
     case SYS_FSTAT: {
@@ -6021,15 +6121,15 @@ static int do_syscall(uint64_t *frame)
          * ファイル情報を 64 バイト固定レイアウトで書く。
          * 位置は動かさない (代用実装の lseek 往復との差) */
         struct kstat st;
-        uint64_t fd = frame[FRAME_A0];
+        uint64_t fd = arch_tf_arg(frame, 0);
         if (fd >= MAX_FD || stat_of_fd(&fd_table[fd], &st) != 0 ||
-            uaccess_copy_to_user(frame[FRAME_A1],
+            uaccess_copy_to_user(arch_tf_arg(frame, 1),
                          (const unsigned char *)&st,
                          KSTAT_SIZE) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_STAT: {
@@ -6039,17 +6139,17 @@ static int do_syscall(uint64_t *frame)
         char name[PATH_MAX];
         char abs[PATH_MAX];
         struct kstat st;
-        if (frame[FRAME_A2] != 0 ||
-            uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        if (arch_tf_arg(frame, 2) != 0 ||
+            uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0 ||
             stat_of_abs(abs, &st) != 0 ||
-            uaccess_copy_to_user(frame[FRAME_A1],
+            uaccess_copy_to_user(arch_tf_arg(frame, 1),
                          (const unsigned char *)&st,
                          KSTAT_SIZE) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_PIPE: {
@@ -6062,9 +6162,9 @@ static int do_syscall(uint64_t *frame)
         uint32_t fds[2];
         int i, rfd = -1, wfd = -1, idx = -1;
         uint64_t page;
-        if (frame[FRAME_A1] != 0 ||
-            !uaccess_range_ok(frame[FRAME_A0], sizeof(fds))) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (arch_tf_arg(frame, 1) != 0 ||
+            !uaccess_range_ok(arch_tf_arg(frame, 0), sizeof(fds))) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         for (i = 3; i < MAX_FD; i++) {
@@ -6084,7 +6184,7 @@ static int do_syscall(uint64_t *frame)
             }
         }
         if (rfd < 0 || wfd < 0 || idx < 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         {
@@ -6097,13 +6197,13 @@ static int do_syscall(uint64_t *frame)
                 }
             }
             if (free_ofd < 2) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
         }
         page = page_alloc();
         if (page == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         pipes[idx].used = 1;
@@ -6121,16 +6221,16 @@ static int do_syscall(uint64_t *frame)
         }
         fds[0] = (uint32_t)rfd;
         fds[1] = (uint32_t)wfd;
-        if (uaccess_copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                          (const unsigned char *)fds,
                          sizeof(fds)) != 0) {
             /* 範囲は確認済みなので通常来ない。来たら巻き戻す */
             fd_close_entry(&fd_table[rfd]);
             fd_close_entry(&fd_table[wfd]);
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_READV: {
@@ -6164,20 +6264,20 @@ static int do_syscall(uint64_t *frame)
         struct vfs_vnode vn;
         struct vfs_classified c;
         struct ofd *o;
-        if (frame[FRAME_A1] > 1) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (arch_tf_arg(frame, 1) > 1) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        append = (int)frame[FRAME_A1];
-        if (uaccess_copy_string(frame[FRAME_A0], name, sizeof(name)) != 0 ||
+        append = (int)arch_tf_arg(frame, 1);
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), name, sizeof(name)) != 0 ||
             resolve_path(name, abs) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         vfs_classify(abs, &c);
         if (c.is_point || is_mnt_child(abs) || is_kfs_image_abs(abs) ||
             c.mnt->ops->create == 0 || !fd_slot_available()) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (vfs_lookup_rel(&c, &vn) == 0 &&
@@ -6188,35 +6288,35 @@ static int do_syscall(uint64_t *frame)
              * fd の実体と食い違うため) */
             o = ofd_new_file(&vn, 1, 0, &err);
             if (o == 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             if (!append && entity_truncate(o->ent, 0) != 0) {
                 ofd_release(o);
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
         } else {
             if (c.mnt->ops->create(c.mnt, c.rel, append,
                                    FS_MODE_FILE, &vn) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             o = ofd_new_file(&vn, 1, 0, &err);
             if (o == 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
         }
-        frame[FRAME_A0] = (uint64_t)fd_install(o);
-        if ((int64_t)frame[FRAME_A0] < 0) {
+        arch_tf_set_ret(frame, (uint64_t)fd_install(o));
+        if ((int64_t)arch_tf_arg(frame, 0) < 0) {
             ofd_release(o);
         }
         break;
     }
     case SYS_WRITE: {
-        uint64_t fd = frame[FRAME_A0];
-        uint64_t len = frame[FRAME_A2];
+        uint64_t fd = arch_tf_arg(frame, 0);
+        uint64_t len = arch_tf_arg(frame, 2);
         unsigned char buf[256];
         uint64_t done = 0;
         if (fd >= MAX_FD || !fd_table[fd].used ||
@@ -6224,7 +6324,7 @@ static int do_syscall(uint64_t *frame)
             (fd_table[fd].ofd->kind == FD_KIND_DEVICE &&
              fd_table[fd].ofd->access == 0)) {
             /* 読み専用で開いたデバイスへは書けない */
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (fd_table[fd].ofd->kind == FD_KIND_PIPE) {
@@ -6237,10 +6337,10 @@ static int do_syscall(uint64_t *frame)
             fd_table[fd].ofd->dev != DEV_CONSOLE) {
             /* /dev/null / /dev/zero への書き込みは捨てて
              * バイト数を返す。ポインタだけは確かめる */
-            if (len > 0 && !uaccess_range_ok(frame[FRAME_A1], len)) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (len > 0 && !uaccess_range_ok(arch_tf_arg(frame, 1), len)) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
             } else {
-                frame[FRAME_A0] = len;
+                arch_tf_set_ret(frame, len);
             }
             break;
         }
@@ -6255,9 +6355,9 @@ static int do_syscall(uint64_t *frame)
                 if (chunk > sizeof(buf)) {
                     chunk = sizeof(buf);
                 }
-                if (uaccess_copy_from_user(buf, frame[FRAME_A1] + done,
+                if (uaccess_copy_from_user(buf, arch_tf_arg(frame, 1) + done,
                                    chunk) != 0) {
-                    frame[FRAME_A0] = (uint64_t)-1;
+                    arch_tf_set_ret(frame, (uint64_t)-1);
                     done = (uint64_t)-1;
                     break;
                 }
@@ -6267,20 +6367,20 @@ static int do_syscall(uint64_t *frame)
                 done += chunk;
             }
             if (done != (uint64_t)-1) {
-                frame[FRAME_A0] = done;
+                arch_tf_set_ret(frame, done);
             }
             break;
         }
         if (fd_table[fd].ofd->access == 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         /* APPEND 旗は書く直前に末尾へ寄せる
          * (doc/syscalls.md の 86 の節。バッファの範囲は
          * 先に確かめ、失敗で位置だけ動かさない) */
         if (fd_table[fd].ofd->append && len > 0) {
-            if (!uaccess_range_ok(frame[FRAME_A1], len)) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (!uaccess_range_ok(arch_tf_arg(frame, 1), len)) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             fd_table[fd].ofd->pos =
@@ -6293,8 +6393,8 @@ static int do_syscall(uint64_t *frame)
             if (chunk > sizeof(buf)) {
                 chunk = sizeof(buf);
             }
-            if (uaccess_copy_from_user(buf, frame[FRAME_A1] + done, chunk) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+            if (uaccess_copy_from_user(buf, arch_tf_arg(frame, 1) + done, chunk) != 0) {
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 done = (uint64_t)-1;
                 break;
             }
@@ -6313,7 +6413,7 @@ static int do_syscall(uint64_t *frame)
         }
         if (done != (uint64_t)-1) {
             fd_table[fd].ofd->pos += done;
-            frame[FRAME_A0] = done;
+            arch_tf_set_ret(frame, done);
         }
         break;
     }
@@ -6324,33 +6424,33 @@ static int do_syscall(uint64_t *frame)
          * 不正は -1 で、そのとき位置は変わらない。末尾より
          * 後にも動かせる (書かずに閉じればファイルは伸び
          * ない)。仕様は doc/syscalls.md の 17 番 */
-        uint64_t fd = frame[FRAME_A0];
-        int64_t off = (int64_t)frame[FRAME_A1];
+        uint64_t fd = arch_tf_arg(frame, 0);
+        int64_t off = (int64_t)arch_tf_arg(frame, 1);
         int64_t base, np;
 
         if (fd >= MAX_FD || !fd_table[fd].used ||
             fd_table[fd].ofd->kind != FD_KIND_FILE) {
             /* コンソールの fd に位置は無い */
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        if (frame[FRAME_A2] == 0) {
+        if (arch_tf_arg(frame, 2) == 0) {
             base = 0;
-        } else if (frame[FRAME_A2] == 1) {
+        } else if (arch_tf_arg(frame, 2) == 1) {
             base = (int64_t)fd_table[fd].ofd->pos;
-        } else if (frame[FRAME_A2] == 2) {
+        } else if (arch_tf_arg(frame, 2) == 2) {
             base = (int64_t)fd_table[fd].ofd->ent->vn.size;
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         np = base + off;
         if (np < 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         fd_table[fd].ofd->pos = (uint64_t)np;
-        frame[FRAME_A0] = (uint64_t)np;
+        arch_tf_set_ret(frame, (uint64_t)np);
         break;
     }
     case SYS_DUP2: {
@@ -6358,22 +6458,22 @@ static int do_syscall(uint64_t *frame)
          * する。同じ OFD への参照を増やすので、位置・
          * APPEND 旗・ロック保持を共有する。
          * 仕様は doc/syscalls.md の 18 番と標準 fd の節 */
-        uint64_t oldfd = frame[FRAME_A0];
-        uint64_t newfd = frame[FRAME_A1];
+        uint64_t oldfd = arch_tf_arg(frame, 0);
+        uint64_t newfd = arch_tf_arg(frame, 1);
         if (oldfd >= MAX_FD || newfd >= MAX_FD ||
             !fd_table[oldfd].used) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (oldfd == newfd) {
-            frame[FRAME_A0] = newfd;  /* そのまま */
+            arch_tf_set_ret(frame, newfd);  /* そのまま */
             break;
         }
         /* 先にファイルやパイプが入っていたら、差し替え前に
          * 閉じる処理を済ませる (close と同じ) */
         fd_close_entry(&fd_table[newfd]);
         fd_copy_entry(&fd_table[newfd], &fd_table[oldfd]);
-        frame[FRAME_A0] = newfd;
+        arch_tf_set_ret(frame, newfd);
         break;
     }
     case SYS_FD_KIND: {
@@ -6381,11 +6481,11 @@ static int do_syscall(uint64_t *frame)
          * 1 = コンソール入力、2 = コンソール出力、
          * 3 = デバイス、4 = パイプ) を返す。
          * 閉じている fd・範囲外は -1 */
-        uint64_t fd = frame[FRAME_A0];
+        uint64_t fd = arch_tf_arg(frame, 0);
         if (fd >= MAX_FD || !fd_table[fd].used) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = (uint64_t)fd_table[fd].ofd->kind;
+            arch_tf_set_ret(frame, (uint64_t)fd_table[fd].ofd->kind);
         }
         break;
     }
@@ -6395,29 +6495,28 @@ static int do_syscall(uint64_t *frame)
          * a0 = シグナル番号、a1 = 0 既定 / 1 無視 / 2 捕捉 /
          * -1 問い合わせ / 3 保留の確認と消去。設定時は
          * 前の動作を返す。SIGKILL は設定できない */
-        int sig = (int)frame[FRAME_A0];
-        int act = (int)frame[FRAME_A1];
+        int sig = (int)arch_tf_arg(frame, 0);
+        int act = (int)arch_tf_arg(frame, 1);
         int idx = sig_index(sig);
         int level = cur_level();
         if (sig == SIG_KILL) {
-            frame[FRAME_A0] = act == -1 ? SIG_ACT_DFL
-                                        : (uint64_t)-1;
+            arch_tf_set_ret(frame, act == -1 ? SIG_ACT_DFL
+                                        : (uint64_t)-1);
         } else if (idx < 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else if (act == -1) {
-            frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
+            arch_tf_set_ret(frame, (uint64_t)sig_disp[level][idx]);
         } else if (act == 3) {
             /* マスク中の保留はまだ届いていないので
              * 確認でも見せず、消しもしない */
             if (sig_mask[level] & (1 << idx)) {
-                frame[FRAME_A0] = 0;
+                arch_tf_set_ret(frame, 0);
             } else {
-                frame[FRAME_A0] =
-                    (sig_pending[level] & (1 << idx)) ? 1 : 0;
+                arch_tf_set_ret(frame, (sig_pending[level] & (1 << idx)) ? 1 : 0);
                 sig_pending[level] &= ~(1 << idx);
             }
         } else if (act >= 0 && act <= 2) {
-            frame[FRAME_A0] = (uint64_t)sig_disp[level][idx];
+            arch_tf_set_ret(frame, (uint64_t)sig_disp[level][idx]);
             sig_disp[level][idx] = act;
             if (act == SIG_ACT_IGN) {
                 /* 無視にしたら保留は捨てる (POSIX) */
@@ -6430,7 +6529,7 @@ static int do_syscall(uint64_t *frame)
                 sig_pending[level] &= ~(1 << idx);
             }
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         }
         break;
     }
@@ -6440,15 +6539,15 @@ static int do_syscall(uint64_t *frame)
          * 文字として配られる。設定できるのはコンソール
          * の持ち主だけ。設定した段が終わると cooked へ
          * 戻る (sig_level_cleanup)。負の引数は問い合わせ */
-        int v = (int)frame[FRAME_A0];
+        int v = (int)arch_tf_arg(frame, 0);
         if (v < 0) {
-            frame[FRAME_A0] = (uint64_t)console_raw;
+            arch_tf_set_ret(frame, (uint64_t)console_raw);
         } else if (v > 1 || cur_runner != console_owner) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
             console_raw = v;
             console_raw_level = v ? cur_level() : -1;
-            frame[FRAME_A0] = (uint64_t)console_raw;
+            arch_tf_set_ret(frame, (uint64_t)console_raw);
         }
         break;
     }
@@ -6456,12 +6555,12 @@ static int do_syscall(uint64_t *frame)
         /* getpid (83): a0 = 0 で自分の PID、1 で親 PID。
          * 根のプログラム (通常は getty) が PID 1 で、
          * 親 PID は 0。それ以外の引数は -1 */
-        if (frame[FRAME_A0] == 0) {
-            frame[FRAME_A0] = (uint64_t)cur_pid();
-        } else if (frame[FRAME_A0] == 1) {
-            frame[FRAME_A0] = (uint64_t)cur_ppid();
+        if (arch_tf_arg(frame, 0) == 0) {
+            arch_tf_set_ret(frame, (uint64_t)cur_pid());
+        } else if (arch_tf_arg(frame, 0) == 1) {
+            arch_tf_set_ret(frame, (uint64_t)cur_ppid());
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         }
         break;
     case SYS_KILL:
@@ -6486,13 +6585,13 @@ static int do_syscall(uint64_t *frame)
          * 既定なら終了 (戻らない)、捕捉なら保留を
          * 残して次の待ちの -4 / 保留確認で気づく形、
          * 無視なら捨てる */
-        int how = (int)frame[FRAME_A0];
+        int how = (int)arch_tf_arg(frame, 0);
         int level = cur_level();
         int old = sig_mask[level];
-        int want = sig_mask_from_user(frame[FRAME_A1]);
+        int want = sig_mask_from_user(arch_tf_arg(frame, 1));
         int now, deliver, i;
         if (how == -1) {
-            frame[FRAME_A0] = sig_mask_to_user(old);
+            arch_tf_set_ret(frame, sig_mask_to_user(old));
             break;
         }
         if (how == 0) {          /* SIG_BLOCK */
@@ -6502,11 +6601,11 @@ static int do_syscall(uint64_t *frame)
         } else if (how == 2) {   /* SIG_SETMASK */
             now = want;
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         sig_mask[level] = now;
-        frame[FRAME_A0] = sig_mask_to_user(old);
+        arch_tf_set_ret(frame, sig_mask_to_user(old));
         /* 今回の変更で外れたマスクの保留を届ける */
         deliver = sig_pending[level] & old & ~now;
         for (i = 0; i < 2; i++) {
@@ -6559,15 +6658,14 @@ static int do_syscall(uint64_t *frame)
          * a0 = 長さ、a1 = flags (今は 0 のみ有効。ビット 0 は
          * shared 用の予約)。仕様は doc/syscalls.md の 24 番と
          * 匿名 mmap の節、実装は vm.c の vm_mmap */
-        uint64_t va = vm_mmap(frame[FRAME_A0], frame[FRAME_A1]);
-        frame[FRAME_A0] = va != 0 ? va : (uint64_t)-1;
+        uint64_t va = vm_mmap(arch_tf_arg(frame, 0), arch_tf_arg(frame, 1));
+        arch_tf_set_ret(frame, va != 0 ? va : (uint64_t)-1);
         break;
     }
     case SYS_MUNMAP: {
         /* munmap (25): mmap で取った領域全体を返す。
          * a0 = 開始アドレス、a1 = 長さ */
-        frame[FRAME_A0] =
-            (uint64_t)vm_munmap(frame[FRAME_A0], frame[FRAME_A1]);
+        arch_tf_set_ret(frame, (uint64_t)vm_munmap(arch_tf_arg(frame, 0), arch_tf_arg(frame, 1)));
         break;
     }
     case SYS_KLOG_READ: {
@@ -6577,8 +6675,8 @@ static int do_syscall(uint64_t *frame)
          * 開始位置が最古の残存位置より前なら最古に丸めて
          * から読み始める (丸めた位置を起点に数える) */
         char kbuf[256];
-        uint64_t off = frame[FRAME_A2];
-        uint64_t max = frame[FRAME_A1];
+        uint64_t off = arch_tf_arg(frame, 2);
+        uint64_t max = arch_tf_arg(frame, 1);
         uint64_t done = 0;
         if (off < klog_oldest()) {
             off = klog_oldest();
@@ -6593,9 +6691,9 @@ static int do_syscall(uint64_t *frame)
             if (got == 0) {
                 break;  /* 最新まで読んだ */
             }
-            if (uaccess_copy_to_user(frame[FRAME_A0] + done,
+            if (uaccess_copy_to_user(arch_tf_arg(frame, 0) + done,
                              (const unsigned char *)kbuf, got) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 done = (uint64_t)-1;
                 break;
             }
@@ -6605,7 +6703,7 @@ static int do_syscall(uint64_t *frame)
             }
         }
         if (done != (uint64_t)-1) {
-            frame[FRAME_A0] = done;
+            arch_tf_set_ret(frame, done);
         }
         break;
     }
@@ -6618,49 +6716,49 @@ static int do_syscall(uint64_t *frame)
          * 1 回分をここで一気に写すので、他の走者の記録と
          * 行の途中で混ざらない */
         char kbuf[256];
-        uint64_t len = frame[FRAME_A1];
+        uint64_t len = arch_tf_arg(frame, 1);
         uint64_t i;
         if (len > sizeof(kbuf)) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (len > 0 &&
             uaccess_copy_from_user((unsigned char *)kbuf,
-                           frame[FRAME_A0], len) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+                           arch_tf_arg(frame, 0), len) != 0) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         for (i = 0; i < len; i++) {
             lkputc(kbuf[i]);
         }
-        frame[FRAME_A0] = len;
+        arch_tf_set_ret(frame, len);
         break;
     }
     case SYS_UPTIME:
         /* 引数なし。起動以来のミリ秒を a0 に返す。
          * 実分解能は 100ms (タイマ割り込みの間隔)。
          * 仕様は doc/syscalls.md の 31 番 */
-        frame[FRAME_A0] = trap_uptime_ms();
+        arch_tf_set_ret(frame, trap_uptime_ms());
         break;
     case SYS_PERF_READ:
         /* a0 = 種類 (0 = サイクル数、1 = 実行命令数)。
          * カウンタの現在値 (64 ビット) を a0 に返す。
          * 不正な種類は -1。仕様は doc/syscalls.md の 33 番 */
-        frame[FRAME_A0] = trap_perf_read(frame[FRAME_A0]);
+        arch_tf_set_ret(frame, arch_perf_read(arch_tf_arg(frame, 0)));
         break;
     case SYS_AUDIO_OPEN: {
         /* a0 = サンプルレート (Hz)、a1 = チャンネル数
          * (1 または 2)。同時に開けるのは 1 本だけ */
-        uint64_t channels = frame[FRAME_A1];
+        uint64_t channels = arch_tf_arg(frame, 1);
         if (audio_open_flag || (channels != 1 && channels != 2)) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
 #if BOARD_FEATURE_AUDIO
         /* 実ドライバが対応できない組み合わせは -1 で、
          * open 自体を失敗させる */
-        if (board_audio_open(frame[FRAME_A0], channels) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (board_audio_open(arch_tf_arg(frame, 0), channels) != 0) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
 #endif
@@ -6670,9 +6768,9 @@ static int do_syscall(uint64_t *frame)
          * そちらへ送る。居なければダミーのまま。
          * 対応できないレートは open を失敗させる */
         if (host_audio_present()) {
-            if (host_audio_open(frame[FRAME_A0],
+            if (host_audio_open(arch_tf_arg(frame, 0),
                                 channels) != 0) {
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 break;
             }
             audio_host_flag = 1;
@@ -6680,7 +6778,7 @@ static int do_syscall(uint64_t *frame)
 #endif
         audio_open_flag = 1;
         audio_owner_level = cur_level();
-        audio_rate = frame[FRAME_A0];
+        audio_rate = arch_tf_arg(frame, 0);
         audio_channels = channels;
         audio_fnv = FNV1A64_OFFSET;
         audio_samples = 0;
@@ -6728,9 +6826,9 @@ static int do_syscall(uint64_t *frame)
                 audio_feed_hart1 = 1;
             }
         }
-        sbi_set_timer(timer_arm_value());
+        arch_timer_rearm(timer_arm_value());
 #endif
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_AUDIO_WRITE: {
@@ -6738,17 +6836,17 @@ static int do_syscall(uint64_t *frame)
          * (int16 の個数)。受けたバイト列で FNV-1a を更新
          * しながら運ぶ。実ドライバのあるボードでは、塊
          * ごとにリングバッファへ入れる (追補3) */
-        uint64_t nsamples = frame[FRAME_A1];
+        uint64_t nsamples = arch_tf_arg(frame, 1);
         uint64_t nbytes;
         unsigned char buf[256];
         uint64_t done = 0;
         int interrupted = 0;
         if (!audio_open_flag || nsamples > (uint64_t)-1 / 2) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         if (nsamples == 0) {
-            frame[FRAME_A0] = 0;
+            arch_tf_set_ret(frame, 0);
             break;
         }
         nbytes = nsamples * 2;
@@ -6758,8 +6856,8 @@ static int do_syscall(uint64_t *frame)
          * ページごと (バイトごとだと、最初のフレームを
          * 流す前にページ表引きだけで数 ms 食い、浅い
          * I2S FIFO が書き込みのたびに枯れる) */
-        if (!uaccess_range_ok(frame[FRAME_A0], nbytes)) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (!uaccess_range_ok(arch_tf_arg(frame, 0), nbytes)) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         /* ユーザーメモリから小分けに運びながらハッシュする */
@@ -6769,10 +6867,10 @@ static int do_syscall(uint64_t *frame)
             if (chunk > sizeof(buf)) {
                 chunk = sizeof(buf);
             }
-            if (uaccess_copy_from_user_bulk(buf, frame[FRAME_A0] + done,
+            if (uaccess_copy_from_user_bulk(buf, arch_tf_arg(frame, 0) + done,
                                     chunk) != 0) {
                 /* 全範囲を確認済みなので、ここへは来ないはず */
-                frame[FRAME_A0] = (uint64_t)-1;
+                arch_tf_set_ret(frame, (uint64_t)-1);
                 done = (uint64_t)-1;
                 break;
             }
@@ -6859,8 +6957,8 @@ static int do_syscall(uint64_t *frame)
              * 残りを再送する契約 (doc/syscalls.md 41)。
              * 1 件も受け付けていない打ち切りは -4 */
             audio_samples += done / 2;
-            frame[FRAME_A0] = (interrupted && done == 0)
-                ? (uint64_t)SIG_EINTR : done / 2;
+            arch_tf_set_ret(frame, (interrupted && done == 0)
+                ? (uint64_t)SIG_EINTR : done / 2);
         }
         break;
     }
@@ -6868,7 +6966,7 @@ static int do_syscall(uint64_t *frame)
         /* 閉じる。受けた流れの要約をカーネルログへ 1 行残す
          * (テストは dmesg 経由でこの行を照合する) */
         if (!audio_open_flag) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
 #if BOARD_FEATURE_AUDIO
@@ -6886,7 +6984,7 @@ static int do_syscall(uint64_t *frame)
              * いたら止めてよい (中身は 0)。上限 (2 秒) を
              * 超えたらチャンネルを止めて落とす (close は
              * 必ず完了させる) */
-            uint64_t t0 = r_time();
+            uint64_t t0 = arch_time_raw();
             audio_dma_closing = 1;
             for (;;) {
                 if (dma_block_active && dma_block_silence) {
@@ -6898,7 +6996,7 @@ static int do_syscall(uint64_t *frame)
                     break;
                 }
                 audio_dma_step();
-                if (r_time() - t0 > (uint64_t)TIMER_HZ * 2) {
+                if (arch_time_raw() - t0 > (uint64_t)arch_time_freq() * 2) {
                     break;
                 }
                 sched_poll();
@@ -6929,7 +7027,7 @@ static int do_syscall(uint64_t *frame)
         kput_dec(audio_out_frames);
         kputs(" span_ms=");
         kput_dec(audio_first_arm == 0 ? 0 :
-                 (r_time() - audio_first_arm) * 1000 / TIMER_HZ);
+                 (arch_time_raw() - audio_first_arm) * 1000 / arch_time_freq());
         kputs(" step_gap_max=");
         kput_dec(audio_step_gap_max_us);
         kputc('\n');
@@ -6957,11 +7055,11 @@ static int do_syscall(uint64_t *frame)
                 !(played == 0 &&
                   host_audio_free() < 64u * 1024u)) {
                 uint64_t last_played = played;
-                uint64_t last_move = r_time();
-                uint64_t deadline = r_time()
+                uint64_t last_move = arch_time_raw();
+                uint64_t deadline = arch_time_raw()
                     + ((written - played) /
                        (audio_rate ? audio_rate : 8000) + 10)
-                      * (uint64_t)TIMER_HZ;
+                      * (uint64_t)arch_time_freq();
                 while (played < written) {
                     if (signal_poll_input(frame)) {
                         return 1; /* 走者切り替え済み */
@@ -6975,12 +7073,12 @@ static int do_syscall(uint64_t *frame)
                     played = host_audio_played();
                     if (played != last_played) {
                         last_played = played;
-                        last_move = r_time();
-                    } else if (r_time() - last_move >
-                               (uint64_t)TIMER_HZ * 2) {
+                        last_move = arch_time_raw();
+                    } else if (arch_time_raw() - last_move >
+                               (uint64_t)arch_time_freq() * 2) {
                         break; /* ホストが止まった */
                     }
-                    if (r_time() > deadline) {
+                    if (arch_time_raw() > deadline) {
                         break;
                     }
                 }
@@ -7002,8 +7100,8 @@ static int do_syscall(uint64_t *frame)
             kputs(" fnv=");
             kput_hex16(audio_fnv);
             kputc('\n');
-            frame[FRAME_A0] = interrupted
-                ? (uint64_t)SIG_EINTR : 0;
+            arch_tf_set_ret(frame, interrupted
+                ? (uint64_t)SIG_EINTR : 0);
             break;
         }
         audio_open_flag = 0;
@@ -7020,7 +7118,7 @@ static int do_syscall(uint64_t *frame)
         kputs(" fnv=");
         kput_hex16(audio_fnv);
         kputc('\n');
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_AUDIO_SET_VOLUME: {
@@ -7028,14 +7126,14 @@ static int do_syscall(uint64_t *frame)
          * 範囲外は 5 に丸める)。負なら問い合わせのみ。
          * 戻り値は設定後のシフト値。仕様は
          * doc/syscalls.md の 50 番 */
-        int64_t v = (int64_t)frame[FRAME_A0];
+        int64_t v = (int64_t)arch_tf_arg(frame, 0);
         if (v >= 0) {
             if (v > AUDIO_VOL_MUTE) {
                 v = AUDIO_VOL_MUTE;
             }
             audio_vol_shift = (int)v;
         }
-        frame[FRAME_A0] = (uint64_t)audio_vol_shift;
+        arch_tf_set_ret(frame, (uint64_t)audio_vol_shift);
         break;
     }
     case SYS_GFX_INFO: {
@@ -7043,72 +7141,72 @@ static int do_syscall(uint64_t *frame)
          * u32 x4 で書く (doc/gfx-design.md) */
         uint32_t out[4];
         gfx_info(cur_runner, out);
-        if (uaccess_copy_to_user(frame[FRAME_A0],
+        if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                          (const unsigned char *)out, 16) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = 0;
+            arch_tf_set_ret(frame, 0);
         }
         break;
     }
     case SYS_GFX_CLEAR:
         /* a0 = 色 (RGB565)。自分の窓の内容領域を消す */
-        gfx_clear(cur_runner, (uint32_t)frame[FRAME_A0]);
-        frame[FRAME_A0] = 0;
+        gfx_clear(cur_runner, (uint32_t)arch_tf_arg(frame, 0));
+        arch_tf_set_ret(frame, 0);
         break;
     case SYS_GFX_RECT:
         /* a0 = x | (y<<16)、a1 = w | (h<<16)、a2 = 色。
          * 座標は窓の中の相対座標 (クリップは gfx 側) */
         gfx_rect(cur_runner,
-                 (int)(frame[FRAME_A0] & 0xFFFF),
-                 (int)(frame[FRAME_A0] >> 16),
-                 (int)(frame[FRAME_A1] & 0xFFFF),
-                 (int)(frame[FRAME_A1] >> 16),
-                 (uint32_t)frame[FRAME_A2]);
-        frame[FRAME_A0] = 0;
+                 (int)(arch_tf_arg(frame, 0) & 0xFFFF),
+                 (int)(arch_tf_arg(frame, 0) >> 16),
+                 (int)(arch_tf_arg(frame, 1) & 0xFFFF),
+                 (int)(arch_tf_arg(frame, 1) >> 16),
+                 (uint32_t)arch_tf_arg(frame, 2));
+        arch_tf_set_ret(frame, 0);
         break;
     case SYS_GFX_TEXT: {
         /* a0 = x | (y<<16)、a1 = 文字列、a2 = 色 |
          * (scale<<16)。文字列はカーネルに写してから描く
          * (最大 48 文字。写せなければ -1) */
         char buf[49];
-        if (uaccess_copy_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (uaccess_copy_string(arch_tf_arg(frame, 1), buf, sizeof(buf)) != 0) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         gfx_text(cur_runner,
-                 (int)(frame[FRAME_A0] & 0xFFFF),
-                 (int)(frame[FRAME_A0] >> 16),
+                 (int)(arch_tf_arg(frame, 0) & 0xFFFF),
+                 (int)(arch_tf_arg(frame, 0) >> 16),
                  buf,
-                 (int)(frame[FRAME_A2] >> 16),
-                 (uint32_t)frame[FRAME_A2]);
-        frame[FRAME_A0] = 0;
+                 (int)(arch_tf_arg(frame, 2) >> 16),
+                 (uint32_t)arch_tf_arg(frame, 2));
+        arch_tf_set_ret(frame, 0);
         break;
     }
     case SYS_GFX_LINE:
         /* a0 = x0 | (y0<<16)、a1 = x1 | (y1<<16)、a2 = 色 */
         gfx_line(cur_runner,
-                 (int)(frame[FRAME_A0] & 0xFFFF),
-                 (int)(frame[FRAME_A0] >> 16),
-                 (int)(frame[FRAME_A1] & 0xFFFF),
-                 (int)(frame[FRAME_A1] >> 16),
-                 (uint32_t)frame[FRAME_A2]);
-        frame[FRAME_A0] = 0;
+                 (int)(arch_tf_arg(frame, 0) & 0xFFFF),
+                 (int)(arch_tf_arg(frame, 0) >> 16),
+                 (int)(arch_tf_arg(frame, 1) & 0xFFFF),
+                 (int)(arch_tf_arg(frame, 1) >> 16),
+                 (uint32_t)arch_tf_arg(frame, 2));
+        arch_tf_set_ret(frame, 0);
         break;
     case SYS_GFX_LAYOUT:
         /* a0 = 要求 (0 = 解放、1 = 帯の窓、2 = 全画面)。
          * 仕様は doc/syscalls.md の 51 番 */
-        frame[FRAME_A0] = (uint64_t)gfx_layout(cur_runner,
-                                               (int)frame[FRAME_A0]);
+        arch_tf_set_ret(frame, (uint64_t)gfx_layout(cur_runner,
+                                               (int)arch_tf_arg(frame, 0)));
         break;
     case SYS_SAVER_QUERY:
         /* セーバーの起動要求 (doc/screensaver-design.md)。
          * 起動できるのはコンソールの前面プログラム
          * (getty 配下のシェルを含む) だけ */
         if (cur_runner != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = (uint64_t)saver_query();
+            arch_tf_set_ret(frame, (uint64_t)saver_query());
         }
         break;
     case SYS_AUDIO_CLOCK: {
@@ -7119,23 +7217,23 @@ static int do_syscall(uint64_t *frame)
          * 開いていないときと知らない種類は -1。
          * 仕様は doc/syscalls.md の 53 番 */
         if (!audio_open_flag) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        if (frame[FRAME_A0] == 0) {
-            frame[FRAME_A0] = audio_played_frames();
-        } else if (frame[FRAME_A0] == 1) {
-            frame[FRAME_A0] = audio_written_frames()
-                - audio_played_frames();
-        } else if (frame[FRAME_A0] == 2) {
+        if (arch_tf_arg(frame, 0) == 0) {
+            arch_tf_set_ret(frame, audio_played_frames());
+        } else if (arch_tf_arg(frame, 0) == 1) {
+            arch_tf_set_ret(frame, audio_written_frames()
+                - audio_played_frames());
+        } else if (arch_tf_arg(frame, 0) == 2) {
 #if BOARD_FEATURE_AUDIO
             uint64_t rate = board_audio_actual_rate();
-            frame[FRAME_A0] = rate ? rate : audio_rate;
+            arch_tf_set_ret(frame, rate ? rate : audio_rate);
 #else
-            frame[FRAME_A0] = audio_rate;
+            arch_tf_set_ret(frame, audio_rate);
 #endif
         } else {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         }
         break;
     }
@@ -7143,18 +7241,18 @@ static int do_syscall(uint64_t *frame)
         /* セッションの putc の行き先 (VT 週末版 W1)。
          * a0 = 0/1/2 で設定、負なら問い合わせのみ。
          * 仕様は doc/syscalls.md の 54 番 */
-        int64_t v = (int64_t)frame[FRAME_A0];
+        int64_t v = (int64_t)arch_tf_arg(frame, 0);
         if (v < 0) {
             /* 問い合わせはどの走者からでも呼べる (vtcon
              * が行き先を知るための口)。設定だけ前面限定 */
-            frame[FRAME_A0] = (uint64_t)session_out_mode;
+            arch_tf_set_ret(frame, (uint64_t)session_out_mode);
         } else if (cur_runner != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else if (v > 2) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
             session_out_mode = (int)v;
-            frame[FRAME_A0] = (uint64_t)session_out_mode;
+            arch_tf_set_ret(frame, (uint64_t)session_out_mode);
         }
         break;
     }
@@ -7163,11 +7261,11 @@ static int do_syscall(uint64_t *frame)
          * (VT 週末版 W1)。a0 = バッファ、a1 = 最大
          * バイト数 (256 まで)。仕様は doc/syscalls.md
          * の 55 番。どの走者からでも呼べる */
-        int max = (int)frame[FRAME_A1];
+        int max = (int)arch_tf_arg(frame, 1);
         int n = 0;
         char buf[256];
         if (max < 0 || max > 256) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         while (n < max && lcd_con_tail != lcd_con_head) {
@@ -7179,12 +7277,12 @@ static int do_syscall(uint64_t *frame)
             n++;
         }
         if (n == 0) {
-            frame[FRAME_A0] = 0;
-        } else if (uaccess_copy_to_user(frame[FRAME_A0],
+            arch_tf_set_ret(frame, 0);
+        } else if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                                 (const unsigned char *)buf, n) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = (uint64_t)n;
+            arch_tf_set_ret(frame, (uint64_t)n);
         }
         break;
     }
@@ -7195,10 +7293,10 @@ static int do_syscall(uint64_t *frame)
          * 返せる)。次の getc が押し戻された文字を最初に
          * 受け取る */
         if (cur_runner != console_owner) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = (uint64_t)input_ungetc(
-                (int)(frame[FRAME_A0] & 0xFF));
+            arch_tf_set_ret(frame, (uint64_t)input_ungetc(
+                (int)(arch_tf_arg(frame, 0) & 0xFF)));
         }
         break;
     }
@@ -7209,13 +7307,13 @@ static int do_syscall(uint64_t *frame)
          * でも呼べる */
         int ev[4];
         if (!input_read_event(ev)) {
-            frame[FRAME_A0] = 0;
-        } else if (uaccess_copy_to_user(frame[FRAME_A0],
+            arch_tf_set_ret(frame, 0);
+        } else if (uaccess_copy_to_user(arch_tf_arg(frame, 0),
                                 (const unsigned char *)ev,
                                 sizeof(ev)) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
         } else {
-            frame[FRAME_A0] = 1;
+            arch_tf_set_ret(frame, 1);
         }
         break;
     }
@@ -7224,16 +7322,16 @@ static int do_syscall(uint64_t *frame)
          * (doc/oled-design.md)。最大 175 文字 (8 行 x 21 文字
          * + 改行の合図)。写せなければ -1、OLED が無くても -1 */
         char buf[176];
-        if (uaccess_copy_string(frame[FRAME_A0], buf, sizeof(buf)) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        if (uaccess_copy_string(arch_tf_arg(frame, 0), buf, sizeof(buf)) != 0) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = (uint64_t)oled_text_multi(buf);
+        arch_tf_set_ret(frame, (uint64_t)oled_text_multi(buf));
         break;
     }
     case SYS_OLED_CLEAR:
         /* OLED を消去して転送する。無いときは -1 */
-        frame[FRAME_A0] = (uint64_t)oled_clear_flush();
+        arch_tf_set_ret(frame, (uint64_t)oled_clear_flush());
         break;
     case SYS_OLED_LINE: {
         /* a0 = 行 (0〜7)、a1 = 文字列 (21 文字まで)。
@@ -7241,12 +7339,12 @@ static int do_syscall(uint64_t *frame)
          * (doc/screen-layer-design.md 段2)。OLED が無ければ
          * -1、行が範囲外なら -2、ポインタが範囲外なら -1 */
         char buf[24];
-        long row = (long)frame[FRAME_A0];
-        if (uaccess_copy_string(frame[FRAME_A1], buf, sizeof(buf)) != 0) {
-            frame[FRAME_A0] = (uint64_t)-1;
+        long row = (long)arch_tf_arg(frame, 0);
+        if (uaccess_copy_string(arch_tf_arg(frame, 1), buf, sizeof(buf)) != 0) {
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
-        frame[FRAME_A0] = (uint64_t)oled_line((int)row, buf);
+        arch_tf_set_ret(frame, (uint64_t)oled_line((int)row, buf));
         break;
     }
     case SYS_HOST_BRIDGE: {
@@ -7263,8 +7361,8 @@ static int do_syscall(uint64_t *frame)
         /* a0 = 1 で表示の持ち主を宣言、0 で解放
          * (WM 段2、doc/wm-design.md 案B)。仕様は
          * doc/syscalls.md の 70 番 */
-        frame[FRAME_A0] = (uint64_t)gfx_fb_claim(
-            cur_level(), (int)frame[FRAME_A0]);
+        arch_tf_set_ret(frame, (uint64_t)gfx_fb_claim(
+            cur_level(), (int)arch_tf_arg(frame, 0)));
         break;
     case SYS_FB_FLUSH: {
         /* a0 = バッファ先頭、a1 = ストライド (バイト)、
@@ -7277,27 +7375,27 @@ static int do_syscall(uint64_t *frame)
          * 失敗して半分だけ描かれる形を避ける) */
         static unsigned char fb_row[320 * 2];
         int level = cur_level();
-        uint64_t buf = frame[FRAME_A0];
-        uint64_t stride = frame[FRAME_A1];
-        int x = (int)(frame[FRAME_A2] & 0xFFFF);
-        int y = (int)(frame[FRAME_A2] >> 16);
-        int w = (int)(frame[FRAME_A3] & 0xFFFF);
-        int h = (int)(frame[FRAME_A3] >> 16);
+        uint64_t buf = arch_tf_arg(frame, 0);
+        uint64_t stride = arch_tf_arg(frame, 1);
+        int x = (int)(arch_tf_arg(frame, 2) & 0xFFFF);
+        int y = (int)(arch_tf_arg(frame, 2) >> 16);
+        int w = (int)(arch_tf_arg(frame, 3) & 0xFFFF);
+        int h = (int)(arch_tf_arg(frame, 3) >> 16);
         int r, ok = 1;
         uint64_t fnv = 14695981039346656037ULL;  /* FNV-1a 64bit */
 
         if (gfx_fb_owner_level() != level) {
-            frame[FRAME_A0] = (uint64_t)-1;  /* 持ち主以外は送れない */
+            arch_tf_set_ret(frame, (uint64_t)-1);  /* 持ち主以外は送れない */
             break;
         }
         if (stride < (uint64_t)w * 2) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         /* 画面でクリップする (はみ出しは捨てる) */
         if (x >= gfx_screen_w() || y >= gfx_screen_h() ||
             w == 0 || h == 0) {
-            frame[FRAME_A0] = 0;   /* 空の矩形は何もしない */
+            arch_tf_set_ret(frame, 0);   /* 空の矩形は何もしない */
             break;
         }
         if (w > gfx_screen_w() - x) {
@@ -7314,7 +7412,7 @@ static int do_syscall(uint64_t *frame)
             }
         }
         if (!ok) {
-            frame[FRAME_A0] = (uint64_t)-1;
+            arch_tf_set_ret(frame, (uint64_t)-1);
             break;
         }
         for (r = 0; r < h; r++) {
@@ -7339,19 +7437,19 @@ static int do_syscall(uint64_t *frame)
 #endif
         }
         gfx_fb_flush_log(level, x, y, w, h, fnv);
-        frame[FRAME_A0] = 0;
+        arch_tf_set_ret(frame, 0);
         break;
     }
     default:
         kputs("trap: unknown syscall ");
         put_dec(num);
         kputc('\n');
-        frame[FRAME_A0] = (uint64_t)-1;
+        arch_tf_set_ret(frame, (uint64_t)-1);
         break;
     }
 
-    /* ecall の次の命令から再開させる (sepc を 1 命令分進める) */
-    w_sepc(r_sepc() + 4);
+    /* syscall の次の命令から再開させる */
+    arch_tf_advance_syscall(frame);
     return 0;
 }
 
@@ -7359,7 +7457,7 @@ static int do_syscall(uint64_t *frame)
  * frame: 退避したレジスタ一式。from_user: ユーザーモードからの
  * トラップなら 1、カーネル自身なら 0。 */
 
-void trap_handler(uint64_t *frame, int from_user)
+void trap_handler(struct arch_trap_frame *frame, int from_user)
 {
     uint64_t scause = r_scause();
     int is_interrupt = (int)(scause >> 63);
