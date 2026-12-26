@@ -20,6 +20,8 @@
  * virt では fb_flush の FNV で描画内容を照合できる)。
  */
 
+#include "kosaba_syscall.h"
+
 #define SYS_PUTC 1
 #define SYS_GETC 2
 #define SYS_EXIT 3
@@ -42,30 +44,13 @@
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
-    register long r0 asm("a0") = a0;
-    register long r1 asm("a1") = a1;
-    register long r2 asm("a2") = a2;
-    register long r7 asm("a7") = num;
-    asm volatile("ecall"
-                 : "+r"(r0)
-                 : "r"(r1), "r"(r2), "r"(r7)
-                 : "memory");
-    return r0;
+    return kosaba_syscall3((long)num, (long)a0, (long)a1, (long)a2);
 }
 
 /* fb_flush (71) は引数が 4 つ要るので a3 まで渡す版 */
 static long syscall4(long num, long a0, long a1, long a2, long a3)
 {
-    register long r0 asm("a0") = a0;
-    register long r1 asm("a1") = a1;
-    register long r2 asm("a2") = a2;
-    register long r3 asm("a3") = a3;
-    register long r7 asm("a7") = num;
-    asm volatile("ecall"
-                 : "+r"(r0)
-                 : "r"(r1), "r"(r2), "r"(r3), "r"(r7)
-                 : "memory");
-    return r0;
+    return kosaba_syscall5((long)num, (long)a0, (long)a1, (long)a2, (long)a3, 0);
 }
 
 static void puts_(const char *s)

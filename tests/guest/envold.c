@@ -9,21 +9,15 @@
  * "envold ok" と子の envget 行で判定する。
  */
 
+#include "kosaba_syscall.h"
+
 #define SYS_EXIT 3
 #define SYS_WRITE 10
 #define SYS_EXEC 8
 
 static long syscall3(long num, long a0, long a1, long a2)
 {
-    register long r0 asm("a0") = a0;
-    register long r1 asm("a1") = a1;
-    register long r2 asm("a2") = a2;
-    register long r7 asm("a7") = num;
-    asm volatile("ecall"
-                 : "+r"(r0)
-                 : "r"(r1), "r"(r2), "r"(r7)
-                 : "memory");
-    return r0;
+    return kosaba_syscall3((long)num, (long)a0, (long)a1, (long)a2);
 }
 
 static void put_str(const char *s)
