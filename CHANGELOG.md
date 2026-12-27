@@ -31,6 +31,15 @@
 
 ### 追加
 
+- krane (IdeaPad Duet / MT8183) 実機対応の準備段3。
+  MT8183 ボード層 (kernel/boards/krane/) を新設し、
+  任意ロード位置からの自己リロケーション、DTB 由来の
+  GICv3 アドレス・GICR_TYPER アフィニティ走査、SimpleFB
+  の Normal Non-Cacheable マッピング、Depthcharge 向け
+  FIT / USB イメージ生成ツール (tools/image/make_krane_fit.py、
+  make_krane_usb.sh) と起動手順書 (doc/krane-boot.md) を
+  追加した。ビルド・FIT 構造・自己リロケーション＋1200x1920
+  SimpleFB 起動はエミュレータ上で検証済み、実機は未着のため未確認
 - krane (IdeaPad Duet / MT8183) 実機対応の準備段1・段2。
   共通層にアーキ非依存の最小 FDT (DTB) パーサ
   (kernel/common/fdt.c) を追加し、Arm64 側に Linux
