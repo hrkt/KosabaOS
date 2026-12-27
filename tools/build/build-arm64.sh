@@ -162,6 +162,7 @@ echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
     "$KBOARDS/$BOARD"/*.S "$KCOMMON/kernel.c" "$KBOARDS/$BOARD"/*.c \
     "$KARCH/trap.S" "$KARCH/trap.c" "$KARCH/uaccess.c" "$KARCH/vm.c" \
     "$KCOMMON/page.c" "$KCOMMON/mem.c" "$KCOMMON/klog.c" "$KCOMMON/time.c" \
+    "$KCOMMON/fdt.c" \
     "$KARCH/user.S" "$KARCH/embed.S" "$KCOMMON/proc.c" "$KCOMMON/uproc.c" \
     "$KCOMMON/syscall.c" "$KARCH/switch.S" "$KCOMMON/elf.c" \
     "$KCOMMON/fs.c" "$KCOMMON/fat.c" "$KCOMMON/vfs.c" "$KCOMMON/path.c" \
