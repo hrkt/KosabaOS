@@ -34,6 +34,9 @@
 #include "host_audio.h" /* 仮想オーディオのプローブ (Wasm デモ連携) */
 #include "gfx.h"    /* プローブ後のデスクトップ描き直し用 */
 #include "version.h" /* カーネルのバージョン文字列 */
+#if defined(BOARD_FEATURE_EARLY_INIT) && BOARD_FEATURE_EARLY_INIT
+extern void board_early_init(void);
+#endif
 #if BOARD_FEATURE_LCD
 #include "lcd.h"  /* ボード付属 LCD へのステータス表示 (k210 のみ) */
 
@@ -277,6 +280,9 @@ void kmain(void)
 {
     uart_init();
     print_boot_logo();
+#if defined(BOARD_FEATURE_EARLY_INIT) && BOARD_FEATURE_EARLY_INIT
+    board_early_init();
+#endif
 #if BOARD_FEATURE_LCD
     /* LCD にロゴと状態表示を出す。ロゴはビットマップ、
      * 進行はブロックの点灯で示す (doc/userland-design.md

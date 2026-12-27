@@ -35,6 +35,9 @@ SECTIONS {
     __bss_end = .;
   }
 
+  /* Linux Arm64 Image ヘッダの image_size 用 (BSS を含む全体占有サイズ) */
+  __image_size = __bss_end - _start;
+
   ASSERT(__bss_end <= 0x44000000,
          "kernel BSS overflows into the page pool (see boards/arm64-virt/board.h)")
 }
