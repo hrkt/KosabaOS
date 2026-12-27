@@ -21,12 +21,34 @@
 #include "panic.h"
 
 /* --- GICv3 レジスタ定義 (Distributor / Redistributor) ---------------- */
-#define GICD_CTLR       (*(volatile uint32_t *)(BOARD_GICD_BASE + 0x0000ULL))
-#define GICR_WAKER      (*(volatile uint32_t *)(BOARD_GICR_BASE + 0x0014ULL))
-#define GICR_SGI_BASE   (BOARD_GICR_BASE + 0x10000ULL)
-#define GICR_IGROUPR0   (*(volatile uint32_t *)(GICR_SGI_BASE + 0x0080ULL))
-#define GICR_ISENABLER0 (*(volatile uint32_t *)(GICR_SGI_BASE + 0x0100ULL))
-#define GICR_IPRIORITYR ((volatile uint8_t *)(GICR_SGI_BASE + 0x0400ULL))
+extern uint64_t boot_gicd_base;
+extern uint64_t boot_gicr_base;
+
+#define GICR_STRIDE     0x20000ULL
+
+static uint64_t gicv3_find_gicr(uint64_t gicr_base)
+{
+    uint64_t mpidr, aff;
+    uint64_t cur = gicr_base;
+    int i;
+
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    /* Affinity: Aff3[39:32] | Aff2[23:16] | Aff1[15:8] | Aff0[7:0] */
+    aff = ((mpidr & 0x00FFFFFFULL) | ((mpidr >> 8) & 0xFF000000ULL));
+
+    for (i = 0; i < 64; i++) {
+        uint64_t typer = *(volatile uint64_t *)(uintptr_t)(cur + 0x0008ULL);
+        uint64_t r_aff = (typer >> 32) & 0xFFFFFFFFULL;
+        if (r_aff == aff) {
+            return cur;
+        }
+        if (typer & (1ULL << 4)) { /* GICR_TYPER.Last */
+            break;
+        }
+        cur += GICR_STRIDE;
+    }
+    return gicr_base;
+}
 
 static inline uint64_t r_cntpct(void)
 {
@@ -80,6 +102,10 @@ static inline void gic_write_eoir1(uint32_t intid)
 
 static void gicv3_init(void)
 {
+    uint64_t gicd = boot_gicd_base != 0ULL ? boot_gicd_base : BOARD_GICD_BASE;
+    uint64_t gicr_root = boot_gicr_base != 0ULL ? boot_gicr_base : BOARD_GICR_BASE;
+    uint64_t gicr = gicv3_find_gicr(gicr_root);
+    uint64_t sgi = gicr + 0x10000ULL;
     uint64_t sre;
 
     /* CPU 側システムレジスタインターフェースを有効化 (ICC_SRE_EL1.SRE = 1) */
@@ -88,17 +114,17 @@ static void gicv3_init(void)
     __asm__ volatile("msr S3_0_C12_C12_5, %0; isb" : : "r"(sre));
 
     /* Distributor: ARE_NS (bit4) | EnableGrp1NS (bit1) */
-    GICD_CTLR = (1U << 4) | (1U << 1);
+    *(volatile uint32_t *)(uintptr_t)(gicd + 0x0000ULL) = (1U << 4) | (1U << 1);
 
     /* Redistributor を起床させる (ProcessorSleep = 0 → ChildrenAsleep == 0 待ち) */
-    GICR_WAKER &= ~(1U << 1);
-    while (GICR_WAKER & (1U << 2)) {
+    *(volatile uint32_t *)(uintptr_t)(gicr + 0x0014ULL) &= ~(1U << 1);
+    while (*(volatile uint32_t *)(uintptr_t)(gicr + 0x0014ULL) & (1U << 2)) {
     }
 
     /* Non-secure Physical Timer PPI (INTID 30) を Group 1 NS・優先度 0x80 で有効化 */
-    GICR_IGROUPR0 |= (1U << BOARD_TIMER_IRQ);
-    GICR_IPRIORITYR[BOARD_TIMER_IRQ] = 0x80;
-    GICR_ISENABLER0 = (1U << BOARD_TIMER_IRQ);
+    *(volatile uint32_t *)(uintptr_t)(sgi + 0x0080ULL) |= (1U << BOARD_TIMER_IRQ);
+    ((volatile uint8_t *)(uintptr_t)(sgi + 0x0400ULL))[BOARD_TIMER_IRQ] = 0x80;
+    *(volatile uint32_t *)(uintptr_t)(sgi + 0x0100ULL) = (1U << BOARD_TIMER_IRQ);
 
     /* CPU インタフェース: 優先度マスク 0xFF、Group 1 割り込み有効 */
     __asm__ volatile("msr S3_0_C4_C6_0, %0" : : "r"(0xFFULL)); /* ICC_PMR_EL1 */

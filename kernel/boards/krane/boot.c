@@ -1,0 +1,250 @@
+/* kernel/boards/krane/boot.c -- krane (MT8183) 起動時 DTB 読み取り
+ *
+ * Depthcharge が渡す DTB (x0) から、MT8183 の GICv3・UART0・PSCI・
+ * SimpleFB・initrd の物理アドレスと属性を MMU 有効化前に読み取る。
+ */
+
+#include <stdint.h>
+#include "board.h"
+#include "fdt.h"
+#include "klog.h"
+
+uint64_t boot_dtb_pa;
+uint64_t boot_initial_el;
+uint64_t boot_gicd_base;
+uint64_t boot_gicr_base;
+uint64_t boot_uart_base;
+int boot_has_uart;
+int boot_psci_use_smc;
+
+/* DTB /chosen/framebuffer (simple-framebuffer) の引き継ぎ情報 */
+uint64_t boot_fb_pa;
+uint64_t boot_fb_size;
+uint32_t boot_fb_w;
+uint32_t boot_fb_h;
+uint32_t boot_fb_stride;
+int boot_fb_format; /* 0 = なし, 1 = x8r8g8b8, 2 = x8b8g8r8, 3 = r5g6b5 */
+
+/* DTB /chosen linux,initrd-start / linux,initrd-end の引き継ぎ情報 */
+uint64_t boot_initrd_start;
+uint64_t boot_initrd_end;
+
+static int str_eq(const char *a, const char *b)
+{
+    while (*a != '\0' && *b != '\0') {
+        if (*a != *b) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void boot_memmove(unsigned char *dst, const unsigned char *src,
+                         uint64_t len)
+{
+    uint64_t i;
+    if (dst == src || len == 0ULL) {
+        return;
+    }
+    if (dst < src) {
+        for (i = 0; i < len; i++) {
+            dst[i] = src[i];
+        }
+    } else {
+        for (i = len; i > 0; i--) {
+            dst[i - 1] = src[i - 1];
+        }
+    }
+}
+
+void board_early_init(void)
+{
+    const void *fdt;
+    int root, node, chosen;
+    uint64_t addr, size;
+    const char *s;
+
+    /* krane 既定値: TF-A (EL3) 配下の PSCI SMC、UART は DTB で status="okay" 時のみ */
+    boot_psci_use_smc = 1;
+    boot_gicd_base = BOARD_GICD_BASE;
+    boot_gicr_base = BOARD_GICR_BASE;
+    boot_uart_base = BOARD_UART_BASE;
+    boot_has_uart = 0;
+    boot_fb_pa = 0;
+    boot_fb_size = 0;
+    boot_fb_w = 0;
+    boot_fb_h = 0;
+    boot_fb_stride = 0;
+    boot_fb_format = 0;
+    boot_initrd_start = 0;
+    boot_initrd_end = 0;
+
+    fdt = (const void *)(uintptr_t)boot_dtb_pa;
+    if (boot_dtb_pa == 0ULL || fdt_check(fdt) != 0) {
+        if (boot_initial_el == 2ULL) {
+            kputs("boot: EL2 -> EL1\n");
+        } else {
+            kputs("boot: EL1\n");
+        }
+        kputs("dtb: absent\n");
+        return;
+    }
+
+    /* 先に UART 有無を確定させてから以降のログを出す */
+    node = fdt_find_compatible(fdt, "mediatek,mt8183-uart");
+    if (node < 0) {
+        node = fdt_find_compatible(fdt, "mediatek,mt6577-uart");
+    }
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        const char *st = fdt_get_string(fdt, node, "status");
+        if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
+            boot_uart_base = addr;
+            boot_has_uart = 1;
+        }
+    }
+
+    if (boot_initial_el == 2ULL) {
+        kputs("boot: EL2 -> EL1\n");
+    } else {
+        kputs("boot: EL1\n");
+    }
+
+    kputs("dtb: ");
+    kput_hex(boot_dtb_pa);
+    kputs(" (size ");
+    kput_dec(fdt_totalsize(fdt));
+    root = fdt_find_node(fdt, "/");
+    if (root >= 0) {
+        s = fdt_get_string(fdt, root, "model");
+        if (s == 0) {
+            s = fdt_get_string(fdt, root, "compatible");
+        }
+        if (s != 0) {
+            kputs(", ");
+            kputs(s);
+        }
+    }
+    kputs(")\n");
+
+    node = fdt_find_node(fdt, "/memory");
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        kputs("dtb: memory ");
+        kput_hex(addr);
+        kputs(" size ");
+        kput_hex(size);
+        kputc('\n');
+    }
+
+    node = fdt_find_compatible(fdt, "arm,gic-v3");
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        uint64_t raddr = 0, rsize = 0;
+        boot_gicd_base = addr;
+        kputs("dtb: gic ");
+        kput_hex(addr);
+        if (fdt_get_reg(fdt, node, 1, &raddr, &rsize) == 0) {
+            boot_gicr_base = raddr;
+            kputs(" / ");
+            kput_hex(raddr);
+        }
+        kputc('\n');
+    }
+
+    if (boot_has_uart) {
+        kputs("dtb: uart ");
+        kput_hex(boot_uart_base);
+        kputs(" (mt8183)\n");
+    }
+
+    node = fdt_find_node(fdt, "/psci");
+    if (node >= 0) {
+        s = fdt_get_string(fdt, node, "method");
+        if (s != 0) {
+            if (str_eq(s, "smc")) {
+                boot_psci_use_smc = 1;
+            } else if (str_eq(s, "hvc")) {
+                boot_psci_use_smc = 0;
+            }
+            kputs("dtb: psci ");
+            kputs(s);
+            kputc('\n');
+        }
+    }
+
+    /* Depthcharge 引き継ぎの simple-framebuffer */
+    node = fdt_find_compatible(fdt, "simple-framebuffer");
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        uint32_t w = 0, h = 0, st = 0;
+        const char *fmt = fdt_get_string(fdt, node, "format");
+        if (fdt_get_u32(fdt, node, "width", &w) == 0 &&
+            fdt_get_u32(fdt, node, "height", &h) == 0 &&
+            fdt_get_u32(fdt, node, "stride", &st) == 0 &&
+            fmt != 0) {
+            int fcode = 0;
+            if (str_eq(fmt, "x8r8g8b8") || str_eq(fmt, "a8r8g8b8")) {
+                fcode = 1;
+            } else if (str_eq(fmt, "x8b8g8r8") || str_eq(fmt, "a8b8g8r8")) {
+                fcode = 2;
+            } else if (str_eq(fmt, "r5g6b5")) {
+                fcode = 3;
+            }
+            if (fcode != 0 && size >= (uint64_t)st * (uint64_t)h) {
+                boot_fb_pa = addr;
+                boot_fb_size = size;
+                boot_fb_w = w;
+                boot_fb_h = h;
+                boot_fb_stride = st;
+                boot_fb_format = fcode;
+                kputs("dtb: fb ");
+                kput_hex(addr);
+                kputs(" ");
+                kput_dec(w);
+                kputc('x');
+                kput_dec(h);
+                kputs(" stride ");
+                kput_dec(st);
+                kputs(" (");
+                kputs(fmt);
+                kputs(")\n");
+            }
+        }
+    }
+
+    /* /chosen の initrd (Depthcharge FIT の ramdisk@1) */
+    chosen = fdt_find_node(fdt, "/chosen");
+    if (chosen >= 0) {
+        uint64_t istart = 0, iend = 0;
+        if (fdt_get_u64(fdt, chosen, "linux,initrd-start", &istart) == 0 &&
+            fdt_get_u64(fdt, chosen, "linux,initrd-end", &iend) == 0 &&
+            iend > istart) {
+            uint64_t ilen = iend - istart;
+            /* ページプール [0x44000000, 0x4A000000) と重なる場合のみ 0x4A000000 へ退避。
+             * 0x50000000 以降は MT8183 の SCP 予約領域があるため safe_limit を 0x50000000 に抑える */
+            if (istart < BOARD_PAGE_POOL_END && iend > BOARD_PAGE_POOL_BASE) {
+                uint64_t safe_base = BOARD_PAGE_POOL_END;
+                uint64_t safe_limit = 0x50000000ULL;
+                if (boot_fb_pa >= safe_base && boot_fb_pa < safe_limit) {
+                    safe_limit = boot_fb_pa;
+                }
+                if (boot_dtb_pa >= safe_base && boot_dtb_pa < safe_limit) {
+                    safe_limit = boot_dtb_pa;
+                }
+                if (safe_base + ilen <= safe_limit) {
+                    boot_memmove((unsigned char *)(uintptr_t)safe_base,
+                                 (const unsigned char *)(uintptr_t)istart,
+                                 ilen);
+                    istart = safe_base;
+                    iend = safe_base + ilen;
+                }
+            }
+            boot_initrd_start = istart;
+            boot_initrd_end = iend;
+            kputs("dtb: initrd ");
+            kput_hex(istart);
+            kputs(" size ");
+            kput_dec(ilen);
+            kputc('\n');
+        }
+    }
+}

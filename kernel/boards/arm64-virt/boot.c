@@ -16,6 +16,8 @@
 
 uint64_t boot_dtb_pa;
 uint64_t boot_initial_el;
+uint64_t boot_gicd_base;
+uint64_t boot_gicr_base;
 int boot_psci_use_smc;
 int boot_has_rtc;
 int boot_has_virtio_mmio;
@@ -78,6 +80,8 @@ void board_early_init(void)
 
     /* DTB が無いときの既定値: EL2 起動なら SMC、EL1 起動なら HVC、RTC/VirtIO あり */
     boot_psci_use_smc = (boot_initial_el == 2ULL) ? 1 : 0;
+    boot_gicd_base = 0;
+    boot_gicr_base = 0;
     boot_has_rtc = 1;
     boot_has_virtio_mmio = 1;
     boot_fb_pa = 0;
@@ -128,9 +132,11 @@ void board_early_init(void)
     node = fdt_find_compatible(fdt, "arm,gic-v3");
     if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
         uint64_t raddr = 0, rsize = 0;
+        boot_gicd_base = addr;
         kputs("dtb: gic ");
         kput_hex(addr);
         if (fdt_get_reg(fdt, node, 1, &raddr, &rsize) == 0) {
+            boot_gicr_base = raddr;
             kputs(" / ");
             kput_hex(raddr);
         }

@@ -103,7 +103,7 @@ if [ -n "${WDT_TEST:-}" ]; then
     echo "build: watchdog TEST"
 fi
 
-if [ "$BOARD" = arm64-virt ]; then
+if [ "$BOARD" = arm64-virt ] || [ "$BOARD" = krane ]; then
     python3 "$REPO/tests/host/make_test_wav.py" test.wav
     python3 "$REPO/tools/image/make_sd_image.py" sd.img UPROG.ELF=user.elf TEST.WAV=test.wav
 fi

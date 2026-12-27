@@ -33,6 +33,7 @@
 /* 下位属性 */
 #define ATTR_NORMAL     (0ULL << 2)   /* MAIR_EL1 AttrIdx 0 = Normal WB */
 #define ATTR_DEVICE     (1ULL << 2)   /* MAIR_EL1 AttrIdx 1 = Device-nGnRnE */
+#define ATTR_NC         (2ULL << 2)   /* MAIR_EL1 AttrIdx 2 = Normal Non-Cacheable */
 #define AP_EL1_RW       (0ULL << 6)   /* EL1 RW, EL0 不可 */
 #define AP_ALL_RW       (1ULL << 6)   /* EL1/EL0 RW */
 #define AP_EL1_RO       (2ULL << 6)   /* EL1 RO, EL0 不可 */
@@ -48,10 +49,13 @@
 #define USER_CODE_FLAGS (DESC_PAGE | ATTR_NORMAL | AP_ALL_RO | SH_IS | PTE_AF | PTE_PXN)
 #define USER_DATA_FLAGS (DESC_PAGE | ATTR_NORMAL | AP_ALL_RW | SH_IS | PTE_AF | PTE_PXN | PTE_UXN)
 #define KERN_RAM_BLOCK  (DESC_BLOCK | ATTR_NORMAL | AP_EL1_RW | SH_IS | PTE_AF | PTE_UXN)
+#define KERN_FB_BLOCK   (DESC_BLOCK | ATTR_NC | AP_EL1_RW | SH_IS | PTE_AF | PTE_PXN | PTE_UXN)
 #define KERN_DEV_BLOCK  (DESC_BLOCK | ATTR_DEVICE | AP_EL1_RW | SH_NONE | PTE_AF | PTE_PXN | PTE_UXN)
 
 static uint64_t l1_table[512] __attribute__((aligned(4096)));
 static uint64_t l2_ram_table[512] __attribute__((aligned(4096)));
+static uint64_t l2_fb_table[512] __attribute__((aligned(4096)));
+static uint64_t l2_fb_l1_idx;
 
 #define PT_POOL_TABLES BOARD_PT_POOL_TABLES
 static uint64_t pt_pool[PT_POOL_TABLES][512] __attribute__((aligned(4096)));
@@ -362,7 +366,7 @@ void vm_map_device(uint64_t pa)
     }
 }
 
-void vm_map_fb(uint64_t pa, uint64_t size)
+void vm_map_ram(uint64_t pa, uint64_t size)
 {
     uint64_t start = pa & ~0x1FFFFFULL;
     uint64_t end = (pa + size + 0x1FFFFFULL) & ~0x1FFFFFULL;
@@ -382,9 +386,67 @@ void vm_map_fb(uint64_t pa, uint64_t size)
                 changed = 1;
             }
         } else if (l1_idx >= 2 && l1_idx < 512) {
-            uint64_t gb = cur & ~0x3FFFFFFFULL;
-            if ((l1_table[l1_idx] & DESC_VALID) == 0) {
+            uint64_t ent = l1_table[l1_idx];
+            if ((ent & 3ULL) == DESC_TABLE && l1_idx == l2_fb_l1_idx) {
+                if ((l2_fb_table[l2_idx] & DESC_VALID) == 0) {
+                    l2_fb_table[l2_idx] = cur | KERN_RAM_BLOCK;
+                    changed = 1;
+                }
+            } else if ((ent & DESC_VALID) == 0) {
+                uint64_t gb = cur & ~0x3FFFFFFFULL;
                 l1_table[l1_idx] = gb | KERN_RAM_BLOCK;
+                changed = 1;
+            }
+        }
+    }
+    if (changed) {
+        tlb_flush_all();
+    }
+}
+
+void vm_map_fb(uint64_t pa, uint64_t size)
+{
+    uint64_t start = pa & ~0x1FFFFFULL;
+    uint64_t end = (pa + size + 0x1FFFFFULL) & ~0x1FFFFFULL;
+    uint64_t cur;
+    int changed = 0;
+
+    if (size == 0ULL || end <= start) {
+        return;
+    }
+    /* 実機 SoC (MT8183 等) の表示 DMA は CPU キャッシュ非コヒーレントなため、
+     * フレームバッファは Normal Non-Cacheable (AttrIdx 2) で 2MB 単位に貼る */
+    for (cur = start; cur < end; cur += 0x200000ULL) {
+        uint64_t l1_idx = (cur >> 30) & 0x1FF;
+        uint64_t l2_idx = (cur >> 21) & 0x1FF;
+        if (l1_idx == 1) {
+            /* ユーザー空間 (0x40000000..0x417FFFFF) とカーネル/プール (0x42000000..0x49FFFFFF) は上書きしない */
+            if (l2_idx >= 80 || (l2_idx >= 12 && l2_idx < 16)) {
+                l2_ram_table[l2_idx] = cur | KERN_FB_BLOCK;
+                changed = 1;
+            }
+        } else if (l1_idx >= 2 && l1_idx < 512) {
+            uint64_t ent = l1_table[l1_idx];
+            if (l2_fb_l1_idx == 0 || l2_fb_l1_idx == l1_idx) {
+                if (l2_fb_l1_idx == 0) {
+                    uint64_t j;
+                    uint64_t gb = cur & ~0x3FFFFFFFULL;
+                    if ((ent & 3ULL) == DESC_BLOCK) {
+                        uint64_t attr = ent & ~0x0000FFFFFFFFF000ULL;
+                        for (j = 0; j < 512; j++) {
+                            l2_fb_table[j] = (gb + j * 0x200000ULL) | attr;
+                        }
+                    } else {
+                        memset(l2_fb_table, 0, sizeof(l2_fb_table));
+                    }
+                    l1_table[l1_idx] = ((uint64_t)l2_fb_table & 0x0000FFFFFFFFF000ULL) | DESC_TABLE;
+                    l2_fb_l1_idx = l1_idx;
+                }
+                l2_fb_table[l2_idx] = cur | KERN_FB_BLOCK;
+                changed = 1;
+            } else if ((ent & DESC_VALID) == 0) {
+                uint64_t gb = cur & ~0x3FFFFFFFULL;
+                l1_table[l1_idx] = gb | KERN_FB_BLOCK;
                 changed = 1;
             }
         }
@@ -401,6 +463,7 @@ void vm_init(void)
 
     memset(l1_table, 0, sizeof(l1_table));
     memset(l2_ram_table, 0, sizeof(l2_ram_table));
+    l2_fb_l1_idx = 0;
 
     /* L1[0]: 0x00000000 〜 0x3FFFFFFF (1GB) = デバイス MMIO 恒等マップ */
     l1_table[0] = 0x00000000ULL | KERN_DEV_BLOCK;
@@ -421,8 +484,9 @@ void vm_init(void)
     board_vm_hook();
 #endif
 
-    /* MAIR_EL1: Attr0 = 0xFF (Normal WB RW-allocate), Attr1 = 0x00 (Device-nGnRnE) */
-    mair = (0xFFULL << 0) | (0x00ULL << 8);
+    /* MAIR_EL1: Attr0 = 0xFF (Normal WB), Attr1 = 0x00 (Device-nGnRnE),
+     *           Attr2 = 0x44 (Normal Outer/Inner Non-Cacheable、SimpleFB 用) */
+    mair = (0xFFULL << 0) | (0x00ULL << 8) | (0x44ULL << 16);
     /* TCR_EL1: T0SZ=25 (39bit VA), IRGN0=WB(1), ORGN0=WB(1), SH0=IS(3),
      * TG0=4KB(0), EPD1=1 (TTBR1 無効), IPS=40bit(2) */
     tcr = (25ULL << 0) | (1ULL << 8) | (1ULL << 10) | (3ULL << 12) |
@@ -458,7 +522,7 @@ void vm_init_secondary(void)
 {
     uint64_t mair, tcr, sctlr;
 
-    mair = (0xFFULL << 0) | (0x00ULL << 8);
+    mair = (0xFFULL << 0) | (0x00ULL << 8) | (0x44ULL << 16);
     tcr = (25ULL << 0) | (1ULL << 8) | (1ULL << 10) | (3ULL << 12) |
           (0ULL << 14) | (1ULL << 23) | (2ULL << 32);
 
