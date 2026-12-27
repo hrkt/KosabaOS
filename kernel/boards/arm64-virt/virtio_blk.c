@@ -353,13 +353,15 @@ static struct blkdev vblk_dev = {
     vblk_write,
 };
 
+extern int boot_has_virtio_mmio;
+
 struct blkdev *board_blkdev(void)
 {
     static int tried;
 
     if (!tried) {
         tried = 1;
-        if (vdev_init() == 0) {
+        if (boot_has_virtio_mmio && vdev_init() == 0) {
             vblk_dev.block_count = vdev_blocks;
         }
     }

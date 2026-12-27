@@ -18,6 +18,7 @@ uint64_t boot_dtb_pa;
 uint64_t boot_initial_el;
 int boot_psci_use_smc;
 int boot_has_rtc;
+int boot_has_virtio_mmio;
 
 /* DTB /chosen/framebuffer (simple-framebuffer) の引き継ぎ情報 */
 uint64_t boot_fb_pa;
@@ -75,9 +76,10 @@ void board_early_init(void)
         kputs("boot: EL1\n");
     }
 
-    /* DTB が無いときの既定値: EL2 起動なら SMC、EL1 起動なら HVC、RTC あり */
+    /* DTB が無いときの既定値: EL2 起動なら SMC、EL1 起動なら HVC、RTC/VirtIO あり */
     boot_psci_use_smc = (boot_initial_el == 2ULL) ? 1 : 0;
     boot_has_rtc = 1;
+    boot_has_virtio_mmio = 1;
     boot_fb_pa = 0;
     boot_fb_size = 0;
     boot_fb_w = 0;
@@ -94,6 +96,7 @@ void board_early_init(void)
     }
 
     boot_has_rtc = (fdt_find_compatible(fdt, "arm,pl031") >= 0) ? 1 : 0;
+    boot_has_virtio_mmio = (fdt_find_compatible(fdt, "virtio,mmio") >= 0) ? 1 : 0;
 
     kputs("dtb: ");
     kput_hex(boot_dtb_pa);
