@@ -362,6 +362,38 @@ void vm_map_device(uint64_t pa)
     }
 }
 
+void vm_map_fb(uint64_t pa, uint64_t size)
+{
+    uint64_t start = pa & ~0x1FFFFFULL;
+    uint64_t end = (pa + size + 0x1FFFFFULL) & ~0x1FFFFFULL;
+    uint64_t cur;
+    int changed = 0;
+
+    if (size == 0ULL || end <= start) {
+        return;
+    }
+    for (cur = start; cur < end; cur += 0x200000ULL) {
+        uint64_t l1_idx = (cur >> 30) & 0x1FF;
+        uint64_t l2_idx = (cur >> 21) & 0x1FF;
+        if (l1_idx == 1) {
+            /* 0x40000000〜0x417FFFFF はユーザー領域なので上書きしない */
+            if (l2_idx >= 12 && (l2_ram_table[l2_idx] & DESC_VALID) == 0) {
+                l2_ram_table[l2_idx] = cur | KERN_RAM_BLOCK;
+                changed = 1;
+            }
+        } else if (l1_idx >= 2 && l1_idx < 512) {
+            uint64_t gb = cur & ~0x3FFFFFFFULL;
+            if ((l1_table[l1_idx] & DESC_VALID) == 0) {
+                l1_table[l1_idx] = gb | KERN_RAM_BLOCK;
+                changed = 1;
+            }
+        }
+    }
+    if (changed) {
+        tlb_flush_all();
+    }
+}
+
 void vm_init(void)
 {
     uint64_t idx;

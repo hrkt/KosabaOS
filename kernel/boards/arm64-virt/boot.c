@@ -5,8 +5,8 @@
  * 初期化より前の物理メモリ直読み期間に解釈してログへ残す。
  *
  * 共通層 fdt.c からは生ノード・プロパティだけを受け取り、
- * memory / GICv3 / PL011 / PSCI method 等の意味づけは
- * このボード層で行う。
+ * memory / GICv3 / PL011 / PL031 / PSCI / simple-framebuffer /
+ * initrd の意味づけはこのボード層で行う。
  */
 
 #include <stdint.h>
@@ -18,6 +18,18 @@ uint64_t boot_dtb_pa;
 uint64_t boot_initial_el;
 int boot_psci_use_smc;
 int boot_has_rtc;
+
+/* DTB /chosen/framebuffer (simple-framebuffer) の引き継ぎ情報 */
+uint64_t boot_fb_pa;
+uint64_t boot_fb_size;
+uint32_t boot_fb_w;
+uint32_t boot_fb_h;
+uint32_t boot_fb_stride;
+int boot_fb_format; /* 0 = なし, 1 = x8r8g8b8, 2 = x8b8g8r8, 3 = r5g6b5 */
+
+/* DTB /chosen linux,initrd-start / linux,initrd-end の引き継ぎ情報 */
+uint64_t boot_initrd_start;
+uint64_t boot_initrd_end;
 
 static int str_eq(const char *a, const char *b)
 {
@@ -31,10 +43,29 @@ static int str_eq(const char *a, const char *b)
     return *a == '\0' && *b == '\0';
 }
 
+/* 領域重複を安全に扱う memmove (initrd のページプール外退避用) */
+static void boot_memmove(unsigned char *dst, const unsigned char *src,
+                         uint64_t len)
+{
+    uint64_t i;
+    if (dst == src || len == 0ULL) {
+        return;
+    }
+    if (dst < src) {
+        for (i = 0; i < len; i++) {
+            dst[i] = src[i];
+        }
+    } else {
+        for (i = len; i > 0; i--) {
+            dst[i - 1] = src[i - 1];
+        }
+    }
+}
+
 void board_early_init(void)
 {
     const void *fdt;
-    int root, node;
+    int root, node, chosen;
     uint64_t addr, size;
     const char *s;
 
@@ -47,6 +78,14 @@ void board_early_init(void)
     /* DTB が無いときの既定値: EL2 起動なら SMC、EL1 起動なら HVC、RTC あり */
     boot_psci_use_smc = (boot_initial_el == 2ULL) ? 1 : 0;
     boot_has_rtc = 1;
+    boot_fb_pa = 0;
+    boot_fb_size = 0;
+    boot_fb_w = 0;
+    boot_fb_h = 0;
+    boot_fb_stride = 0;
+    boot_fb_format = 0;
+    boot_initrd_start = 0;
+    boot_initrd_end = 0;
 
     fdt = (const void *)(uintptr_t)boot_dtb_pa;
     if (boot_dtb_pa == 0ULL || fdt_check(fdt) != 0) {
@@ -113,6 +152,82 @@ void board_early_init(void)
             }
             kputs("dtb: psci ");
             kputs(s);
+            kputc('\n');
+        }
+    }
+
+    /* simple-framebuffer (waarm64 / Depthcharge / U-Boot 引き継ぎ画面) */
+    node = fdt_find_compatible(fdt, "simple-framebuffer");
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        uint32_t w = 0, h = 0, st = 0;
+        const char *fmt = fdt_get_string(fdt, node, "format");
+        if (fdt_get_u32(fdt, node, "width", &w) == 0 &&
+            fdt_get_u32(fdt, node, "height", &h) == 0 &&
+            fdt_get_u32(fdt, node, "stride", &st) == 0 &&
+            fmt != 0) {
+            int fcode = 0;
+            if (str_eq(fmt, "x8r8g8b8") || str_eq(fmt, "a8r8g8b8")) {
+                fcode = 1;
+            } else if (str_eq(fmt, "x8b8g8r8") || str_eq(fmt, "a8b8g8r8")) {
+                fcode = 2;
+            } else if (str_eq(fmt, "r5g6b5")) {
+                fcode = 3;
+            }
+            if (fcode != 0 && size >= (uint64_t)st * (uint64_t)h) {
+                boot_fb_pa = addr;
+                boot_fb_size = size;
+                boot_fb_w = w;
+                boot_fb_h = h;
+                boot_fb_stride = st;
+                boot_fb_format = fcode;
+                kputs("dtb: fb ");
+                kput_hex(addr);
+                kputs(" ");
+                kput_dec(w);
+                kputc('x');
+                kput_dec(h);
+                kputs(" stride ");
+                kput_dec(st);
+                kputs(" (");
+                kputs(fmt);
+                kputs(")\n");
+            }
+        }
+    }
+
+    /* /chosen の initrd (linux,initrd-start / linux,initrd-end) */
+    chosen = fdt_find_node(fdt, "/chosen");
+    if (chosen >= 0) {
+        uint64_t istart = 0, iend = 0;
+        if (fdt_get_u64(fdt, chosen, "linux,initrd-start", &istart) == 0 &&
+            fdt_get_u64(fdt, chosen, "linux,initrd-end", &iend) == 0 &&
+            iend > istart) {
+            uint64_t ilen = iend - istart;
+            /* ページプール (0x44000000〜0x4A000000) と重なる位置に置かれていたら、
+             * page_init() より前にプール直後 (0x4A000000〜) へ退避する */
+            if (istart < BOARD_PAGE_POOL_END && iend > BOARD_PAGE_POOL_BASE) {
+                uint64_t safe_base = BOARD_PAGE_POOL_END;
+                uint64_t safe_limit = 0x50000000ULL;
+                if (boot_fb_pa >= safe_base && boot_fb_pa < safe_limit) {
+                    safe_limit = boot_fb_pa;
+                }
+                if (boot_dtb_pa >= safe_base && boot_dtb_pa < safe_limit) {
+                    safe_limit = boot_dtb_pa;
+                }
+                if (safe_base + ilen <= safe_limit) {
+                    boot_memmove((unsigned char *)(uintptr_t)safe_base,
+                                 (const unsigned char *)(uintptr_t)istart,
+                                 ilen);
+                    istart = safe_base;
+                    iend = safe_base + ilen;
+                }
+            }
+            boot_initrd_start = istart;
+            boot_initrd_end = iend;
+            kputs("dtb: initrd ");
+            kput_hex(istart);
+            kputs(" size ");
+            kput_dec(ilen);
             kputc('\n');
         }
     }

@@ -26,6 +26,8 @@
 
 extern unsigned char sd_image_start[];
 extern unsigned char sd_image_end[];
+extern uint64_t boot_initrd_start;
+extern uint64_t boot_initrd_end;
 
 __asm__(
     ".section .rodata\n"
@@ -48,27 +50,30 @@ __asm__(
  * 読まれないので、ゼロ初期化は要らない */
 static unsigned char store[RAMDISK_CAP]
     __attribute__((aligned(8), section(".bss.store")));
+static unsigned char *disk_base;
 static uint64_t store_size;
 static int store_ready;
 
 static int ramdisk_prepare(void)
 {
-    uint64_t size = (uint64_t)(sd_image_end - sd_image_start);
+    uint64_t size;
 
     if (store_ready) {
         return 0;
     }
+    /* DTB /chosen の initrd が渡されていればそれを直接 blkdev として使う */
+    if (boot_initrd_start != 0ULL && boot_initrd_end > boot_initrd_start) {
+        disk_base = (unsigned char *)(uintptr_t)boot_initrd_start;
+        store_size = boot_initrd_end - boot_initrd_start;
+        store_ready = 1;
+        return 0;
+    }
+    size = (uint64_t)(sd_image_end - sd_image_start);
     if (size > RAMDISK_CAP) {
         return -1;
     }
-    /* 8MiB の写し作りは起動直後に走るので、写し方が
-     * エミュレータ上の起動時間を直接決める (Wasm デモで
-     * 実測: 1 バイトずつで約 133M cycles、ワード単位で
-     * 約 17M cycles)。写しはカーネル共通の memcpy
-     * (mem.c) に任せる。両端とも 8 の倍数に揃えてある
-     * (上の .balign と aligned 属性) ので、memcpy の
-     * ワード単位の本体がそのまま効く */
     memcpy(store, sd_image_start, size);
+    disk_base = store;
     store_size = size;
     store_ready = 1;
     return 0;
@@ -84,7 +89,7 @@ static int ramdisk_read(struct blkdev *dev, uint64_t lba,
     if (ramdisk_prepare() != 0 || off + n > store_size) {
         return -1;
     }
-    memcpy(buf, store + off, n);
+    memcpy(buf, disk_base + off, n);
     return 0;
 }
 
@@ -98,7 +103,7 @@ static int ramdisk_write(struct blkdev *dev, uint64_t lba,
     if (ramdisk_prepare() != 0 || off + n > store_size) {
         return -1;
     }
-    memcpy(store + off, buf, n);
+    memcpy(disk_base + off, buf, n);
     return 0;
 }
 
