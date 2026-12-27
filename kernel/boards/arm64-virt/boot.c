@@ -17,6 +17,7 @@
 uint64_t boot_dtb_pa;
 uint64_t boot_initial_el;
 int boot_psci_use_smc;
+int boot_has_rtc;
 
 static int str_eq(const char *a, const char *b)
 {
@@ -43,14 +44,17 @@ void board_early_init(void)
         kputs("boot: EL1\n");
     }
 
-    /* DTB が無いときの PSCI 既定値: EL2 起動なら SMC、EL1 起動なら HVC */
+    /* DTB が無いときの既定値: EL2 起動なら SMC、EL1 起動なら HVC、RTC あり */
     boot_psci_use_smc = (boot_initial_el == 2ULL) ? 1 : 0;
+    boot_has_rtc = 1;
 
     fdt = (const void *)(uintptr_t)boot_dtb_pa;
     if (boot_dtb_pa == 0ULL || fdt_check(fdt) != 0) {
         kputs("dtb: absent\n");
         return;
     }
+
+    boot_has_rtc = (fdt_find_compatible(fdt, "arm,pl031") >= 0) ? 1 : 0;
 
     kputs("dtb: ");
     kput_hex(boot_dtb_pa);
