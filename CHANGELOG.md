@@ -36,14 +36,15 @@
   集約した。ARCH=arm64 ./tests/host/test.sh で
   全89シナリオが RISC-V と同じ内訳で通る。
   実機 (krane / MT8183) は未対応
-- IwaC の Arm64 バックエンド段1〜段3に追随した
-  (IWAC_REV 061b9ca、iwac 0.3.0 / libc 0.24.0)。
+- IwaC の Arm64 バックエンド段1〜段4に追随した
+  (IWAC_REV 54a0cff、iwac 0.3.0 / libc 0.24.0)。
   `--arch arm64` で KosabaOS Arm64 用 ELF を出し、
   Arm64 版 iwac.elf は既定出力が arm64 になる。
   tools/build/build-iwac-materials.sh が
   ARCH=arm64 に対応し、iwac.elf と移植・自前
   ツール一式を Arm64 でビルドできる。
-  Arm64 上のセルフホスト (段4) はこれから
+  段4で Arm64 KosabaOS 上のセルフホスト固定点
+  (iwac2.elf == iwac3.elf) を確認した
 
 - flock (87) と open_ex の SHLOCK / EXLOCK を実装した
   (doc/file-lock-design.md 段1)。BSD flock 形の助言的
