@@ -1,6 +1,6 @@
 // verify-demo.js -- デモ更新後の起動確認 (Node ヘッドレス)。
 //
-// demo/kosabaos.elf を Wasm エミュレータで起動し、
+// demo/riscv64/kosabaos.elf を Wasm エミュレータで起動し、
 //   - ブートログの version: 行が期待ハッシュと一致し、
 //     ビルド番号 (コミット総数) が妥当な大きさ
 //   - nils / に hello.txt と bin/ sbin/ test/ mnt/ tmp/ dev/ etc/ usr/ がある
@@ -21,12 +21,12 @@ const { WasmRiscv } = require('./pkg/riscv_emu_rust_wasm.js');
 const expected = process.argv[2] || '';
 const materials = (process.env.VERIFY_MATERIALS || '').split(',');
 const elf = fs.readFileSync(
-  path.join(__dirname, '..', 'demo', 'kosabaos.elf'));
+  path.join(__dirname, '..', 'demo', 'riscv64', 'kosabaos.elf'));
 const riscv = WasmRiscv.new();
 riscv.setup_program(new Uint8Array(elf));
 // rootfs.img が SD 役 (index.html と同じ付け方)。
 // 無ければ /usr と man の確認が FAIL になるのが正しい
-const rootfsPath = path.join(__dirname, '..', 'demo', 'rootfs.img');
+const rootfsPath = path.join(__dirname, '..', 'demo', 'riscv64', 'rootfs.img');
 if (fs.existsSync(rootfsPath)) {
   riscv.setup_filesystem(
     new Uint8Array(fs.readFileSync(rootfsPath)));

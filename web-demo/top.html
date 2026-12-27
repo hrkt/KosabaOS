@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KosabaOS — ブラウザデモ</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="icon" type="image/png" sizes="48x48" href="logo-48.png">
+<link rel="icon" type="image/png" sizes="32x32" href="logo-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="logo-180.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #111; color: #ddd;
+         font-family: sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px; }
+  header img.logo { float: left; width: 72px; height: 72px;
+                    margin: 0 16px 8px 0; }
+  h1 { font-size: 24px; margin: 8px 0; }
+  p { line-height: 1.7; }
+  a { color: #8ab4f8; }
+  .demos { clear: both; display: grid; gap: 12px;
+           grid-template-columns: 1fr 1fr; margin: 24px 0; }
+  .demo { display: block; padding: 16px; border: 1px solid #444;
+          border-radius: 8px; background: #1a1a1a;
+          color: #ddd; text-decoration: none; }
+  .demo:hover { border-color: #8ab4f8; }
+  .demo strong { display: block; font-size: 18px;
+                 color: #8ab4f8; margin-bottom: 6px; }
+  .demo span { font-size: 13px; color: #aaa; line-height: 1.6; }
+  footer { font-size: 13px; color: #aaa; }
+  @media (max-width: 560px) {
+    .demos { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+<header><img class="logo" src="logo.svg" alt="KosabaOS ロゴ">
+<h1>KosabaOS</h1>
+<p>自作 OS と自作 C コンパイラ (IwaC) を育てているプロジェクトです。
+ブラウザの中でそのまま起動するデモを置いています。
+プロンプト <code>nish&gt;</code> が出たら <code>help</code> や
+<code>ls</code> をどうぞ。</p>
+</header>
+<nav class="demos">
+<a class="demo" href="riscv64/"><strong>RISC-V 版デモ</strong>
+<span>riscv-rust エミュレータ + OpenSBI。仮想 LCD・paint・
+単音 BGM など、機能はこちらの方が揃っています。</span></a>
+<a class="demo" href="arm64/"><strong>Arm64 版デモ</strong>
+<span>waarm64 エミュレータ。Arm64 対応は進行中で、
+実機 Chromebook krane は準備中です。</span></a>
+</nav>
+<footer>
+<p>KosabaOS 本体のリポジトリ:
+<a href="https://github.com/hrkt/KosabaOS">github.com/hrkt/KosabaOS</a> /
+自作 C コンパイラ:
+<a href="https://github.com/hrkt/IwaC">github.com/hrkt/IwaC</a></p>
+</footer>
+</main>
+</body>
+</html>
