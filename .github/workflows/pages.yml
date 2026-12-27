@@ -41,10 +41,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install RISC-V toolchain
+      - name: Install RISC-V and Arm64 toolchains
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-riscv64-linux-gnu cc65
+          sudo apt-get install -y gcc-riscv64-linux-gnu gcc-aarch64-linux-gnu cc65
 
       - name: Set up Rust wasm target
         run: rustup target add wasm32-unknown-unknown
@@ -60,11 +60,32 @@ jobs:
             web-demo/.build/cargo-target
           key: wasm-bindgen-0.2.130-v2-${{ runner.os }}
 
+      # Arm64 デモ用 waarm64_core.wasm (MIT) は LTO ビルドが重いため
+      # 固定コミット単位でキャッシュする
+      - name: Cache waarm64 wasm
+        id: waarm64-cache
+        uses: actions/cache@v4
+        with:
+          path: web-demo/.build/arm64/waarm64_core-*.wasm
+          key: waarm64-5bc4a58e34d3feaaf8f3221968cd743ddb112171-v1-${{ runner.os }}
+
+      - name: Set up Rust nightly for waarm64
+        if: steps.waarm64-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install nightly-2026-09-24 \
+            --profile minimal --component rust-src \
+            --target wasm32-unknown-unknown
+
       # カーネル (virt) ビルド → rootfs.img 生成 →
       # riscv-rust 取得と fork パッチ適用 → pkg 生成 →
-      # demo/ へ集約 → Node 起動確認まで一式
-      - name: Build demo
+      # demo/ へ集約 → Node 起動確認まで一式 (RISC-V 版)
+      - name: Build RISC-V demo
         run: sh web-demo/build-demo.sh
+
+      # Arm64 カーネル (virt) + rootfs.img (DTB initrd) + waarm64_core.wasm
+      # を別ページ demo/arm64/ へ集約し、Node 起動確認まで行う
+      - name: Build Arm64 demo
+        run: sh web-demo/arm64/build-arm64-demo.sh
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

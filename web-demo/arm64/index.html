@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>KosabaOS (Arm64) on Wasm (waarm64)</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="icon" type="image/png" sizes="48x48" href="logo-48.png">
+<link rel="icon" type="image/png" sizes="32x32" href="logo-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="logo-180.png">
+<link rel="stylesheet" href="xtermjs/xterm.css">
+<script src="xtermjs/xterm.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; }
+  header { padding: 8px 12px; font-size: 14px; line-height: 1.5; }
+  header img.logo { float: left; width: 56px; height: 56px;
+                    margin: 0 12px 4px 0; }
+  header a { color: #8ab4f8; }
+  #main { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+          align-items: start; gap: 8px 12px; padding: 0 12px 12px; }
+  #terminal { min-width: 0; height: calc(100vh - 150px);
+              overflow: auto; }
+  footer { padding: 0 12px 12px; font-size: 13px; color: #aaa; }
+  footer p { margin: 4px 0; }
+  footer a { color: #8ab4f8; }
+  #screen-wrap { margin: 0; padding: 0; }
+  #screen-wrap figcaption { font-size: 12px; color: #999; padding-top: 4px; }
+  #screen { display: block;
+            width: clamp(320px, calc(100vw - 690px), 640px);
+            height: auto; image-rendering: pixelated;
+            background: #000; border: 1px solid #444; }
+  @media (max-width: 700px) {
+    #main { grid-template-columns: minmax(0, 1fr); }
+    #terminal { height: 45vh; }
+    #screen { width: min(640px, calc(100vw - 24px)); }
+  }
+</style>
+</head>
+<body>
+<header><img class="logo" src="logo.svg" alt="KosabaOS ロゴ">KosabaOS (Arm64) on WebAssembly — <strong>waarm64</strong> (MIT) + SimpleFB + DTB initrd.
+  (<a href="../">RISC-V 版デモへ戻る</a>)
+  起動後にプロンプト <code>nish&gt;</code> が出たら <code>help</code>、<code>uname</code>、<code>ls /usr/bin</code>、
+  Arm64 セルフホスト済みの C コンパイラ <code>iwac</code>、パイプ (<code>cat hello.txt | wc</code>) などを試せます。
+  右の画面は DTB の <code>simple-framebuffer</code> (320x240) で、<code>vt both</code> で端末ミラー、
+  <code>clock</code> で時計、<code>wm</code> でデスクトップ、<code>xmas -q</code> でクリスマスツリーが表示されます。</header>
+<div id="main">
+<div id="terminal"></div>
+<figure id="screen-wrap">
+<canvas id="screen" width="320" height="240"></canvas>
+<figcaption>KosabaOS Arm64 display (320x240, SimpleFB)</figcaption>
+</figure>
+</div>
+<footer>
+<p>KosabaOS 本体のリポジトリ: <a href="https://github.com/hrkt/KosabaOS">github.com/hrkt/KosabaOS</a> /
+  <a href="../">RISC-V 版デモ (riscv-rust)</a></p>
+<p>このページ (Arm64 版) の土台として使わせていただいているもの:
+  <strong><a href="https://github.com/gbl08ma/waarm64">waarm64</a></strong>
+  (ブラウザで動く MIT ライセンスの AArch64 エミュレータ / Wasm JIT)、
+  <a href="https://github.com/xtermjs/xterm.js">xterm.js</a>。
+  ありがとうございます。
+  (ライセンス: <a href="LICENSES/waarm64-MIT.txt">waarm64 (MIT)</a> /
+  <a href="LICENSES/xterm.js-MIT.txt">xterm.js (MIT)</a>)</p>
+<p>ユーザーランドとして同梱しているもの:
+  <a href="https://github.com/hrkt/IwaC">IwaC</a> (Arm64 バックエンド対応・セルフホスト済みの自作 C コンパイラ <code>iwac</code>) および
+  OpenBSD 移植ユーティリティ群・自前ツール一式 (initrd 上の <code>/usr/bin</code> に配置)。
+  各ツールのライセンス文はゲスト内の <code>/usr/share/licenses/</code> と
+  <code>/usr/share/doc/iwac/NOTICE.md</code> に置いてあります。</p>
+</footer>
+<script type="module">
+const CONSOLE_RING = 4096;
+const SIGNAL_RX = 2;
+
+const terminal = new Terminal({ cursorBlink: true, convertEol: true,
+                                cols: 80, rows: 36, fontSize: 13 });
+terminal.open(document.getElementById('terminal'));
+
+// Ensure Cross-Origin Isolation so SharedArrayBuffer works on GitHub Pages.
+async function ensureCrossOriginIsolated() {
+  if (window.crossOriginIsolated) {
+    sessionStorage.removeItem('kosaba-arm64-coi-reload');
+    return true;
+  }
+  if (!('serviceWorker' in navigator)) {
+    terminal.writeln('Error: SharedArrayBuffer requires Cross-Origin Isolation (COOP/COEP),');
+    terminal.writeln('and Service Workers are unavailable in this browser context.');
+    return false;
+  }
+  terminal.writeln('Enabling Cross-Origin Isolation (COOP/COEP) via Service Worker...');
+  try {
+    const reg = await navigator.serviceWorker.register('./coi-serviceworker.js', { scope: './' });
+    const sw = reg.installing || reg.waiting || reg.active;
+    if (sw && sw.state !== 'activated') {
+      await new Promise((resolve) => {
+        sw.addEventListener('statechange', () => {
+          if (sw.state === 'activated' || sw.state === 'redundant') resolve();
+        });
+      });
+    }
+    if (!sessionStorage.getItem('kosaba-arm64-coi-reload')) {
+      sessionStorage.setItem('kosaba-arm64-coi-reload', '1');
+      location.reload();
+      return false;
+    }
+  } catch (err) {
+    terminal.writeln(`Service Worker registration failed: ${err}`);
+  }
+  terminal.writeln('Error: window.crossOriginIsolated is still false.');
+  terminal.writeln('Please reload this page (or serve with COOP: same-origin & COEP: require-corp).');
+  return false;
+}
+
+if (!(await ensureCrossOriginIsolated())) {
+  throw new Error('Waiting for Cross-Origin Isolation');
+}
+
+terminal.writeln('Loading KosabaOS (Arm64) on waarm64...');
+
+let sharedBuf = null;
+let sharedU8 = null;
+let sharedU32 = null;
+let sharedI32 = null;
+let rxOffset = 0;
+let signalOffset = 0;
+let wakeOffset = 0;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const pendingRx = [];
+let rxTimer = null;
+
+function pumpSharedRx() {
+  if (!sharedBuf || pendingRx.length === 0) return;
+  const tail = Atomics.load(sharedU32, (rxOffset >>> 2) + 1);
+  const start = Atomics.load(sharedU32, rxOffset >>> 2);
+  let head = start;
+  while (pendingRx.length > 0 && ((head - tail) >>> 0) < CONSOLE_RING) {
+    const chunk = pendingRx[0];
+    const avail = CONSOLE_RING - ((head - tail) >>> 0);
+    const n = Math.min(chunk.length, avail);
+    for (let k = 0; k < n; k++) {
+      sharedU8[rxOffset + 8 + (((head + k) >>> 0) % CONSOLE_RING)] = chunk[k];
+    }
+    head = (head + n) >>> 0;
+    if (n === chunk.length) pendingRx.shift();
+    else pendingRx[0] = chunk.subarray(n);
+  }
+  if (head !== start) {
+    Atomics.store(sharedU32, rxOffset >>> 2, head);
+    Atomics.or(sharedI32, signalOffset >>> 2, SIGNAL_RX);
+    Atomics.notify(sharedI32, signalOffset >>> 2);
+    Atomics.add(sharedI32, wakeOffset >>> 2, 1);
+    Atomics.notify(sharedI32, wakeOffset >>> 2);
+  }
+  if (pendingRx.length > 0 && rxTimer === null) {
+    rxTimer = setTimeout(() => {
+      rxTimer = null;
+      pumpSharedRx();
+    }, 10);
+  }
+}
+
+function sendInput(text) {
+  const bytes = encoder.encode(text);
+  if (bytes.length === 0) return;
+  pendingRx.push(bytes);
+  pumpSharedRx();
+}
+
+// Same Safari-friendly keyboard / IME / paste path as the RISC-V demo.
+document.getElementById('terminal').addEventListener('click', () => {
+  terminal.focus();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  let data = null;
+  if (e.ctrlKey && e.key.length === 1) {
+    const c = e.key.toLowerCase().charCodeAt(0) - 96;
+    if (c >= 1 && c <= 26) data = String.fromCharCode(c);
+  } else if (e.key === 'Enter') data = '\r';
+  else if (e.key === 'Backspace') data = '\x7f';
+  else if (e.key === 'Tab') data = '\t';
+  else if (e.key === 'Escape') data = '\x1b';
+  else if (e.key === 'ArrowUp') data = '\x1b[A';
+  else if (e.key === 'ArrowDown') data = '\x1b[B';
+  else if (e.key === 'ArrowRight') data = '\x1b[C';
+  else if (e.key === 'ArrowLeft') data = '\x1b[D';
+  else if (e.key === 'Home') data = '\x1b[H';
+  else if (e.key === 'End') data = '\x1b[F';
+  else if (e.key === 'Delete') data = '\x1b[3~';
+  else if (e.key.length === 1 && !e.metaKey) data = e.key;
+  if (data !== null) {
+    e.preventDefault();
+    e.stopPropagation();
+    sendInput(data);
+  }
+}, true);
+document.addEventListener('compositionend', (e) => {
+  if (e.data) sendInput(e.data);
+}, true);
+document.addEventListener('paste', (e) => {
+  const text = e.clipboardData && e.clipboardData.getData('text');
+  if (text) {
+    e.preventDefault();
+    sendInput(text.replace(/\n/g, '\r'));
+  }
+}, true);
+
+// SimpleFB (x8r8g8b8) live renderer reading directly from shared Wasm memory.
+function startFramebuffer(buffer, fbAddr, width, height) {
+  if (!fbAddr || !width || !height) return;
+  const canvas = document.getElementById('screen');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(width, height);
+  const dst = new Uint32Array(img.data.buffer);
+  const src = new Uint32Array(buffer, fbAddr, width * height);
+  const last = new Uint32Array(width * height);
+  let fresh = true;
+
+  const rowChanged = (y) => {
+    for (let k = y * width, end = k + width; k < end; k++) {
+      if (src[k] !== last[k]) return true;
+    }
+    return false;
+  };
+
+  function frame() {
+    let first = 0;
+    let end = height;
+    if (!fresh) {
+      while (first < height && !rowChanged(first)) first++;
+      if (first === height) {
+        requestAnimationFrame(frame);
+        return;
+      }
+      while (end > first + 1 && !rowChanged(end - 1)) end--;
+    }
+    fresh = false;
+    for (let k = first * width, stop = end * width; k < stop; k++) {
+      const p = src[k];
+      last[k] = p;
+      // x8r8g8b8 -> little-endian ImageData RGBA (0xAABBGGRR)
+      dst[k] = 0xff000000 | ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff);
+    }
+    ctx.putImageData(img, 0, 0, 0, first, width, end - first);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+const worker = new Worker('./arm64-worker.js', { type: 'module' });
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (!m) return;
+  if (m.type === 'status') {
+    terminal.writeln(m.text);
+  } else if (m.type === 'ready') {
+    sharedBuf = m.buffer;
+    sharedU8 = new Uint8Array(sharedBuf);
+    sharedU32 = new Uint32Array(sharedBuf);
+    sharedI32 = new Int32Array(sharedBuf);
+    rxOffset = m.rx;
+    signalOffset = m.signal;
+    wakeOffset = m.wake;
+    pumpSharedRx();
+    startFramebuffer(sharedBuf, m.fbAddr, m.fbWidth, m.fbHeight);
+  } else if (m.type === 'tx') {
+    terminal.write(decoder.decode(m.data, { stream: true }));
+  } else if (m.type === 'halted') {
+    terminal.writeln(`\r\n[VM halted: kind=${m.kind} value=${m.value}]`);
+  } else if (m.type === 'error') {
+    terminal.writeln(`\r\n[VM error] ${m.message}`);
+  }
+};
+worker.onerror = (e) => {
+  terminal.writeln(`\r\n[Worker error] ${e.message || e}`);
+};
+
+terminal.focus();
+</script>
+</body>
+</html>
