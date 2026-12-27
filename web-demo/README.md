@@ -175,3 +175,22 @@ sh build-demo.sh --publish ~/workspace/hrkt.github.com/kosabaos
 - SBI TIME は v0.8 で動作確認済み（タイマ割り込みで
   スケジューラが回り Nish が対話できる）。HSM はエラー -3 で
   hart1 は起きないが、カーネルは続行する。
+
+## Arm64 版デモ (`web-demo/arm64/`)
+
+RISC-V 版とは別ページとして `https://hrkt.github.io/KosabaOS/arm64/` に
+Arm64 版デモを公開する構成。エミュレータには非 GPL（MIT ライセンス）の
+[waarm64](https://github.com/gbl08ma/waarm64) を無改造で使う。
+
+- `arm64/index.html` — Arm64 版デモページ本体（xterm.js + 320x240 SimpleFB canvas）。
+- `arm64/arm64-vm.js` — `waarm64_core.wasm` (ABI 74) の最小ホスト（ブラウザ Worker と Node 検証の双方で共用）。
+- `arm64/arm64-worker.js` — `waarm64_core.wasm` を動かす専用 Web Worker。
+- `arm64/coi-serviceworker.js` — GitHub Pages 上で `SharedArrayBuffer` を使うための COOP/COEP 付与 Service Worker（`arm64/` 配下のみに適用され、RISC-V 版ページには影響しない）。
+- `arm64/build-arm64-demo.sh` — Arm64 カーネル + `rootfs.img`（DTB `initrd`）+ `waarm64_core.wasm` を `demo/arm64/` へ集約し、Node ヘッドレス起動確認まで行うスクリプト。
+- `arm64/verify-arm64-demo.mjs` — Node で `waarm64_core.wasm` を直接起動し、シリアル・`/usr/bin`・SimpleFB 描画を検証する。
+
+```sh
+sh web-demo/arm64/build-arm64-demo.sh
+cd web-demo/demo && python3 -m http.server 8000
+# ブラウザで http://localhost:8000/arm64/
+```
