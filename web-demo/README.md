@@ -179,7 +179,7 @@ sh build-demo.sh --publish ~/workspace/hrkt.github.com/kosabaos
 ## Arm64 版デモ (`web-demo/arm64/`)
 
 RISC-V 版とは別ページとして `https://hrkt.github.io/KosabaOS/arm64/` に
-Arm64 版デモを公開する構成。エミュレータには非 GPL（MIT ライセンス）の
+Arm64 版デモを公開する構成。エミュレータには MIT ライセンスの
 [waarm64](https://github.com/gbl08ma/waarm64) を無改造で使う。
 
 - `arm64/index.html` — Arm64 版デモページ本体（xterm.js + 320x240 SimpleFB canvas）。

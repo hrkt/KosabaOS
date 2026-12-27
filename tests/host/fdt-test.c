@@ -59,8 +59,8 @@ int main(void)
     /* uart@11002000 */
     put_be32(buf + p, 1); p += 4;
     memcpy(buf + p, "uart@11002000", 14); p += 16;
-    put_be32(buf + p, 3); put_be32(buf + p + 4, 31); put_be32(buf + p + 8, 37);
-    memcpy(buf + p + 12, "mediatek,mt8183-uart\0ns16550a", 31); p += 44;
+    put_be32(buf + p, 3); put_be32(buf + p + 4, 30); put_be32(buf + p + 8, 37);
+    memcpy(buf + p + 12, "mediatek,mt8183-uart\0ns16550a", 30); p += 44;
     put_be32(buf + p, 3); put_be32(buf + p + 4, 16); put_be32(buf + p + 8, 33);
     put_be32(buf + p + 12, 0); put_be32(buf + p + 16, 0x11002000U);
     put_be32(buf + p + 20, 0); put_be32(buf + p + 24, 0x1000U); p += 28;

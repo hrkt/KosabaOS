@@ -25,6 +25,17 @@
 
 ### 追加
 
+- krane (IdeaPad Duet / MT8183) 実機対応の準備段1・段2。
+  共通層にアーキ非依存の最小 FDT (DTB) パーサ
+  (kernel/common/fdt.c) を追加し、Arm64 側に Linux
+  Arm64 Image ヘッダ、EL2→EL1 降格、PSCI SMC/HVC
+  自動切替、SimpleFB 画面出力バックエンド、DTB
+  initrd からの rootfs 起動を入れた。QEMU virt で
+  検証済み、実機は未着のため未確認
+- Arm64 版 Wasm デモを別ページ /arm64/ として追加した。
+  エミュレータは waarm64 (MIT) を無改造で使い、
+  SimpleFB 画面と DTB initrd で起動する。RISC-V 版
+  ページからはフッターのリンクのみ追加
 - Arm64 (AArch64) 対応フェーズ1 (QEMU virt、GICv3)。
   kernel/arch/arm64/ (EL1・39ビットVAのMMU・Generic
   Timer・PSCI SMP) と kernel/boards/arm64-virt/
