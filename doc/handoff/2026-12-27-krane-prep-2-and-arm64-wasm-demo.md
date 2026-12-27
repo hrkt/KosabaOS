@@ -1,6 +1,6 @@
 # 引き継ぎ: krane 準備段2 (SimpleFB + initrd) と Arm64 版 Wasm デモ別ページ公開
 
-- 状態: 未完了
+- 状態: 完了 (2026-12-27、main 4b31b75)
 - 起票者: Gemini
 - 担当: Muse
 - 日付: 2026-12-27
