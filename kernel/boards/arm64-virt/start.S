@@ -82,9 +82,15 @@ _start_entry:
     isb
     msr     S3_4_C12_C11_0, xzr     /* ICH_HCR_EL2 */
 
+    mrs     x0, id_aa64dfr0_el1
+    ubfx    x0, x0, #8, #4          /* PMUVer */
+    cbz     x0, .Lskip_pmu_el2
+    cmp     x0, #0xF
+    b.eq    .Lskip_pmu_el2
     mrs     x0, pmcr_el0
     ubfx    x0, x0, #11, #5
     msr     mdcr_el2, x0
+.Lskip_pmu_el2:
 
     mrs     x0, midr_el1
     msr     vpidr_el2, x0

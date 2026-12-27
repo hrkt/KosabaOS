@@ -11,9 +11,15 @@
 #define PL031_BASE 0x09010000ULL
 #define RTCDR      (*(volatile uint32_t *)(PL031_BASE + 0x00ULL))
 
+extern int boot_has_rtc;
+
 int board_rtc_get(struct datetime *dt)
 {
-    uint64_t sec = (uint64_t)RTCDR;
+    uint64_t sec;
+    if (!boot_has_rtc) {
+        return -1;
+    }
+    sec = (uint64_t)RTCDR;
     time_from_epoch(sec, dt);
     return 0;
 }

@@ -106,13 +106,25 @@ static void gicv3_init(void)
     __asm__ volatile("msr S3_0_C12_C12_7, %0; isb" : : "r"(1ULL)); /* ICC_IGRPEN1_EL1 */
 }
 
+static int pmu_present;
 static int pmu_has_instret;
 
 static void pmu_init(void)
 {
-    /* PMU: サイクルカウンタ (PMCCNTR_EL0) と命令数カウンタ 0 (INST_RETIRED = 0x08) を起動 */
-    uint64_t pmcr, ceid0, i0, i1;
+    /* ID_AA64DFR0_EL1.PMUVer (bits[11:8]): 0 または 0xF は PMU 未実装 */
+    uint64_t dfr0, pmuver, pmcr, ceid0, i0, i1;
     volatile int k;
+
+    __asm__ volatile("mrs %0, id_aa64dfr0_el1" : "=r"(dfr0));
+    pmuver = (dfr0 >> 8) & 0xFULL;
+    if (pmuver == 0ULL || pmuver == 0xFULL) {
+        pmu_present = 0;
+        pmu_has_instret = 0;
+        return;
+    }
+    pmu_present = 1;
+
+    /* PMU: サイクルカウンタ (PMCCNTR_EL0) と命令数カウンタ 0 (INST_RETIRED = 0x08) を起動 */
 
     __asm__ volatile("mrs %0, pmcr_el0" : "=r"(pmcr));
     pmcr |= (1ULL << 0) | (1ULL << 1) | (1ULL << 2); /* E | P | C */
@@ -170,10 +182,16 @@ uint64_t arch_perf_read(uint64_t kind)
 {
     uint64_t v;
     if (kind == 0) {
+        if (!pmu_present) {
+            return r_cntpct();
+        }
         __asm__ volatile("mrs %0, pmccntr_el0" : "=r"(v));
         return v;
     }
     if (kind == 1) {
+        if (!pmu_present) {
+            return r_cntpct();
+        }
         if (pmu_has_instret) {
             __asm__ volatile("mrs %0, pmevcntr0_el0" : "=r"(v));
         } else {

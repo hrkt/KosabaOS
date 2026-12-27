@@ -169,7 +169,7 @@ echo "build: KOSABA_PID_MAX=$KOSABA_PID_MAX"
     "$KCOMMON/fd.c" "$KCOMMON/kfs.c" "$KCOMMON/gfx.c" "$KCOMMON/audio.c" \
     "$KCOMMON/saver.c" "$KCOMMON/ssd1315.c" "$KARCH/smp.c" \
     "$KCOMMON/input.c" "$KCOMMON/console.c" "$KCOMMON/signal.c" \
-    "$KCOMMON/bridge.c" "$KCOMMON/display.c" "$KCOMMON/host_audio.c"
+    "$KCOMMON/bridge.c" "$KCOMMON/host_audio.c"
 
 "$OBJCOPY" -O binary kernel.elf kernel.bin
 
