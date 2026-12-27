@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include "blkdev.h"
 #include "mem.h"
+#include "vm.h"
 
 extern unsigned char sd_image_start[];
 extern unsigned char sd_image_end[];
@@ -65,6 +66,7 @@ static int ramdisk_prepare(void)
     if (boot_initrd_start != 0ULL && boot_initrd_end > boot_initrd_start) {
         disk_base = (unsigned char *)(uintptr_t)boot_initrd_start;
         store_size = boot_initrd_end - boot_initrd_start;
+        vm_map_ram(boot_initrd_start, store_size);
         store_ready = 1;
         return 0;
     }

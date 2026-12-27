@@ -1,0 +1,266 @@
+/* kernel/boards/krane/simplefb.c -- krane 用 SimpleFB バックエンド
+ *
+ * Depthcharge が DTB の simple-framebuffer で引き継いだ DSI LCD の
+ * リニアフレームバッファを Normal Non-Cacheable (vm_map_fb) でマップし、
+ * KosabaOS 共通の 320x240 論理画面を整数倍拡大＋中央配置で描く。
+ *
+ * シリアルケーブル無しの実機切り分け用に board_panic_display() も
+ * SimpleFB 上へ赤いエラー帯として直接描画する。
+ */
+
+#include <stdint.h>
+#include "display.h"
+#include "font5x7.h"
+#include "klog.h"
+#include "panic.h"
+#include "vm.h"
+
+#define LOGIC_W 320
+#define LOGIC_H 240
+
+extern uint64_t boot_fb_pa;
+extern uint64_t boot_fb_size;
+extern uint32_t boot_fb_w;
+extern uint32_t boot_fb_h;
+extern uint32_t boot_fb_stride;
+extern int boot_fb_format;
+
+static int sfb_ready;
+static uint8_t *sfb_base;
+static uint32_t sfb_stride;
+static int sfb_scale;
+static int sfb_ox;
+static int sfb_oy;
+static int sfb_fmt;
+
+static uint32_t rgb565_to_x8r8g8b8(uint16_t c)
+{
+    uint32_t r = (uint32_t)((c >> 11) & 0x1FU);
+    uint32_t g = (uint32_t)((c >> 5) & 0x3FU);
+    uint32_t b = (uint32_t)(c & 0x1FU);
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (r << 16) | (g << 8) | b;
+}
+
+static uint32_t rgb565_to_x8b8g8r8(uint16_t c)
+{
+    uint32_t r = (uint32_t)((c >> 11) & 0x1FU);
+    uint32_t g = (uint32_t)((c >> 5) & 0x3FU);
+    uint32_t b = (uint32_t)(c & 0x1FU);
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (b << 16) | (g << 8) | r;
+}
+
+static inline void put_raw_pixel(int px, int py, uint16_t c565, uint32_t c32)
+{
+    uint8_t *row = sfb_base + (uint64_t)py * (uint64_t)sfb_stride;
+    if (sfb_fmt == 3) {
+        ((volatile uint16_t *)row)[px] = c565;
+    } else {
+        ((volatile uint32_t *)row)[px] = c32;
+    }
+}
+
+void display_probe(void)
+{
+    int sx, sy;
+    uint32_t y, x;
+
+    sfb_ready = 0;
+    if (boot_fb_pa == 0ULL || boot_fb_format == 0 ||
+        boot_fb_w < LOGIC_W || boot_fb_h < LOGIC_H ||
+        boot_fb_stride == 0U) {
+        kputs("display: simplefb absent (krane)\n");
+        return;
+    }
+
+    vm_map_fb(boot_fb_pa, boot_fb_size);
+
+    sx = (int)(boot_fb_w / LOGIC_W);
+    sy = (int)(boot_fb_h / LOGIC_H);
+    sfb_scale = (sx < sy) ? sx : sy;
+    if (sfb_scale < 1) {
+        sfb_scale = 1;
+    }
+    sfb_ox = ((int)boot_fb_w - LOGIC_W * sfb_scale) / 2;
+    sfb_oy = ((int)boot_fb_h - LOGIC_H * sfb_scale) / 2;
+    sfb_base = (uint8_t *)(uintptr_t)boot_fb_pa;
+    sfb_stride = boot_fb_stride;
+    sfb_fmt = boot_fb_format;
+
+    for (y = 0; y < boot_fb_h; y++) {
+        uint8_t *row = sfb_base + (uint64_t)y * (uint64_t)sfb_stride;
+        if (sfb_fmt == 3) {
+            volatile uint16_t *p = (volatile uint16_t *)row;
+            for (x = 0; x < boot_fb_w; x++) {
+                p[x] = 0;
+            }
+        } else {
+            volatile uint32_t *p = (volatile uint32_t *)row;
+            for (x = 0; x < boot_fb_w; x++) {
+                p[x] = 0;
+            }
+        }
+    }
+
+    sfb_ready = 1;
+    kputs("display: simplefb ");
+    kput_dec(boot_fb_w);
+    kputc('x');
+    kput_dec(boot_fb_h);
+    kputs(" (scale ");
+    kput_dec((uint64_t)sfb_scale);
+    kputs("x)\n");
+}
+
+int display_probe_fault(uint64_t code, uint64_t stval)
+{
+    (void)code;
+    (void)stval;
+    return 0;
+}
+
+int display_present(void)
+{
+    return sfb_ready;
+}
+
+void display_fill_rect(int x, int y, int w, int h, uint16_t color)
+{
+    int x0 = x > 0 ? x : 0;
+    int y0 = y > 0 ? y : 0;
+    int x1 = x + w < LOGIC_W ? x + w : LOGIC_W;
+    int y1 = y + h < LOGIC_H ? y + h : LOGIC_H;
+    int px0, py0, px1, py1, px, py;
+    uint32_t c32;
+
+    if (!sfb_ready || x0 >= x1 || y0 >= y1) {
+        return;
+    }
+    c32 = (sfb_fmt == 2) ? rgb565_to_x8b8g8r8(color) : rgb565_to_x8r8g8b8(color);
+    px0 = sfb_ox + x0 * sfb_scale;
+    py0 = sfb_oy + y0 * sfb_scale;
+    px1 = sfb_ox + x1 * sfb_scale;
+    py1 = sfb_oy + y1 * sfb_scale;
+    for (py = py0; py < py1; py++) {
+        uint8_t *row = sfb_base + (uint64_t)py * (uint64_t)sfb_stride;
+        if (sfb_fmt == 3) {
+            volatile uint16_t *p = (volatile uint16_t *)row;
+            for (px = px0; px < px1; px++) {
+                p[px] = color;
+            }
+        } else {
+            volatile uint32_t *p = (volatile uint32_t *)row;
+            for (px = px0; px < px1; px++) {
+                p[px] = c32;
+            }
+        }
+    }
+}
+
+void display_blit_row(int x, int y, int w, const uint16_t *pixels)
+{
+    int i, dx, dy;
+
+    if (!sfb_ready || y < 0 || y >= LOGIC_H) {
+        return;
+    }
+    if (x < 0) {
+        pixels -= x;
+        w += x;
+        x = 0;
+    }
+    if (w > LOGIC_W - x) {
+        w = LOGIC_W - x;
+    }
+    if (w <= 0) {
+        return;
+    }
+    for (i = 0; i < w; i++) {
+        uint16_t c565 = pixels[i];
+        uint32_t c32 = (sfb_fmt == 2) ? rgb565_to_x8b8g8r8(c565)
+                                      : rgb565_to_x8r8g8b8(c565);
+        int bx = sfb_ox + (x + i) * sfb_scale;
+        int by = sfb_oy + y * sfb_scale;
+        for (dy = 0; dy < sfb_scale; dy++) {
+            for (dx = 0; dx < sfb_scale; dx++) {
+                put_raw_pixel(bx + dx, by + dy, c565, c32);
+            }
+        }
+    }
+}
+
+static void fill_intersect(int ax, int ay, int aw, int ah,
+                           int cx, int cy, int cw, int ch,
+                           uint16_t color)
+{
+    int x0 = ax > cx ? ax : cx;
+    int y0 = ay > cy ? ay : cy;
+    int x1 = ax + aw < cx + cw ? ax + aw : cx + cw;
+    int y1 = ay + ah < cy + ch ? ay + ah : cy + ch;
+    if (x1 > x0 && y1 > y0) {
+        display_fill_rect(x0, y0, x1 - x0, y1 - y0, color);
+    }
+}
+
+void display_draw_text_clip(int x, int y, const char *s, int scale,
+                            uint16_t color,
+                            int cx, int cy, int cw, int ch)
+{
+    if (!sfb_ready) {
+        return;
+    }
+    if (scale < 1) {
+        scale = 1;
+    }
+    for (; *s; s++, x += 6 * scale) {
+        const uint8_t *g = font5x7_glyph(*s);
+        int col, row;
+        for (col = 0; col < 5; col++) {
+            for (row = 0; row < 7; row++) {
+                if (g[col] & (1u << (6 - row))) {
+                    fill_intersect(x + col * scale,
+                                   y + row * scale,
+                                   scale, scale, cx, cy, cw, ch,
+                                   color);
+                }
+            }
+        }
+    }
+}
+
+static void fmt_hex64(char *buf, uint64_t v)
+{
+    static const char hex[] = "0123456789abcdef";
+    int i;
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (i = 0; i < 16; i++) {
+        buf[2 + i] = hex[(v >> ((15 - i) * 4)) & 0xFU];
+    }
+    buf[18] = '\0';
+}
+
+void board_panic_display(uint64_t scause, uint64_t sepc, uint64_t stval)
+{
+    char h[20];
+    if (!sfb_ready) {
+        return;
+    }
+    display_fill_rect(0, 0, LOGIC_W, 48, 0x8000U); /* 暗い赤帯 */
+    display_draw_text_clip(6, 4, "KOSABAOS PANIC (krane)", 1, 0xFFFFU,
+                           0, 0, LOGIC_W, 48);
+    fmt_hex64(h, scause);
+    display_draw_text_clip(6, 14, "ESR:", 1, 0xFFE0U, 0, 0, LOGIC_W, 48);
+    display_draw_text_clip(36, 14, h, 1, 0xFFFFU, 0, 0, LOGIC_W, 48);
+    fmt_hex64(h, sepc);
+    display_draw_text_clip(6, 24, "ELR:", 1, 0xFFE0U, 0, 0, LOGIC_W, 48);
+    display_draw_text_clip(36, 24, h, 1, 0xFFFFU, 0, 0, LOGIC_W, 48);
+    fmt_hex64(h, stval);
+    display_draw_text_clip(6, 34, "FAR:", 1, 0xFFE0U, 0, 0, LOGIC_W, 48);
+    display_draw_text_clip(36, 34, h, 1, 0xFFFFU, 0, 0, LOGIC_W, 48);
+}

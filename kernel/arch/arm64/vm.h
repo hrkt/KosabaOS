@@ -47,6 +47,7 @@ uint64_t vm_mmap(uint64_t len, uint64_t flags);
 int vm_munmap(uint64_t addr, uint64_t len);
 
 void vm_map_device(uint64_t pa);
+void vm_map_ram(uint64_t pa, uint64_t size);
 void vm_map_fb(uint64_t pa, uint64_t size);
 uint64_t user_va_to_pa(uint64_t va);
 
