@@ -6,10 +6,11 @@
 正本は [`assets/logo.svg`](assets/logo.svg)、単色版は
 [`assets/logo-mono.svg`](assets/logo-mono.svg)。
 
-特定のチップに縛られない自作 OS。最初のターゲットは riscv64、
-将来 arm64 (Raspberry Pi など) と x86_64 にも広げられるよう、
-アーキテクチャ依存のコードは `arch/<arch>/` に閉じ込め、
-共通コードはその外に置く。
+特定のチップに縛られない自作 OS。最初のターゲットは riscv64 で、
+arm64 も対応中 (QEMU virt とブラウザデモで動作し、
+実機 Chromebook krane は準備中)。将来 x86_64 にも
+広げられるよう、アーキテクチャ依存のコードは
+`arch/<arch>/` に閉じ込め、共通コードはその外に置く。
 
 関連リポジトリ: この OS の上で動かす自作コンパイラ IwaC
 (https://github.com/hrkt/IwaC) と対で開発している。
@@ -48,9 +49,12 @@ OS (カーネル＋自作ユーザーランド)、単独で進化するもの
 
 ## ブラウザで試す
 
-KosabaOS virt 版を Wasm 化した RISC-V エミュレータの上で
-無改造で動かすデモを公開している:
-https://hrkt.github.io/KosabaOS/
+KosabaOS virt 版を Wasm 化したエミュレータの上で
+無改造で動かすデモを、RISC-V 版と Arm64 版の
+2 ページで公開している:
+
+- RISC-V 版: https://hrkt.github.io/KosabaOS/
+- Arm64 版: https://hrkt.github.io/KosabaOS/arm64/
 
 シェル (Nish) がブラウザの中で動き、ターミナルの横に
 LCD の絵も出る。`ls`、`man wm`、`paint`、`uux wiki 富士山`、
@@ -164,12 +168,15 @@ Nish の挨拶にも同梱ツールの案内が短く出る。
 
 - [riscv-rust](https://github.com/takahirox/riscv-rust) (MIT)
   — Web デモの RISC-V エミュレータ
+- [waarm64](https://github.com/gbl08ma/waarm64) (MIT)
+  — Web デモ Arm64 版のエミュレータ
 - [OpenSBI](https://github.com/riscv-software-src/opensbi)
   (BSD-2-Clause) — ブートファームウェア
 - [xterm.js](https://github.com/xtermjs/xterm.js) (MIT)
   — Web デモのターミナル表示
 
-ライセンス文は `web-demo/LICENSES/` にある。
+ライセンス文は `web-demo/LICENSES/` と
+`web-demo/arm64/LICENSES/` にある。
 
 ### ユーザーランドとして入っているもの
 
