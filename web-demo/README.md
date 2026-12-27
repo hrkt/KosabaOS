@@ -6,6 +6,8 @@ KosabaOS virt 版を、Wasm 化した RISC-V エミュレータ riscv-rust の�
 公開版は https://hrkt.github.io/KosabaOS/
 （このリポジトリの GitHub Pages。main への push のたびに
 `.github/workflows/pages.yml` が生成して公開する）。
+トップは両デモへの入口ページ (`top.html`) で、RISC-V 版は
+`/riscv64/`、Arm64 版は `/arm64/` に置く。
 このディレクトリがデモ一式の正本。以前の公開先
 https://hrkt.github.io/kosabaos/ （hrkt/hrkt.github.com
 リポジトリの `kosabaos/` 配下）と作業場所

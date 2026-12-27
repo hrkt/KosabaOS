@@ -50,10 +50,11 @@ OS (カーネル＋自作ユーザーランド)、単独で進化するもの
 ## ブラウザで試す
 
 KosabaOS virt 版を Wasm 化したエミュレータの上で
-無改造で動かすデモを、RISC-V 版と Arm64 版の
-2 ページで公開している:
+無改造で動かすデモを公開している。入口ページから
+RISC-V 版と Arm64 版へ辿れる:
 
-- RISC-V 版: https://hrkt.github.io/KosabaOS/
+- 入口: https://hrkt.github.io/KosabaOS/
+- RISC-V 版: https://hrkt.github.io/KosabaOS/riscv64/
 - Arm64 版: https://hrkt.github.io/KosabaOS/arm64/
 
 シェル (Nish) がブラウザの中で動き、ターミナルの横に

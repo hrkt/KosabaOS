@@ -23,6 +23,12 @@
 
 ## Unreleased
 
+### 変更
+
+- Web デモのパス構成を改装した。トップ (/) は
+  RISC-V 版と Arm64 版への入口ページになり、RISC-V 版は
+  /riscv64/ へ移った。Arm64 版 (/arm64/) は従来どおり
+
 ### 追加
 
 - krane (IdeaPad Duet / MT8183) 実機対応の準備段1・段2。

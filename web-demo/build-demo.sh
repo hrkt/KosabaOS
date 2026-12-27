@@ -180,28 +180,35 @@ if [ ! -f "$BUILD/pkg-web/riscv_emu_rust_wasm_bg.wasm" ] || \
 fi
 
 # --- 6. demo/ に一式を集める ---
+# demo/ 直下は入口ページ (top.html)、RISC-V 版は demo/riscv64/、
+# Arm64 版は build-arm64-demo.sh が demo/arm64/ へ集める
 echo "build-demo: assemble demo/"
 rm -rf "$WEB_DIR/demo"
-mkdir -p "$WEB_DIR/demo/pkg" "$WEB_DIR/demo/xtermjs" \
-    "$WEB_DIR/demo/LICENSES"
-cp "$WEB_DIR/index.html" "$WEB_DIR/demo/index.html"
+mkdir -p "$WEB_DIR/demo/riscv64/pkg" "$WEB_DIR/demo/riscv64/xtermjs" \
+    "$WEB_DIR/demo/riscv64/LICENSES"
+cp "$WEB_DIR/top.html" "$WEB_DIR/demo/index.html"
+cp "$WEB_DIR/index.html" "$WEB_DIR/demo/riscv64/index.html"
 # ロゴ正本は assets/。header 表示と favicon 用に写す
-cp "$REPO/assets/logo.svg" "$WEB_DIR/demo/logo.svg"
-cp "$REPO/assets/logo-48.png" "$WEB_DIR/demo/logo-48.png"
-cp "$REPO/assets/logo-32.png" "$WEB_DIR/demo/logo-32.png"
-cp "$REPO/assets/logo-180.png" "$WEB_DIR/demo/logo-180.png"
-cp "$FW_DIR/fw_payload.elf" "$WEB_DIR/demo/kosabaos.elf"
-cp "$BUILD/rootfs/rootfs.img" "$WEB_DIR/demo/rootfs.img"
-cp "$WEB_DIR/riscv-rust-fork.patch" "$WEB_DIR/demo/riscv-rust-fork.patch"
-cp "$BUILD/pkg-web/"* "$WEB_DIR/demo/pkg/"
-cp "$WEB_DIR/xtermjs/"* "$WEB_DIR/demo/xtermjs/"
-cp "$WEB_DIR/LICENSES/"* "$WEB_DIR/demo/LICENSES/"
-ls -l "$WEB_DIR/demo/kosabaos.elf" "$WEB_DIR/demo/rootfs.img"
+for d in "$WEB_DIR/demo" "$WEB_DIR/demo/riscv64"; do
+    cp "$REPO/assets/logo.svg" "$d/logo.svg"
+    cp "$REPO/assets/logo-48.png" "$d/logo-48.png"
+    cp "$REPO/assets/logo-32.png" "$d/logo-32.png"
+    cp "$REPO/assets/logo-180.png" "$d/logo-180.png"
+done
+cp "$FW_DIR/fw_payload.elf" "$WEB_DIR/demo/riscv64/kosabaos.elf"
+cp "$BUILD/rootfs/rootfs.img" "$WEB_DIR/demo/riscv64/rootfs.img"
+cp "$WEB_DIR/riscv-rust-fork.patch" \
+    "$WEB_DIR/demo/riscv64/riscv-rust-fork.patch"
+cp "$BUILD/pkg-web/"* "$WEB_DIR/demo/riscv64/pkg/"
+cp "$WEB_DIR/xtermjs/"* "$WEB_DIR/demo/riscv64/xtermjs/"
+cp "$WEB_DIR/LICENSES/"* "$WEB_DIR/demo/riscv64/LICENSES/"
+ls -l "$WEB_DIR/demo/riscv64/kosabaos.elf" \
+    "$WEB_DIR/demo/riscv64/rootfs.img"
 
 # --- 7. 起動確認 (Node ヘッドレス) ---
 # index.html の module スクリプト構文も見る
 # (8進エスケープで壊して公開した前例がある)
-python3 - "$WEB_DIR/demo/index.html" <<'EOF'
+python3 - "$WEB_DIR/demo/riscv64/index.html" <<'EOF'
 import re, sys
 html = open(sys.argv[1]).read()
 m = re.search(r'<script type="module">(.*?)</script>', html, re.S)

@@ -1,7 +1,8 @@
 # KosabaOS Wasm デモを GitHub Pages へ出す。
 #
 # main への push のたびにデモを生成して公開する
-# (https://hrkt.github.io/KosabaOS/)。
+# (https://hrkt.github.io/KosabaOS/ が入口、
+#  /riscv64/ が RISC-V 版、/arm64/ が Arm64 版)。
 # 生成手順の正本は web-demo/build-demo.sh で、ここでは
 # ツールチェーンを揃えてそれを回し、web-demo/demo/ を
 # Pages 成果物として上げるだけにする。ローカルと Actions で
