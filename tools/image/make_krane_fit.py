@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """make_krane_fit.py -- MT8183 (krane) 向け最小 DTB と Depthcharge FIT (.itb) 生成
 
+参照仕様:
+  - Devicetree Specification v0.4 §5 (Flattened Devicetree (DTB) Format v17)
+  - U-Boot Flattened Image Tree (FIT) Format Specification (doc/usage/fit)
+
 dtc / mkimage が入っていない環境でも単体で動作するよう、Devicetree v17 バイナリ
 (FDT / FIT) を標準ライブラリだけで構築する。同時に人間可読な .dts / .its /
 kcmdline / bootloader.bin も出力するため、実機 DTB (--dtb) の差し替えや

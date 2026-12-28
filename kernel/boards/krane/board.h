@@ -3,8 +3,14 @@
 
 /* board.h (krane) -- Lenovo IdeaPad Duet Chromebook (MediaTek MT8183 / Kukui-Krane)
  *
- * 仕様の根拠: Linux mainline arch/arm64/boot/dts/mediatek/mt8183.dtsi および
- * mt8183-kukui-krane*.dts (実機到着後に /sys/firmware/fdt で実測確認予定)。
+ * 参照仕様:
+ *   - ARMv8-A Architecture Reference Manual (Generic Timer / MMU / EL1)
+ *   - ARM Generic Interrupt Controller Architecture Specification GICv3/v4
+ *   - Devicetree Specification v0.4 (FDT / simple-framebuffer / chosen)
+ * 機器アドレスの扱い:
+ *   起動時に Depthcharge が渡す実機 DTB から GICD / GICR / UART / SimpleFB /
+ *   initrd の物理アドレスを実行時取得する設計 (boot.c)。下の定数は実機到着前
+ *   のフォールバック暫定値 (自前判断。実機到着後に /sys/firmware/fdt の実測で確定)。
  *
  * メモリ配置 (物理 RAM: 0x40000000 〜 0x13FFFFFFF、4GB):
  *   0x00000000 〜 0x3FFFFFFF : デバイス MMIO

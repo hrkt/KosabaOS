@@ -1,13 +1,14 @@
-/* uart.c -- MediaTek MT8183 (mt6577-uart / 8250 互換) UART ドライバ (krane)
+/* uart.c -- 32-bit 境界配置 (reg-shift=2) NS16550A / 8250 互換 UART ドライバ (krane)
  *
- * 仕様の根拠: Linux drivers/tty/serial/8250/8250_mtk.c および mt8183.dtsi
- *   - 基底アドレス: 0x11002000 (DTB の reg があればそちらを使用)
- *   - +0x00 RBR/THR (送受信 1 バイト)
- *   - +0x14 LSR (bit0 = DR 受信あり、bit5 = THRE 送信空き)
+ * 参照仕様:
+ *   - National Semiconductor PC16550D / NS16550A データシート
+ *     (+0x00 RBR/THR、レジスタ番号 5 = LSR: bit0 = DR 受信あり、bit5 = THRE 送信空き)
+ *   - Devicetree Specification v0.4 (serial ノードの reg / status / reg-shift=2)
+ *     32-bit 境界配置のためレジスタ番号 5 (LSR) のオフセットは 5 * 4 = 0x14。
  *
  * ケーブル未接続の Chromebook 実機では UART0 のクロックが止まっている
  * 場合があるため、DTB で status="okay" のときだけアクセスし、送信待ちにも
- * 上限を設けて起動ハングを防ぐ。
+ * 上限を設けて起動ハングを防ぐ (自前判断)。
  */
 
 #include <stdint.h>
