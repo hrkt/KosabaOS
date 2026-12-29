@@ -126,6 +126,8 @@ struct Mp3Dec {
     /* 復号結果: is は (gr*2+ch)*576、scf は (gr*2+ch)*40 */
     int32 is[2304];
     int32 scf[160];
+    int32 rzero[4];        /* 各 (gr,ch) の非ゼロ末尾位置 (0..576) */
+    int32 ovl_nz[2];       /* 各 ch で前グラニュールに非ゼロ overlap を持つバンド数 */
     /* ist は scf と並行に保つインテンシティ用の生値
      * (右チャンネルの分を段3 で使う)。xr は再量子化後の
      * スペクトル (Q18)、is と同じ並び */
@@ -243,58 +245,47 @@ int32 si_bits(struct Mp3Dec *d, int32 n)
 }
 
 /* ---- ビットリーダ (リザーバ上、MSB ファースト) -----------------
- * 範囲外は 0 を返す (壊れた入力でも暴走しないため) */
+ * 範囲外は 0 を返す (壊れた入力でも暴走しないため)。
+ * ISO/IEC 11172-3 §2.4.2.7: 最大 24 ビットを一括抽出する */
 
 int32 br_bits(struct Mp3Dec *d, int32 n)
 {
-    int32 v;
-    int32 i;
-    int32 byte;
-    int32 bit;
-    v = 0;
-    i = 0;
-    while (i < n) {
-        if ((d->br_pos >> 3) < d->res_len) {
-            byte = d->reservoir[d->br_pos >> 3] & 0xFF;
-            bit = (byte >> (7 - (d->br_pos & 7))) & 1;
-        } else {
-            bit = 0;
-        }
-        v = (v << 1) | bit;
-        d->br_pos = d->br_pos + 1;
-        i = i + 1;
+    int32 bytepos;
+    int32 bitpos;
+    unsigned long w;
+    if (n <= 0) {
+        return 0;
     }
-    return v;
+    bytepos = d->br_pos >> 3;
+    bitpos = d->br_pos & 7;
+    w = 0;
+    if (bytepos < d->res_len) {
+        w = (unsigned long)(d->reservoir[bytepos] & 255) << 24;
+    }
+    if (bytepos + 1 < d->res_len) {
+        w = w | ((unsigned long)(d->reservoir[bytepos + 1] & 255) << 16);
+    }
+    if (bytepos + 2 < d->res_len) {
+        w = w | ((unsigned long)(d->reservoir[bytepos + 2] & 255) << 8);
+    }
+    if (bytepos + 3 < d->res_len) {
+        w = w | (unsigned long)(d->reservoir[bytepos + 3] & 255);
+    }
+    d->br_pos = d->br_pos + n;
+    return (int32)((w >> (32 - bitpos - n)) & ((1UL << n) - 1));
 }
 
 int32 br_bit(struct Mp3Dec *d)
 {
-    return br_bits(d, 1);
-}
-
-/* br_pos から n ビットを消費せずに読む (先行読み)。
- * 範囲外は br_bits と同じく 0。状態を持たないので、
- * br_pos を直接書き換える箇所があっても壊れない */
-int32 br_peek(struct Mp3Dec *d, int32 n)
-{
     int32 bytepos;
-    int32 bitpos;
-    int32 w;
-    int32 i;
-    int32 b;
+    int32 bit;
     bytepos = d->br_pos >> 3;
-    bitpos = d->br_pos & 7;
-    w = 0;
-    i = 0;
-    while (i < 4) {
-        b = 0;
-        if (bytepos + i < d->res_len) {
-            b = d->reservoir[bytepos + i] & 0xFF;
-        }
-        w = (w << 8) | b;
-        i = i + 1;
+    bit = 0;
+    if (bytepos < d->res_len) {
+        bit = ((d->reservoir[bytepos] & 255) >> (7 - (d->br_pos & 7))) & 1;
     }
-    return (w >> (32 - bitpos - n)) & ((1 << n) - 1);
+    d->br_pos = d->br_pos + 1;
+    return bit;
 }
 
 /* ---- ハフマン木の構築 -------------------------------------------
@@ -535,6 +526,8 @@ void dec_init(struct Mp3Dec *d)
     d->br_pos = 0;
     d->stage_limit = 99;
     d->v_head = 0;
+    d->ovl_nz[0] = 0;
+    d->ovl_nz[1] = 0;
     {
         int32 i;
         i = 0;
@@ -1000,79 +993,17 @@ void decode_scalefactors(struct Mp3Dec *d, int32 gc)
     d->ist[out + idx + 2] = 0;
 }
 
-/* 木を1ビットずつ辿ってシンボルを得る。戻り値は
- * シンボル (0 以上) または -1 (木が壊れている) */
-int32 tree_walk(struct Mp3Dec *d, int32 quad, int32 root)
-{
-    int32 node;
-    int32 nxt;
-    int32 bit;
-    node = root;
-    while (node >= 0) {
-        bit = br_bit(d);
-        nxt = tree_get_child(d, quad, node, bit);
-        if (nxt == TREE_EMPTY) {
-            return -1;
-        }
-        if (nxt < 0) {
-            return -nxt - 1;
-        }
-        node = nxt;
-    }
-    return -1;
-}
-
-/* ペアを1つ復号して *px, *py に置く (符号と linbits 込み) */
-void huff_pair(struct Mp3Dec *d, int32 tab, int32 *px, int32 *py)
-{
-    int32 sym;
-    int32 x;
-    int32 y;
-    int32 lin;
-    int32 e;
-    if (tab == 0 || d->tree_root[tab] < 0) {
-        *px = 0;
-        *py = 0;
-        return;
-    }
-    /* 先行表で引ければ符号語はそこで確定。引けない
-     * (長い符号語) ときだけ木を辿る */
-    e = d->huff_fast[tab * 512 + br_peek(d, 9)];
-    if (e >= 0) {
-        d->br_pos = d->br_pos + (e >> 8);
-        sym = e & 255;
-    } else {
-        sym = tree_walk(d, 0, d->tree_root[tab]);
-        if (sym < 0) {
-            *px = 0;
-            *py = 0;
-            return;
-        }
-    }
-    x = (sym >> 4) & 15;
-    y = sym & 15;
-    lin = huff_linbits[tab];
-    if (x == 15) {
-        x = 15 + br_bits(d, lin);
-    }
-    if (x != 0 && br_bit(d)) {
-        x = -x;
-    }
-    if (y == 15) {
-        y = 15 + br_bits(d, lin);
-    }
-    if (y != 0 && br_bit(d)) {
-        y = -y;
-    }
-    *px = x;
-    *py = y;
-}
-
-/* 1 グラニュール×チャンネルのハフマン復号。
- * gen_end はこのグラニュールのデータ末尾 (ビット位置) */
+/* 1 グラニュール×チャンネルのハフマン復号 (ISO/IEC 11172-3 §2.4.2.7)。
+ * 64bit MSB 詰めビットキャッシュでリザーバ読みと 9bit 先行表参照を
+ * 内側ループへ統合し、非ゼロ末尾位置を d->rzero[gc] へ記録する (ビット不変) */
 void decode_huffman(struct Mp3Dec *d, int32 gc, int32 gen_end)
 {
     struct Mp3Side *s;
+    char *res;
+    int32 res_len;
+    int32 bbyte;
+    unsigned long bbuf;
+    int32 bcnt;
     int32 kind;
     int32 base;
     int32 pos;
@@ -1087,19 +1018,33 @@ void decode_huffman(struct Mp3Dec *d, int32 gc, int32 gen_end)
     int32 k;
     int32 x;
     int32 y;
+    int32 *is_out;
     s = &d->frame.side;
+    res = d->reservoir;
+    res_len = d->res_len;
+    bbyte = d->br_pos >> 3;
+    bbuf = 0;
+    bcnt = 0;
+    while (bcnt <= 48) {
+        unsigned long b = 0;
+        if (bbyte < res_len) {
+            b = (unsigned long)(res[bbyte] & 255);
+        }
+        bbyte = bbyte + 1;
+        bbuf = bbuf | (b << (56 - bcnt));
+        bcnt = bcnt + 8;
+    }
+    {
+        int32 bskip = d->br_pos & 7;
+        if (bskip > 0) {
+            bbuf = bbuf << bskip;
+            bcnt = bcnt - bskip;
+        }
+    }
     kind = block_kind(d, gc);
     base = gc * 576;
+    is_out = d->is + base;
     pos = 0;
-    while (pos < 576) {
-        d->is[base + pos] = 0;
-        pos = pos + 1;
-    }
-    pos = 0;
-    /* region のバンド数は count + 1 (規格の region0_count は
-     * 「バンド数 - 1」で格納される)。window_switching 時は
-     * region0 = 先頭 36 本ぶん: long / mixed では 8 項、
-     * short では 9 項 (バンド3つ×3窓) */
     if (s->window_switching[gc]) {
         if (kind == 1) {
             budgets[0] = 9;
@@ -1117,9 +1062,15 @@ void decode_huffman(struct Mp3Dec *d, int32 gc, int32 gen_end)
     band = 0;
     ireg = 0;
     while (bv > 0 && ireg < 3) {
+        int32 *ftab;
+        int32 root;
+        int32 lin;
         tab = s->table_select[gc * 3 + ireg];
         budget = budgets[ireg];
         ireg = ireg + 1;
+        ftab = d->huff_fast + tab * 512;
+        root = d->tree_root[tab];
+        lin = huff_linbits[tab];
         while (bv > 0 && budget > 0) {
             width = sfb_width(d, kind, band);
             band = band + 1;
@@ -1128,58 +1079,208 @@ void decode_huffman(struct Mp3Dec *d, int32 gc, int32 gen_end)
             if (pairs > bv) {
                 pairs = bv;
             }
-            k = 0;
-            while (k < pairs) {
-                huff_pair(d, tab, &x, &y);
-                d->is[base + pos] = x;
-                d->is[base + pos + 1] = y;
-                pos = pos + 2;
-                k = k + 1;
+            if (tab == 0 || root < 0) {
+                k = 0;
+                while (k < pairs) {
+                    is_out[pos] = 0;
+                    is_out[pos + 1] = 0;
+                    pos = pos + 2;
+                    k = k + 1;
+                }
+            } else {
+                k = 0;
+                while (k < pairs) {
+                    int32 e;
+                    int32 sym;
+                    if (bcnt < 32) {
+                        while (bcnt <= 56) {
+                            unsigned long b = 0;
+                            if (bbyte < res_len) {
+                                b = (unsigned long)(res[bbyte] & 255);
+                            }
+                            bbyte = bbyte + 1;
+                            bbuf = bbuf | (b << (56 - bcnt));
+                            bcnt = bcnt + 8;
+                        }
+                    }
+                    e = ftab[(int32)(bbuf >> 55)];
+                    if (e >= 0) {
+                        int32 ln = e >> 8;
+                        bbuf = bbuf << ln;
+                        bcnt = bcnt - ln;
+                        sym = e & 255;
+                    } else {
+                        int32 node = root;
+                        sym = -1;
+                        while (node >= 0) {
+                            int32 bit;
+                            int32 nxt;
+                            if (bcnt == 0) {
+                                unsigned long b = 0;
+                                if (bbyte < res_len) {
+                                    b = (unsigned long)(res[bbyte] & 255);
+                                }
+                                bbyte = bbyte + 1;
+                                bbuf = b << 56;
+                                bcnt = 8;
+                            }
+                            bit = (int32)(bbuf >> 63);
+                            bbuf = bbuf << 1;
+                            bcnt = bcnt - 1;
+                            nxt = bit ? d->tree_ch1[node] : d->tree_ch0[node];
+                            if (nxt == TREE_EMPTY) {
+                                break;
+                            }
+                            if (nxt < 0) {
+                                sym = -nxt - 1;
+                                break;
+                            }
+                            node = nxt;
+                        }
+                        if (sym < 0) {
+                            is_out[pos] = 0;
+                            is_out[pos + 1] = 0;
+                            pos = pos + 2;
+                            k = k + 1;
+                            continue;
+                        }
+                    }
+                    if (bcnt < 32) {
+                        while (bcnt <= 56) {
+                            unsigned long b = 0;
+                            if (bbyte < res_len) {
+                                b = (unsigned long)(res[bbyte] & 255);
+                            }
+                            bbyte = bbyte + 1;
+                            bbuf = bbuf | (b << (56 - bcnt));
+                            bcnt = bcnt + 8;
+                        }
+                    }
+                    x = (sym >> 4) & 15;
+                    y = sym & 15;
+                    if (x == 15 && lin > 0) {
+                        x = 15 + (int32)(bbuf >> (64 - lin));
+                        bbuf = bbuf << lin;
+                        bcnt = bcnt - lin;
+                    }
+                    if (x != 0) {
+                        if ((int32)(bbuf >> 63) != 0) {
+                            x = -x;
+                        }
+                        bbuf = bbuf << 1;
+                        bcnt = bcnt - 1;
+                    }
+                    if (y == 15 && lin > 0) {
+                        y = 15 + (int32)(bbuf >> (64 - lin));
+                        bbuf = bbuf << lin;
+                        bcnt = bcnt - lin;
+                    }
+                    if (y != 0) {
+                        if ((int32)(bbuf >> 63) != 0) {
+                            y = -y;
+                        }
+                        bbuf = bbuf << 1;
+                        bcnt = bcnt - 1;
+                    }
+                    is_out[pos] = x;
+                    is_out[pos + 1] = y;
+                    pos = pos + 2;
+                    k = k + 1;
+                }
             }
             bv = bv - pairs;
         }
     }
-    /* count1 領域: quad を末尾まで。末尾を越える quad は
-     * 符号語だけ読んで捨てる (参照実装の規則) */
-    while (1) {
-        int32 sym;
-        int32 vals[4];
-        int32 q;
-        int32 e;
-        e = d->qhuff_fast[s->count1table[gc] * 512 +
-            br_peek(d, 9)];
-        if (e >= 0) {
-            d->br_pos = d->br_pos + (e >> 8);
-            sym = e & 15;
-        } else {
-            sym = tree_walk(d, 1,
-                d->qtree_root[s->count1table[gc]]);
-            if (sym < 0) {
-                break;
-            }
-        }
-        if (d->br_pos > gen_end) {
-            break;
-        }
-        q = 0;
-        while (q < 4) {
-            vals[q] = 0;
-            if ((sym >> (3 - q)) & 1) {
-                vals[q] = 1;
-                if (br_bit(d)) {
-                    vals[q] = -1;
+    /* count1 領域: quad を末尾まで */
+    {
+        int32 qtab = s->count1table[gc];
+        int32 *qftab = d->qhuff_fast + qtab * 512;
+        int32 qroot = d->qtree_root[qtab];
+        while (1) {
+            int32 sym;
+            int32 e;
+            int32 q;
+            int32 cur_pos;
+            if (bcnt < 24) {
+                while (bcnt <= 56) {
+                    unsigned long b = 0;
+                    if (bbyte < res_len) {
+                        b = (unsigned long)(res[bbyte] & 255);
+                    }
+                    bbyte = bbyte + 1;
+                    bbuf = bbuf | (b << (56 - bcnt));
+                    bcnt = bcnt + 8;
                 }
             }
-            q = q + 1;
-        }
-        q = 0;
-        while (q < 4) {
-            if (pos < 576) {
-                d->is[base + pos] = vals[q];
+            e = qftab[(int32)(bbuf >> 55)];
+            if (e >= 0) {
+                int32 ln = e >> 8;
+                bbuf = bbuf << ln;
+                bcnt = bcnt - ln;
+                sym = e & 15;
+            } else {
+                int32 node = qroot;
+                sym = -1;
+                while (node >= 0) {
+                    int32 bit;
+                    int32 nxt;
+                    if (bcnt == 0) {
+                        unsigned long b = 0;
+                        if (bbyte < res_len) {
+                            b = (unsigned long)(res[bbyte] & 255);
+                        }
+                        bbyte = bbyte + 1;
+                        bbuf = b << 56;
+                        bcnt = 8;
+                    }
+                    bit = (int32)(bbuf >> 63);
+                    bbuf = bbuf << 1;
+                    bcnt = bcnt - 1;
+                    nxt = bit ? d->qtree_ch1[node] : d->qtree_ch0[node];
+                    if (nxt == TREE_EMPTY) {
+                        break;
+                    }
+                    if (nxt < 0) {
+                        sym = -nxt - 1;
+                        break;
+                    }
+                    node = nxt;
+                }
+                if (sym < 0) {
+                    break;
+                }
             }
-            pos = pos + 1;
-            q = q + 1;
+            cur_pos = (bbyte << 3) - bcnt;
+            if (cur_pos > gen_end) {
+                break;
+            }
+            q = 0;
+            while (q < 4) {
+                int32 v = 0;
+                if ((sym >> (3 - q)) & 1) {
+                    v = 1;
+                    if ((int32)(bbuf >> 63) != 0) {
+                        v = -1;
+                    }
+                    bbuf = bbuf << 1;
+                    bcnt = bcnt - 1;
+                }
+                if (pos < 576) {
+                    is_out[pos] = v;
+                }
+                pos = pos + 1;
+                q = q + 1;
+            }
         }
+    }
+    d->br_pos = (bbyte << 3) - bcnt;
+    if (pos > 576) {
+        pos = 576;
+    }
+    d->rzero[gc] = pos;
+    while (pos < 576) {
+        is_out[pos] = 0;
+        pos = pos + 1;
     }
 }
 
@@ -1299,67 +1400,80 @@ void requant(struct Mp3Dec *d, int32 gc)
     }
     pos = 0;
     e = 0;
-    while (e < nent) {
-        int32 width;
-        int32 scf_e;
-        int32 ex;
-        int32 q;
-        int32 r;
-        int32 frac;
-        int32 shift;
-        width = sfb_width(d, kind, e);
-        scf_e = d->scf[gc * 40 + e];
-        if (kind == 0 && s->preflag[gc] && e >= 11 && e <= 20) {
-            scf_e = scf_e + pretab[e - 11];
-        }
-        if (kind != 0 && e >= nlong) {
-            int32 w;
-            w = (e - nlong) % 3;
-            scf_e = scf_e + (s->subblock_gain[gc * 3 + w]
-                << (2 - s->scalefac_scale[gc]));
-        }
-        ex = ge_q - (scf_e << (s->scalefac_scale[gc] + 1));
-        if (ex >= 0) {
-            q = ex / 4;
-        } else {
-            q = (ex - 3) / 4;
-        }
-        r = ex - 4 * q;
-        frac = gain_frac_q24[r];
-        shift = 24 - q;
-        k = 0;
-        while (k < width) {
-            int32 v;
-            int64 mag;
-            int64 tmp;
-            v = d->is[gc * 576 + pos + k];
-            if (v == 0) {
-                d->xr[gc * 576 + pos + k] = 0;
-            } else {
-                /* |v|^(4/3) を Q18 で: v * cbrt(v)。
-                 * ゲインを掛けるまで int64 で持つ */
-                if (v < 0) {
-                    mag = ((int64)(-v) * cbrt_q24[-v] + 32)
-                        >> 6;
-                } else {
-                    mag = ((int64)v * cbrt_q24[v] + 32) >> 6;
-                }
-                if (shift > 62) {
-                    d->xr[gc * 576 + pos + k] = 0;
-                } else {
-                    tmp = mag * frac;
-                    tmp = (tmp + ((int64)1 << (shift - 1)))
-                        >> shift;
-                    if (v < 0) {
-                        tmp = -tmp;
-                    }
-                    d->xr[gc * 576 + pos + k] = sat32(tmp);
-                }
+    {
+        int32 rz = d->rzero[gc];
+        int32 *is_in = d->is + gc * 576;
+        int32 *xr_out = d->xr + gc * 576;
+        while (e < nent && pos < rz) {
+            int32 width;
+            int32 scf_e;
+            int32 ex;
+            int32 q;
+            int32 r;
+            int32 frac;
+            int32 shift;
+            int32 klim;
+            width = sfb_width(d, kind, e);
+            scf_e = d->scf[gc * 40 + e];
+            if (kind == 0 && s->preflag[gc] && e >= 11 && e <= 20) {
+                scf_e = scf_e + pretab[e - 11];
             }
+            if (kind != 0 && e >= nlong) {
+                int32 w;
+                w = (e - nlong) % 3;
+                scf_e = scf_e + (s->subblock_gain[gc * 3 + w]
+                    << (2 - s->scalefac_scale[gc]));
+            }
+            ex = ge_q - (scf_e << (s->scalefac_scale[gc] + 1));
+            if (ex >= 0) {
+                q = ex / 4;
+            } else {
+                q = (ex - 3) / 4;
+            }
+            r = ex - 4 * q;
+            frac = gain_frac_q24[r];
+            shift = 24 - q;
+            klim = width;
+            if (pos + klim > rz) {
+                klim = rz - pos;
+            }
+            k = 0;
+            while (k < klim) {
+                int32 v;
+                int64 mag;
+                int64 tmp;
+                v = is_in[pos + k];
+                if (v == 0) {
+                    xr_out[pos + k] = 0;
+                } else {
+                    if (v < 0) {
+                        mag = ((int64)(-v) * cbrt_q24[-v] + 32)
+                            >> 6;
+                    } else {
+                        mag = ((int64)v * cbrt_q24[v] + 32) >> 6;
+                    }
+                    if (shift > 62) {
+                        xr_out[pos + k] = 0;
+                    } else {
+                        tmp = mag * frac;
+                        tmp = (tmp + ((int64)1 << (shift - 1)))
+                            >> shift;
+                        if (v < 0) {
+                            tmp = -tmp;
+                        }
+                        xr_out[pos + k] = sat32(tmp);
+                    }
+                }
+                k = k + 1;
+            }
+            pos = pos + width;
+            e = e + 1;
+        }
+        k = rz;
+        while (k < 576) {
+            xr_out[k] = 0;
             k = k + 1;
         }
-        pos = pos + width;
-        e = e + 1;
     }
 }
 
@@ -1393,8 +1507,14 @@ void stereo_process(struct Mp3Dec *d, int32 gr)
     }
     if (i_st == 0) {
         if (frame_is_ms(d)) {
+            int32 rz = d->rzero[gr * 2];
+            if (d->rzero[gr * 2 + 1] > rz) {
+                rz = d->rzero[gr * 2 + 1];
+            }
+            d->rzero[gr * 2] = rz;
+            d->rzero[gr * 2 + 1] = rz;
             i = 0;
-            while (i < 576) {
+            while (i < rz) {
                 int32 a;
                 int32 b;
                 a = d->xr[base0 + i];
@@ -1405,6 +1525,14 @@ void stereo_process(struct Mp3Dec *d, int32 gr)
             }
         }
         return;
+    }
+    {
+        int32 rz_max = d->rzero[gr * 2];
+        if (d->rzero[gr * 2 + 1] > rz_max) {
+            rz_max = d->rzero[gr * 2 + 1];
+        }
+        d->rzero[gr * 2] = rz_max;
+        d->rzero[gr * 2 + 1] = rz_max;
     }
     {
         int32 kind0;
@@ -1846,9 +1974,15 @@ void stage4(struct Mp3Dec *d, int32 gc)
     int32 nlb;
     int32 bt;
     int32 j;
+    int32 ch;
+    int32 rz;
+    int32 nz_bands;
+    int32 act_bands;
     kind = block_kind(d, gc);
     base = gc * 576;
-    ob = (gc % 2) * 288;
+    ch = gc & 1;
+    ob = ch * 288;
+    rz = d->rzero[gc];
     nlb = 0;
     if (kind == 2) {
         nlb = 2;
@@ -1862,8 +1996,28 @@ void stage4(struct Mp3Dec *d, int32 gc)
         if (kind == 2) {
             antialias(d, base, 1);
         }
+        nz_bands = 32;
+        act_bands = 32;
     } else {
-        antialias(d, base, 31);
+        int32 aa_n = (rz + 17) / 18;
+        if (aa_n > 31) {
+            aa_n = 31;
+        }
+        if (aa_n > 0) {
+            antialias(d, base, aa_n);
+            /* antialias は境界 aa_n - 1 で隣のバンド aa_n にも
+             * 非ゼロ値を書き込むため、IMDCT は aa_n + 1 バンドまで要る */
+            nz_bands = aa_n + 1;
+        } else {
+            nz_bands = 0;
+        }
+        if (nz_bands > 32) {
+            nz_bands = 32;
+        }
+        act_bands = nz_bands;
+        if (d->ovl_nz[ch] > act_bands) {
+            act_bands = d->ovl_nz[ch];
+        }
     }
     if (nlb > 0) {
         imdct36(d, base, ob, win_norm_q30, nlb);
@@ -1871,20 +2025,22 @@ void stage4(struct Mp3Dec *d, int32 gc)
     if (kind == 0) {
         bt = d->frame.side.block_type[gc];
         if (bt == 3) {
-            imdct36(d, base, ob, win_stop_q30, 32);
+            imdct36(d, base, ob, win_stop_q30, act_bands);
         } else {
-            imdct36(d, base, ob, win_norm_q30, 32);
+            imdct36(d, base, ob, win_norm_q30, act_bands);
         }
+        d->ovl_nz[ch] = nz_bands;
     } else {
         j = nlb;
         while (j < 32) {
             imdct_short_band(d, base + j * 18, ob + j * 9);
             j = j + 1;
         }
+        d->ovl_nz[ch] = 32;
     }
-    /* 周波数反転: 奇数バンドの奇数位置を反転 */
+    /* 周波数反転: 奇数バンドの奇数位置を反転 (非ゼロ帯域のみ) */
     j = 1;
-    while (j < 32) {
+    while (j < act_bands) {
         int32 i;
         i = 1;
         while (i < 18) {
