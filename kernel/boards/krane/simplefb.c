@@ -147,6 +147,13 @@ void display_probe(void)
     }
 
     sfb_ready = 1;
+    /* 到達点 2 (MMU + vm_map_fb 完了、xHCI 初期化前): 黄色帯と起動メッセージを描く。
+     * xHCI 初期化中にハングや例外が起きても画面が真っ黒のままにならないようにする。 */
+    display_fill_rect(0, 0, LOGIC_W, 24, 0xCC00U); /* 暗い黄色帯 */
+    display_draw_text_clip(6, 4, "KOSABAOS KRANE: VM+FB OK", 1, 0xFFFFU,
+                           0, 0, LOGIC_W, 24);
+    display_draw_text_clip(6, 14, "INIT XHCI...", 1, 0xFFE0U,
+                           0, 0, LOGIC_W, 24);
     kputs("display: simplefb ");
     kput_dec(boot_fb_w);
     kputc('x');
@@ -157,6 +164,12 @@ void display_probe(void)
     kput_dec((uint64_t)sfb_scale);
     kputs("x)\n");
     xhci_init();
+    /* 到達点 3 (xHCI 初期化完了): 緑帯とキーボード有無を描く */
+    display_fill_rect(0, 24, LOGIC_W, 20, 0x0400U); /* 暗い緑帯 */
+    display_draw_text_clip(6, 30,
+                           xhci_kbd_present() ? "XHCI OK (USB KBD READY)"
+                                              : "XHCI DONE (NO USB KBD)",
+                           1, 0xFFFFU, 0, 24, LOGIC_W, 20);
 }
 
 int display_probe_fault(uint64_t code, uint64_t stval)

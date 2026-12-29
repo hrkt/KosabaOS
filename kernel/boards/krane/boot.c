@@ -168,6 +168,43 @@ static void parse_coreboot_fb(uint64_t cb_pa)
     }
 }
 
+/* MMU 有効化前に実機 FB へ直接カラー帯を描き、起動到達点を可視化する (シリアル無し切り分け用) */
+static void early_fb_stripe(uint32_t row_start, uint32_t row_count, uint32_t argb)
+{
+    uint32_t y, x, c32;
+    uint16_t c16;
+
+    if (boot_fb_pa == 0ULL || boot_fb_w == 0U || boot_fb_h == 0U || boot_fb_stride == 0U) {
+        return;
+    }
+    if (boot_fb_format == 2) {
+        uint32_t r = (argb >> 16) & 0xFFU;
+        uint32_t g = (argb >> 8) & 0xFFU;
+        uint32_t b = argb & 0xFFU;
+        c32 = (b << 16) | (g << 8) | r;
+    } else {
+        c32 = argb;
+    }
+    c16 = (uint16_t)((((argb >> 19) & 0x1FU) << 11) |
+                     (((argb >> 10) & 0x3FU) << 5) |
+                     ((argb >> 3) & 0x1FU));
+    for (y = row_start; y < row_start + row_count && y < boot_fb_h; y++) {
+        uint8_t *row = (uint8_t *)(uintptr_t)(boot_fb_pa + (uint64_t)y * (uint64_t)boot_fb_stride);
+        if (boot_fb_format == 3) {
+            volatile uint16_t *p = (volatile uint16_t *)row;
+            for (x = 0; x < boot_fb_w; x++) {
+                p[x] = c16;
+            }
+        } else {
+            volatile uint32_t *p = (volatile uint32_t *)row;
+            for (x = 0; x < boot_fb_w; x++) {
+                p[x] = c32;
+            }
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
 void board_early_init(void)
 {
     const void *fdt;
@@ -175,7 +212,7 @@ void board_early_init(void)
     uint64_t addr, size;
     const char *s;
 
-    /* krane 既定値: TF-A (EL3) 配下の PSCI SMC、UART は DTB で status="okay" 時のみ */
+    /* krane 既定値: TF-A (EL3) 配下の PSCI SMC、UART は未確定状態で開始 */
     boot_psci_use_smc = 1;
     boot_gicd_base = BOARD_GICD_BASE;
     boot_gicr_base = BOARD_GICR_BASE;
@@ -197,36 +234,97 @@ void board_early_init(void)
 
     fdt = (const void *)(uintptr_t)boot_dtb_pa;
     if (boot_dtb_pa == 0ULL || fdt_check(fdt) != 0) {
-        if (boot_initial_el == 2ULL) {
-            kputs("boot: EL2 -> EL1\n");
-        } else {
-            kputs("boot: EL1\n");
-        }
-        kputs("dtb: absent\n");
         return;
     }
 
-    /* 先に UART 有無を確定させてから以降のログを出す */
-    node = fdt_find_compatible(fdt, "mediatek,mt8183-uart");
-    if (node < 0) {
-        node = fdt_find_compatible(fdt, "mediatek,mt6577-uart");
+    /* 最優先でフレームバッファ (simple-framebuffer または coreboot table) を検出する。
+     * 市販 Chromebook 実機では UART0 (0x11002000) のクロックが止まっている場合があり、
+     * UART へ先に触るとハング・SError の原因になるため FB を先に確定させる (自前判断)。 */
+    node = fdt_find_compatible(fdt, "simple-framebuffer");
+    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+        uint32_t w = 0, h = 0, st = 0;
+        const char *fmt = fdt_get_string(fdt, node, "format");
+        if (fdt_get_u32(fdt, node, "width", &w) == 0 &&
+            fdt_get_u32(fdt, node, "height", &h) == 0 &&
+            fdt_get_u32(fdt, node, "stride", &st) == 0 &&
+            fmt != 0) {
+            int fcode = 0;
+            if (str_eq(fmt, "x8r8g8b8") || str_eq(fmt, "a8r8g8b8")) {
+                fcode = 1;
+            } else if (str_eq(fmt, "x8b8g8r8") || str_eq(fmt, "a8b8g8r8")) {
+                fcode = 2;
+            } else if (str_eq(fmt, "r5g6b5")) {
+                fcode = 3;
+            }
+            if (fcode != 0 && size >= (uint64_t)st * (uint64_t)h) {
+                boot_fb_pa = addr;
+                boot_fb_size = size;
+                boot_fb_w = w;
+                boot_fb_h = h;
+                boot_fb_stride = st;
+                boot_fb_format = fcode;
+            }
+        }
     }
+
+    if (boot_fb_pa == 0ULL) {
+        node = fdt_find_compatible(fdt, "coreboot");
+        if (node >= 0) {
+            int rlen = 0;
+            const uint8_t *rp = (const uint8_t *)fdt_get_prop(fdt, node, "reg", &rlen);
+            if (rp != 0 && rlen >= 8) {
+                uint64_t cb_pa = (rlen >= 16) ? rd_be64(rp)
+                                              : (((uint64_t)rp[0] << 24) |
+                                                 ((uint64_t)rp[1] << 16) |
+                                                 ((uint64_t)rp[2] << 8) |
+                                                 (uint64_t)rp[3]);
+                parse_coreboot_fb(cb_pa);
+            }
+        }
+    }
+
+    /* パネル回転角: coreboot orientation 未指定時は DTB のパネル rotation を参照
+     * (実機 krane: boe,tv101wum-nl6 で rotation = 270) */
+    if (boot_fb_rotation == 0U) {
+        uint32_t rot = 0U;
+        node = fdt_find_compatible(fdt, "boe,tv101wum-nl6");
+        if (node >= 0 && fdt_get_u32(fdt, node, "rotation", &rot) == 0 &&
+            (rot == 90U || rot == 180U || rot == 270U)) {
+            boot_fb_rotation = rot;
+        }
+    }
+    if (boot_fb_rotation == 0U && boot_fb_h > boot_fb_w) {
+        /* 縦長パネルを横向きタブレットとして使う場合の既定フォールバック (自前判断) */
+        boot_fb_rotation = 270U;
+    }
+
+    /* 到達点 1 (MMU 有効化前): 赤帯を FB 先頭に描く */
+    if (boot_fb_pa != 0ULL) {
+        early_fb_stripe(0U, 80U, 0x00CC2222U);
+    }
+
+    /* UART 検出: QEMU virt の PL011 は常に有効。
+     * 実機 MT8183 UART0 (0x11002000) は市販 Chromebook でクロック停止の恐れがあるため、
+     * 実機 FB が取れている場合は触らない (自前判断)。 */
+    node = fdt_find_compatible(fdt, "arm,pl011");
     if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
         const char *st = fdt_get_string(fdt, node, "status");
         if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
             boot_uart_base = addr;
             boot_has_uart = 1;
+            boot_uart_is_pl011 = 1;
         }
     }
-    /* QEMU virt での krane カーネル検証用: MT8183 UART 不在時は PL011 を検出 */
-    if (!boot_has_uart) {
-        node = fdt_find_compatible(fdt, "arm,pl011");
+    if (!boot_has_uart && boot_fb_pa == 0ULL) {
+        node = fdt_find_compatible(fdt, "mediatek,mt8183-uart");
+        if (node < 0) {
+            node = fdt_find_compatible(fdt, "mediatek,mt6577-uart");
+        }
         if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
             const char *st = fdt_get_string(fdt, node, "status");
             if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
                 boot_uart_base = addr;
                 boot_has_uart = 1;
-                boot_uart_is_pl011 = 1;
             }
         }
     }
@@ -298,81 +396,16 @@ void board_early_init(void)
         }
     }
 
-    /* Depthcharge 引き継ぎの simple-framebuffer */
-    node = fdt_find_compatible(fdt, "simple-framebuffer");
-    if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
-        uint32_t w = 0, h = 0, st = 0;
-        const char *fmt = fdt_get_string(fdt, node, "format");
-        if (fdt_get_u32(fdt, node, "width", &w) == 0 &&
-            fdt_get_u32(fdt, node, "height", &h) == 0 &&
-            fdt_get_u32(fdt, node, "stride", &st) == 0 &&
-            fmt != 0) {
-            int fcode = 0;
-            if (str_eq(fmt, "x8r8g8b8") || str_eq(fmt, "a8r8g8b8")) {
-                fcode = 1;
-            } else if (str_eq(fmt, "x8b8g8r8") || str_eq(fmt, "a8b8g8r8")) {
-                fcode = 2;
-            } else if (str_eq(fmt, "r5g6b5")) {
-                fcode = 3;
-            }
-            if (fcode != 0 && size >= (uint64_t)st * (uint64_t)h) {
-                boot_fb_pa = addr;
-                boot_fb_size = size;
-                boot_fb_w = w;
-                boot_fb_h = h;
-                boot_fb_stride = st;
-                boot_fb_format = fcode;
-                kputs("dtb: fb ");
-                kput_hex(addr);
-                kputs(" ");
-                kput_dec(w);
-                kputc('x');
-                kput_dec(h);
-                kputs(" stride ");
-                kput_dec(st);
-                kputs(" (");
-                kputs(fmt);
-                kputs(")\n");
-            }
-        }
-    }
-
-    /* simple-framebuffer が無い場合、/firmware/coreboot の coreboot table
-     * (LB_TAG_FRAMEBUFFER = 0x0012) から Depthcharge 引き継ぎ FB を取得する。
-     * 実機 krane (/sys/firmware/fdt) では /firmware が #size-cells を省略しつつ
-     * reg に 64bit アドレスを置くため、生プロパティ先頭 8B から物理アドレスを読む。 */
-    if (boot_fb_pa == 0ULL) {
-        node = fdt_find_compatible(fdt, "coreboot");
-        if (node >= 0) {
-            int rlen = 0;
-            const uint8_t *rp = (const uint8_t *)fdt_get_prop(fdt, node, "reg", &rlen);
-            if (rp != 0 && rlen >= 8) {
-                uint64_t cb_pa = (rlen >= 16) ? rd_be64(rp)
-                                              : (((uint64_t)rp[0] << 24) |
-                                                 ((uint64_t)rp[1] << 16) |
-                                                 ((uint64_t)rp[2] << 8) |
-                                                 (uint64_t)rp[3]);
-                kputs("dtb: coreboot ");
-                kput_hex(cb_pa);
-                kputc('\n');
-                parse_coreboot_fb(cb_pa);
-            }
-        }
-    }
-
-    /* パネル回転角: coreboot orientation 未指定時は DTB のパネル rotation を参照
-     * (実機 krane: boe,tv101wum-nl6 で rotation = 270) */
-    if (boot_fb_rotation == 0U) {
-        uint32_t rot = 0U;
-        node = fdt_find_compatible(fdt, "boe,tv101wum-nl6");
-        if (node >= 0 && fdt_get_u32(fdt, node, "rotation", &rot) == 0 &&
-            (rot == 90U || rot == 180U || rot == 270U)) {
-            boot_fb_rotation = rot;
-        }
-    }
-    if (boot_fb_rotation == 0U && boot_fb_h > boot_fb_w) {
-        /* 縦長パネルを横向きタブレットとして使う場合の既定フォールバック (自前判断) */
-        boot_fb_rotation = 270U;
+    if (boot_fb_pa != 0ULL) {
+        kputs("dtb: fb ");
+        kput_hex(boot_fb_pa);
+        kputs(" ");
+        kput_dec(boot_fb_w);
+        kputc('x');
+        kput_dec(boot_fb_h);
+        kputs(" rot=");
+        kput_dec(boot_fb_rotation);
+        kputc('\n');
     }
 
     /* プラットフォーム xHCI (実機 MT8183 / generic-xhci) の検出 */

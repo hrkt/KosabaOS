@@ -172,6 +172,10 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
         compatible = "boe,tv101wum-nl6";
         rotation = <270>;
     }};
+
+    firmware {{
+        ranges;
+    }};
 }};
 """
 
@@ -240,6 +244,10 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
     f.begin_node("panel@0")
     f.prop("compatible", prop_str("boe,tv101wum-nl6"))
     f.prop("rotation", prop_u32(270))
+    f.end_node()
+
+    f.begin_node("firmware")
+    f.prop("ranges", b"")
     f.end_node()
 
     f.end_node()
