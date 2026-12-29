@@ -29,6 +29,11 @@
 
 - **シェルの開き方**: ChromeOS 起動後（警告画面は数秒待つか `Ctrl + D`）、`Ctrl + Alt + T` (`crosh`) → `shell`。新しい ChromeOS で `crosh` から `shell` に入れない場合は、キーボードの **`Ctrl + Alt + →`（上段の進むキー / F2 相当）** で VT2 黒画面へ移り `chronos` でログインする（元の画面へ戻るには **`Ctrl + Alt + ←` / F1 相当**）。
 - **ホーム直下 `~/Downloads` への書き出し失敗に注意**: ChromeOS の版や VT2 権限によって `~/Downloads` へ直接書けない場合がある。いったん `/tmp` へ書き出してから、自動マウントされた USB メモリ（`/media/removable/<ラベル>/`）へコピーするのが確実。
+- まとめたスクリプト [`tools/image/krane-chromeos-dump.sh`](../../tools/image/krane-chromeos-dump.sh) を使う場合（ChromeOS は `/tmp` 等が `noexec` のため `sh` 経由で実行）:
+  ```sh
+  sh krane-chromeos-dump.sh
+  ```
+- 手動で打つ場合:
 
 ```sh
 # 1. USB ブート有効化（確認が 1 になれば OK）
@@ -65,6 +70,13 @@ sh tools/image/make_krane_usb.sh --dtb /path/to/krane-device.dtb
 ### 2.2 ChromeOS 署名 (`krane.kpart`) と USB-C メモリへの書き込み
 
 `vbutil_kernel`（または `futility`）と `cgpt` が入った Linux PC（`sudo apt install vboot-kernel-utils cgpt`）または Chromebook 本体の開発シェルで署名・書き込みを行う。
+
+まとめたスクリプト [`tools/image/krane-chromeos-flash.sh`](../../tools/image/krane-chromeos-flash.sh) を使う場合（内蔵 `mmcblk*` 誤爆防止ガード付き）:
+```sh
+sh krane-chromeos-flash.sh /tmp/krane-files /dev/sda
+```
+
+手動で打つ場合:
 
 ```sh
 # 署名 (vbutil_kernel が直接ある場合は先頭の futility を省く)
