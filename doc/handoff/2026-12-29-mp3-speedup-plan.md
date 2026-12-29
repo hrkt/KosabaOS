@@ -1,6 +1,11 @@
 # 引き継ぎ: MP3 デコーダ (nami) 高速化の次段階案
 
-- 状態: 未完了（Gemini 実装完了・Muse 側 ST44 A/B 計測・マージ確認待ち、2026-12-29）
+- 状態: 完了（2026-12-29、KosabaOS main 41f1eaf へマージ済み。
+  IWAC_REV d7c90f2 追随、シナリオ AC 期待 FNV を
+  b1e339e7a1726ec4 へ更新、全89シナリオ 83 PASS /
+  FAIL H・AO・AP（既知）/ SKIP U・AL・BG（素材不足）、
+  verify-demo 183 ok（dirty 表示の1件のみ）。
+  K210 実機サイクルは未確認）
 - 起票者: Gemini
 - 担当: Gemini（実装完了）→ Muse（ST44 `PERFSEC` A/B 計測・K210 確認・`IWAC_REV` / シナリオ AC FNV 更新・`main` マージ）
 - 日付: 2026-12-29
