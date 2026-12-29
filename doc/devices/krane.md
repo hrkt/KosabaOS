@@ -1,0 +1,118 @@
+# Lenovo IdeaPad Duet Chromebook 初代 (`krane` / MT8183)
+
+初代 Lenovo IdeaPad Duet Chromebook（型番 CT-X636F、ボード名 `krane` / `kukui` 系、SoC: MediaTek MT8183、アーキテクチャ: ARM64）に特有の操作・ハマりどころ・ブート手順・実測情報のまとめ。
+
+対応ボード層: `kernel/boards/krane/`  
+イメージ生成スクリプト: `tools/image/make_krane_usb.sh`・`tools/image/make_krane_fit.py`
+
+---
+
+## 1. 実機特有の操作とハマりどころ
+
+### Developer Mode への切り替え（タブレット型特有の制限）
+
+- **着脱式キーボードの `Esc + 更新 + 電源` は効かない**: タブレット型 Chromebook のセキュリティ仕様により、マグネット接続キーボードからはリカバリ／Developer Mode へ入れない。**本体側の物理ボタン操作が必須**。
+- **電源を完全に切る**: キーボードと USB ケーブルを外し、画面右下の電源メニュー（または電源ボタン 3 秒長押し →「シャットダウン」、強制オフは 10 秒以上長押し）で完全に電源を切る。
+- **音量バーの「上下同時押し」のコツ**: 音量ボタンは 1 本のシーソー型バーに見えるが内部に上下 2 つのスイッチがある。真ん中を押すと片方に傾いて失敗しやすいため、**指 2 本（人差し指＋中指）でバーの上端と下端を真っ直ぐ押し込む**（または机に置いて親指の腹で全体を均等に押す）。
+- **リカバリ画面の起動**: 音量上＋音量下を両方沈めたまま **電源ボタンも同時に 10 秒ほど長押し** → リカバリ画面（USB 挿入案内）が出たら離す。
+- **隠しメニュー（「OS の確認をオフにする」）の出し方**:
+  - リカバリ画面で音量下を押すだけでは「デバッグ情報を表示する / キャンセル / 言語」しか出ない。
+  - その画面で **音量上＋音量下を 1〜2 秒同時押し**（電源は押さない）、またはキーボードを付けて **`Ctrl + D`** を押すと、**「OS の確認をオフにすることを確認する」** 画面へ切り替わる。
+  - 音量ボタンで確定を選び **電源ボタン** で決定すると Powerwash（初期化）と再起動が走り、Developer Mode になる。
+
+### ChromeOS イメージのバックアップは不要
+
+- KosabaOS は **USB メモリから起動（`Ctrl + U`）** する方式のため、内蔵 eMMC の ChromeOS を書き換えない（USB を抜いて起動すればいつでも ChromeOS に戻る）。
+- 万一内蔵ストレージを消しても、Google 公式の「Chromebook リカバリ ユーティリティ」から純正 `krane` イメージでいつでも復旧可能。
+
+### ChromeOS シェルでの実機情報採取と USB ブート有効化
+
+- **シェルの開き方**: ChromeOS 起動後（警告画面は数秒待つか `Ctrl + D`）、`Ctrl + Alt + T` (`crosh`) → `shell`。新しい ChromeOS で `crosh` から `shell` に入れない場合は、キーボードの **`Ctrl + Alt + →`（上段の進むキー / F2 相当）** で VT2 黒画面へ移り `chronos` でログインする（元の画面へ戻るには **`Ctrl + Alt + ←` / F1 相当**）。
+- **ホーム直下 `~/Downloads` への書き出し失敗に注意**: ChromeOS の版や VT2 権限によって `~/Downloads` へ直接書けない場合がある。いったん `/tmp` へ書き出してから、自動マウントされた USB メモリ（`/media/removable/<ラベル>/`）へコピーするのが確実。
+
+```sh
+# 1. USB ブート有効化（確認が 1 になれば OK）
+sudo crossystem dev_boot_usb=1
+crossystem dev_boot_usb
+
+# 2. 実機ハードウェア情報の採取（クリーンルーム開発の正本）
+sudo cp /sys/firmware/fdt /tmp/krane-device.dtb
+lsusb > /tmp/krane-lsusb.txt
+sudo dmesg > /tmp/krane-dmesg.txt
+
+# 3. USB メモリへコピー
+ls /media/removable
+sudo cp /tmp/krane-device.dtb /tmp/krane-lsusb.txt /tmp/krane-dmesg.txt /media/removable/<ラベル>/
+sync
+```
+
+---
+
+## 2. KosabaOS イメージ生成・署名・USB 起動手順
+
+### 2.1 FIT イメージ (`krane.itb`) の生成（開発機側）
+
+```sh
+# 最小 MT8183 DTB を使う場合
+sh tools/image/make_krane_usb.sh
+
+# 実機から採取した krane-device.dtb を埋め込む場合（推奨）
+sh tools/image/make_krane_usb.sh --dtb /path/to/krane-device.dtb
+```
+
+`build/krane/` に `kernel.bin`・`rootfs.img`（`ETC/VTFRONT` および `iwac`/`libc` 同梱）・`krane.itb`・`bootloader.bin`・`kcmdline` が生成される。
+
+### 2.2 ChromeOS 署名 (`krane.kpart`) と USB-C メモリへの書き込み
+
+`vbutil_kernel`（または `futility`）と `cgpt` が入った Linux PC（`sudo apt install vboot-kernel-utils cgpt`）または Chromebook 本体の開発シェルで署名・書き込みを行う。
+
+```sh
+# 署名 (vbutil_kernel が直接ある場合は先頭の futility を省く)
+futility vbutil_kernel --pack krane.kpart \
+  --keyblock /usr/share/vboot/devkeys/kernel.keyblock \
+  --signprivate /usr/share/vboot/devkeys/kernel_data_key.vbprivk \
+  --version 1 \
+  --vmlinuz krane.itb \
+  --bootloader bootloader.bin \
+  --config kcmdline \
+  --arch arm
+
+# USB メモリ (/dev/sdX: 必ず lsblk で内蔵 eMMC mmcblk0 でないことを確認) へ GPT 作成・書き込み
+sudo cgpt create /dev/sdX
+sudo cgpt add -i 1 -t kernel -b 8192 -s 65536 -l KosabaOS -S 1 -T 5 -P 10 /dev/sdX
+sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
+```
+
+（※ Linux PC 上でリポジトリごとビルドできる場合は `sh tools/image/make_krane_usb.sh --usb-img` で `build/krane/krane-usb.img` まで一括生成し、`sudo dd if=build/krane/krane-usb.img of=/dev/sdX bs=4M status=progress conv=fsync` だけで完了する。）
+
+### 2.3 実機起動と動作確認
+
+1. USB-C メモリを挿して再起動し、Developer 警告画面で **`Ctrl + U`** を押す。
+2. Depthcharge が `krane.kpart`（FIT）を展開し、SimpleFB 付きで KosabaOS を起動する。
+   - `/etc/VTFRONT` が同梱されているため、起動直後から `vtcon` が SimpleFB 画面へ `nish>` プロンプトを表示する。
+   - 万一初期例外が起きた場合は、画面上端に赤い `KOSABAOS PANIC (krane)` 帯（`ESR` / `ELR` / `FAR`）を表示する。
+3. キーボード入力ができたら、`nish>` 上で `iwac` の Hello World を試せる：
+   ```sh
+   write /tmp/hi.c int main(void){putc(72);putc(73);putc(33);putc(10);return 0;}
+   iwac --kosaba --arch arm64 --out /tmp/hi /tmp/hi.c
+   chmod 755 /tmp/hi
+   run /tmp/hi
+   ```
+
+---
+
+## 3. ハードウェア構成・メモリ配置と実測ステータス
+
+起動時に Depthcharge が渡す DTB から `boot.c` が実行時に各物理アドレスを読み取る設計。下表の暫定値は実機 DTB 未実測時のフォールバック（自前判断）。実機から `/sys/firmware/fdt`・`lsusb` を採取したら、この節を実測値で更新する。
+
+| 項目 / デバイス | 暫定値 / 取得元 | 実機確認 |
+|---|---|---|
+| 物理 RAM 先頭 | `0x40000000`（4 GiB 想定） | 未実測 |
+| カーネル固定配置 | `0x42000000`〜`0x43FFFFFF`（32 MiB、`start.S` が自己移設） | QEMU 検証済み |
+| ページプール | `0x44000000`〜`0x49FFFFFF`（96 MiB、`0x50000000` SCP 予約より下） | QEMU 検証済み |
+| GICv3 (`arm,gic-v3`) | DTB `reg[0..1]`（暫定 GICD `0x0C000000` / GICR `0x0C100000`） | 未実測 |
+| UART0 (`mediatek,mt8183-uart`) | DTB `status="okay"` 時のみ使用（暫定 `0x11002000`） | 未実測 |
+| SimpleFB (`simple-framebuffer`) | Depthcharge 引き継ぎ（解像度・向き・ピクセル形式を DTB から取得、`vm_map_fb` NC マップ） | QEMU 検証済み・実機向き未実測 |
+| initrd (`/chosen`) | Depthcharge FIT `ramdisk@1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
+| USB xHCI + HID キーボード | DTB (`generic-xhci` / `mediatek,mt8183-xhci` 等) 経由、Intel xHCI 1.2 + USB 2.0 1 段ハブ + 複合 HID Boot Keyboard 対応 | QEMU (`qemu-xhci` 直結・ハブ配下) 検証済み・実機未実測 |
+| eMMC / Wi-Fi / PMIC RTC / 音声 | 未対応（今後の課題） | 未着手 |

@@ -1,5 +1,8 @@
 # KosabaOS on Lenovo IdeaPad Duet Chromebook (`krane` / MT8183)
 
+> [!NOTE]
+> 実機特有の操作（Developer Mode 切替の物理ボタン操作・隠しメニュー・実機情報採取）を含む最新版は [`doc/devices/krane.md`](devices/krane.md) にまとめました（デバイス別メモの一覧は [`doc/devices/README.md`](devices/README.md)）。
+
 初代 Lenovo IdeaPad Duet Chromebook（開発コード名 `krane`、`kukui` 系、SoC: MediaTek MT8183）向けのボード層 `kernel/boards/krane/` と、Depthcharge ブート用 FIT / USB イメージ生成手順のメモ。
 
 ## 状態（実機未着時点）
