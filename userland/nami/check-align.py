@@ -64,7 +64,7 @@ def main(path):
         if r != 0:
             ng.append(label)
 
-    for name in ("synth_d", "synth_row", "cbrt_q24"):
+    for name in ("synth_d_f", "aa_cs_f", "cbrt_q24"):
         shndx, value = syms[name]
         check(name, DATA_BASE + strings_size + value, 4)
     check("g_mp3 base", DATA_BASE + strings_size + arrays_size, 8)

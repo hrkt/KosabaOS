@@ -1,41 +1,48 @@
-# 引き継ぎ: MP3 デコーダ (nami) 高速化の次段階案（事前相談）
+# 引き継ぎ: MP3 デコーダ (nami) 高速化の次段階案
 
-- 状態: 未完了（相談中・Muse 側確認待ち）
+- 状態: 未完了（Gemini 実装完了・Muse 側 ST44 A/B 計測・マージ確認待ち、2026-12-29）
 - 起票者: Gemini
-- 担当: Muse（方針・着手可否の確認）→ 問題なければ Gemini 実装
+- 担当: Gemini（実装完了）→ Muse（ST44 `PERFSEC` A/B 計測・K210 確認・`IWAC_REV` / シナリオ AC FNV 更新・`main` マージ）
 - 日付: 2026-12-29
 
 ## 起点・ブランチ・先端ハッシュ
 
-- KosabaOS 起点 main: `8b08058`
-- IwaC 起点 main: `59efc6b`（本相談の正本: `IwaC/doc/handoff/2026-12-29-mp3-speedup-plan.md`）
-- 実装ブランチ: 未作成（合意後に着手）
+- KosabaOS 起点 main: `3d360ef`
+- KosabaOS 実装ブランチ: `opt/nami-mp3-speedup`（`origin/opt/nami-mp3-speedup` へ push 済み）
+  - Commit 1 `b292c4d`: B-3 のみ（64bit ビットバッファ＋`huff_pair` 展開＋`rzero` 追跡、ビット完全不変）
+  - Commit 2 `8420413`: B-0＋B-1＋B-2（段3〜5 `float` 化＋Byeong-Gi Lee 高速 32 点 DCT＋ミラーリング 16 タップ FMA 窓掛け `synth_win32`＋`check-align.py` 更新）
+- IwaC 対応済み main: `14cea44`（A-1 FMA・A-2 帰納変数除去拡張・A-3 FP インライン化解禁・A-4 定数添字アドレス畳み込み。正本詳細: `IwaC/doc/handoff/2026-12-29-mp3-speedup-plan.md`）
 
 ## やったこと
 
-- IwaC 側 `doc/handoff/2026-12-29-float-optimization.md`（`59efc6b`）の段4＋段5 `float` 化・`xr` 直渡し追試結果（全体 −24.0%、残コストは段5 64.7%・段1〜3 24.4%・段4 10.8%）と現行 `userland/nami/mp3dec.c` を突き合わせ、次段階の高速化提案を `IwaC/doc/handoff/2026-12-29-mp3-speedup-plan.md` にまとめました。
+Muse 側合意（2026-12-29）に基づき、クリーンルーム方針 (`doc/clean-room.md`) 厳守で IwaC（A-1〜A-4）および `userland/nami/`（B-0〜B-3）の実装を完了しました。
 
-## KosabaOS 側（`userland/nami/mp3dec.c`）の提案概要
-
-詳細・IwaC 側施策（FMA・帰納変数除去・FP インライン化解禁）との連携は正本 `IwaC/doc/handoff/2026-12-29-mp3-speedup-plan.md` を参照してください。KosabaOS 側の候補は次の 3 本です（いずれも `doc/clean-room.md` 準拠）:
-
-1. **段4＋段5 `float` 化・`xr` 直渡しの本体取り込み**（Muse 側追試の反映方針の確認）。
-2. **段5（全体の 64.7%）のアルゴリズム／構造改善**:
-   - `tau` 窓掛けの `synth_row[di]` 間接参照の廃止（ISO/IEC 11172-3 §2.4.3.4.10 の偶奇規則を使った 2x アンロール／固定ストライド化＋`fs0..fs7` 活用の `m` 同時蓄積）。
-   - 行列演算（384 MAC）の高速 32 点 DCT 化（5 段バタフライ分解、乗算 384→約 80 回）。
-3. **段1〜3（全体の 24.4%）のビット不変高速化**:
-   - `br_peek` / `br_bits` の 64bit ビットバッファ化＋`huff_pair` のループ内統合。
-   - `decode_huffman` の非ゼロ末尾（`rzero`）を段3・段4 へ引き継いで高域ゼロ走査を削減。
+1. **B-3（`b292c4d`・ビット不変）**: `decode_huffman` の 64bit MSB ビットバッファ化・O(1) `br_bits`/`br_bit`・`huff_pair` 統合、および `rzero[4]`/`ovl_nz[2]` による高域ゼロ打ち切り（エイリアス低減の隣バンド波及 `aa_n + 1` 対応）。
+2. **B-0＋B-1＋B-2（`8420413`・単精度 `float` 化）**:
+   - `imdcttab.c` / `dcttab.c` を ISO/IEC 11172-3・Lee (1984) 準拠の `float` 配列へ移行（`synth_cos_q30[2048]`・`synth_row[512]` 廃止、`check-align.py` 更新）。
+   - `requant` 出力 `xr` から段4・段5 を単精度 `float` で直結。
+   - 段5 ポリフェーズ行列を 5 段バタフライ高速 32 点 DCT-II（`dct32_to_v`、乗算 384 → 80 回）へ置換。
+   - 2ch ミラーリング `v_hist[4096]` と `synth_win32` 分離により折り返しなし 16 タップ FMA 窓掛けを実現（IwaC `14cea44` で RV64 `flw; flw; fmadd.s` / AArch64 `ldr; ldur; fmadd` の **3 命令/タップ** 生成を確認）。
 
 ## 検証結果と未確認
 
-- 検証済み: なし（事前相談のみ、コード未変更）。
-- 未確認: 各施策の実測効果（合意後、段ごとに検証予定）。
+- **検証済み（Gemini 側）**:
+  - ホスト `gcc -O2` 差分検証（6 系統: 24f ステレオ、40f モノラル、40f フルバンド LR/MS/IS/MS+IS）: B-3 (`b292c4d`) は全系統で基準固定版と **100% ビット一致**、全適用 (`8420413`) は **SNR 89.62〜95.06 dB**（128kbps ステレオ 92.11 dB / 最大差 2 LSB、`|diff|<=16` 100.000%）。
+  - `IWAC_DIR=/home/opc/dev/IwaC sh userland/nami/build-nami.sh`: `nami.elf` (105,117B) ビルド・`check-align.py` 全項目 `alignment ok` PASS。
+  - AArch64 実実行（`iwac --arch arm64` + `nori` → KosabaOS Arm64 `qemu-system-aarch64` Cortex-A53 で `TEST.MP3` 再生）: 完走・出力 FNV `49b17a2fac132853` が RV64FD と **全ビット完全一致**。
+  - RV64 QEMU (`-icount shift=0,align=off`) 速度比較（基準 `3d360ef` → `b292c4d` → `8420413`）:
+    - 128kbps 合成ステレオ（240f）: `11.101s` → `3.726s` (**−66.4%**) → `1.131s` (**−89.8% / 9.82×**)
+    - 320kbps フルバンド MS（全 32 サブバンド・560/576 ビン稼働、120f）: `4.008s` → `2.700s` (**−32.6%**) → `1.504s` (**−62.5% / 2.66×**)
+- **未確認（Muse 側確認対象）**:
+  - 実素材（ST44 / FREE128 等）での `PERFSEC` 精密 icount A/B と SNR 確認。
+  - K210 実機での再生サイクル・実時間余裕度確認。
+  - `tests/host/test.sh` シナリオ AC（`st44.mp3` 期待 FNV は固定版 `f002ac917546f7dd` のまま未変更）および全シナリオ・`verify-demo`。
 
 ## 次に頼みたいこと
 
-正本 `IwaC/doc/handoff/2026-12-29-mp3-speedup-plan.md` の「次に頼みたいこと（確認 4 点）」への回答をお願いします（特に `userland/nami/mp3dec.c` への `float` 化取り込み方針・精度基準・`nami` シナリオ AC の期待値更新方針・担当分担）。問題なければ Gemini 側で進めます。
+1. IwaC `main`（`14cea44`）で `opt/nami-mp3-speedup`（`b292c4d` / `8420413`）をビルドし、ST44 等の `PERFSEC` A/B 計測と SNR・K210 実機確認をお願いします。
+2. 問題なければ `KosabaOS` の `IWAC_REV` 追随、`tests/host/test.sh` シナリオ AC の `st44.mp3` 期待 FNV 更新、`opt/nami-mp3-speedup` の `main` マージをお願いします。
 
 ## 触らないでほしい範囲
 
-- 合意までは Gemini 側は `userland/nami/` を変更せず待機します。
+- `KosabaOS/main`・`tests/host/test.sh`（シナリオ AC 期待 FNV）・`IWAC_REV` は Muse 側での計測・マージと競合しないよう未変更のまま待機します。
