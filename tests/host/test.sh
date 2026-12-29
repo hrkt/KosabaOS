@@ -1092,8 +1092,10 @@ echo "== scenario AC: nami player (optional) =="
 # (無いファイル / WAV でない / MP3 / 引数なし) の表示と
 # 終了ステータスも見る。Ikesu 側のステレオ素材
 # (st44_128j.mp3) が SD イメージに入っているときは、
-# ステレオ MP3 の再生も見る (参照は Ikesu 段6 の値:
-# 428544 サンプル / fnv f002ac917546f7dd)
+# ステレオ MP3 の再生も見る (参照は nami float 化
+# (2026-12-29 高速化) 後の実測値: 428544 サンプル /
+# fnv b1e339e7a1726ec4。float 化前は f002ac917546f7dd。
+# 精度は SNR 85.04dB・最大差3 LSB で確認済み)
 if [ "$nami_have" -eq 0 ]; then
     echo "SKIP: AC nami player (materials not found: nami/nami, nami/wavgen)"
 else
@@ -1172,7 +1174,7 @@ EOF
             "nami: /mnt/sd/ST44.MP3" \
             "nami: 44100 Hz stereo (mp3)" \
             "nami: done" \
-            "audio: close rate=44100 channels=2 samples=428544 fnv=f002ac917546f7dd" \
+            "audio: close rate=44100 channels=2 samples=428544 fnv=b1e339e7a1726ec4" \
             "nami: cannot open /mnt/sd/NOPE.WAV" "run: exit status 1" \
             "nami: unknown format" "run: exit status 4" \
             "wrote /mnt/sd/FAKE.MP3" \

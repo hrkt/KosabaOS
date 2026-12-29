@@ -25,6 +25,12 @@
 
 ### 変更
 
+- nami の MP3 デコーダを高速化した (段3〜5 float 化、
+  Lee 高速32点DCT、ミラーリング16タップFMA窓掛け、
+  ビットバッファ化等)。実素材計測で ST44 -67.2% /
+  FREE128 -60.0% (QEMU icount)。float 化で PCM 出力が
+  変わるためシナリオ AC の期待 FNV を更新した。
+  IWAC_REV を d7c90f2 (IwaC MP3高速化 A-1〜A-4) へ追随
 - Web デモのパス構成を改装した。トップ (/) は
   RISC-V 版と Arm64 版への入口ページになり、RISC-V 版は
   /riscv64/ へ移った。Arm64 版 (/arm64/) は従来どおり

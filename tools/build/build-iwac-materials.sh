@@ -75,7 +75,7 @@ BUILD_DIR="$REPO/build/$ARCH"
 mkdir -p "$BUILD_DIR"
 
 IWAC_REPO=${IWAC_REPO:-https://github.com/hrkt/IwaC.git}
-IWAC_REV=${IWAC_REV:-54a0cffc066b0b8d56e94409f1e50d0d1d5186ed}
+IWAC_REV=${IWAC_REV:-d7c90f2c9e586ad8f2a0a22c100f581a7cf2b952}
 OUT="$BUILD_DIR/iwac-materials"
 
 # --- IwaC の作業木を用意する ---
