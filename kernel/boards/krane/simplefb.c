@@ -25,10 +25,14 @@ extern uint32_t boot_fb_w;
 extern uint32_t boot_fb_h;
 extern uint32_t boot_fb_stride;
 extern int boot_fb_format;
+extern uint32_t boot_fb_rotation;
 
 static int sfb_ready;
 static uint8_t *sfb_base;
 static uint32_t sfb_stride;
+static uint32_t sfb_phys_w;
+static uint32_t sfb_phys_h;
+static uint32_t sfb_rot;
 static int sfb_scale;
 static int sfb_ox;
 static int sfb_oy;
@@ -66,32 +70,65 @@ static inline void put_raw_pixel(int px, int py, uint16_t c565, uint32_t c32)
     }
 }
 
+/* 回転角 (0/90/180/270、Devicetree panel-common.yaml 準拠) に従い
+ * 論理横向き座標 (lx, ly) を物理フレームバッファ座標 (px, py) へ写像する */
+static inline void put_rot_pixel(int lx, int ly, uint16_t c565, uint32_t c32)
+{
+    int px, py;
+    if (sfb_rot == 270U) {
+        px = (int)sfb_phys_w - 1 - ly;
+        py = lx;
+    } else if (sfb_rot == 90U) {
+        px = ly;
+        py = (int)sfb_phys_h - 1 - lx;
+    } else if (sfb_rot == 180U) {
+        px = (int)sfb_phys_w - 1 - lx;
+        py = (int)sfb_phys_h - 1 - ly;
+    } else {
+        px = lx;
+        py = ly;
+    }
+    put_raw_pixel(px, py, c565, c32);
+}
+
 void display_probe(void)
 {
     int sx, sy;
+    uint32_t eff_w, eff_h;
     uint32_t y, x;
 
     sfb_ready = 0;
     if (boot_fb_pa == 0ULL || boot_fb_format == 0 ||
-        boot_fb_w < LOGIC_W || boot_fb_h < LOGIC_H ||
+        boot_fb_w == 0U || boot_fb_h == 0U ||
         boot_fb_stride == 0U) {
         kputs("display: simplefb absent (krane)\n");
         xhci_init();
         return;
     }
 
+    sfb_rot = boot_fb_rotation;
+    eff_w = (sfb_rot == 90U || sfb_rot == 270U) ? boot_fb_h : boot_fb_w;
+    eff_h = (sfb_rot == 90U || sfb_rot == 270U) ? boot_fb_w : boot_fb_h;
+    if (eff_w < LOGIC_W || eff_h < LOGIC_H) {
+        kputs("display: simplefb too small (krane)\n");
+        xhci_init();
+        return;
+    }
+
     vm_map_fb(boot_fb_pa, boot_fb_size);
 
-    sx = (int)(boot_fb_w / LOGIC_W);
-    sy = (int)(boot_fb_h / LOGIC_H);
+    sx = (int)(eff_w / LOGIC_W);
+    sy = (int)(eff_h / LOGIC_H);
     sfb_scale = (sx < sy) ? sx : sy;
     if (sfb_scale < 1) {
         sfb_scale = 1;
     }
-    sfb_ox = ((int)boot_fb_w - LOGIC_W * sfb_scale) / 2;
-    sfb_oy = ((int)boot_fb_h - LOGIC_H * sfb_scale) / 2;
+    sfb_ox = ((int)eff_w - LOGIC_W * sfb_scale) / 2;
+    sfb_oy = ((int)eff_h - LOGIC_H * sfb_scale) / 2;
     sfb_base = (uint8_t *)(uintptr_t)boot_fb_pa;
     sfb_stride = boot_fb_stride;
+    sfb_phys_w = boot_fb_w;
+    sfb_phys_h = boot_fb_h;
     sfb_fmt = boot_fb_format;
 
     for (y = 0; y < boot_fb_h; y++) {
@@ -114,6 +151,8 @@ void display_probe(void)
     kput_dec(boot_fb_w);
     kputc('x');
     kput_dec(boot_fb_h);
+    kputs(" rot=");
+    kput_dec(sfb_rot);
     kputs(" (scale ");
     kput_dec((uint64_t)sfb_scale);
     kputs("x)\n");
@@ -149,17 +188,25 @@ void display_fill_rect(int x, int y, int w, int h, uint16_t color)
     py0 = sfb_oy + y0 * sfb_scale;
     px1 = sfb_ox + x1 * sfb_scale;
     py1 = sfb_oy + y1 * sfb_scale;
-    for (py = py0; py < py1; py++) {
-        uint8_t *row = sfb_base + (uint64_t)py * (uint64_t)sfb_stride;
-        if (sfb_fmt == 3) {
-            volatile uint16_t *p = (volatile uint16_t *)row;
-            for (px = px0; px < px1; px++) {
-                p[px] = color;
+    if (sfb_rot == 0U) {
+        for (py = py0; py < py1; py++) {
+            uint8_t *row = sfb_base + (uint64_t)py * (uint64_t)sfb_stride;
+            if (sfb_fmt == 3) {
+                volatile uint16_t *p = (volatile uint16_t *)row;
+                for (px = px0; px < px1; px++) {
+                    p[px] = color;
+                }
+            } else {
+                volatile uint32_t *p = (volatile uint32_t *)row;
+                for (px = px0; px < px1; px++) {
+                    p[px] = c32;
+                }
             }
-        } else {
-            volatile uint32_t *p = (volatile uint32_t *)row;
+        }
+    } else {
+        for (py = py0; py < py1; py++) {
             for (px = px0; px < px1; px++) {
-                p[px] = c32;
+                put_rot_pixel(px, py, color, c32);
             }
         }
     }
@@ -191,7 +238,7 @@ void display_blit_row(int x, int y, int w, const uint16_t *pixels)
         int by = sfb_oy + y * sfb_scale;
         for (dy = 0; dy < sfb_scale; dy++) {
             for (dx = 0; dx < sfb_scale; dx++) {
-                put_raw_pixel(bx + dx, by + dy, c565, c32);
+                put_rot_pixel(bx + dx, by + dy, c565, c32);
             }
         }
     }

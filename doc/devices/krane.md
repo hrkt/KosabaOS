@@ -115,16 +115,19 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 
 ## 3. ハードウェア構成・メモリ配置と実測ステータス
 
-起動時に Depthcharge が渡す DTB から `boot.c` が実行時に各物理アドレスを読み取る設計。下表の暫定値は実機 DTB 未実測時のフォールバック（自前判断）。実機から `/sys/firmware/fdt`・`lsusb` を採取したら、この節を実測値で更新する。
+実機 `google,krane-sku176`（型番 CT-X636F、`model = "MediaTek krane sku176 board"`、ファームウェア `Google_Krane.12573.351.0`、`sku-id = 176 (0xb0)`、`board-id = 6`、`ram-code = 6`）から採取した `/sys/firmware/fdt`・`lsusb`・`dmesg` の実測値を正本とし、起動時に Depthcharge が渡す DTB / coreboot table から `boot.c` が各物理アドレスと属性を実行時取得する設計。
 
-| 項目 / デバイス | 暫定値 / 取得元 | 実機確認 |
+| 項目 / デバイス | 実測値 / 取得元（`google,krane-sku176`） | 状態 |
 |---|---|---|
-| 物理 RAM 先頭 | `0x40000000`（4 GiB 想定） | 未実測 |
+| CPU 構成 | Cortex-A53 × 4 (`0x410fd034`, aff `0x0..0x3`) + Cortex-A73 × 4 (`0x410fd092`, aff `0x100..0x103`)。A73 の `CNTVCT` トラップ回避のため KosabaOS は `CNTPCT_EL0` を使用 | 実測済み |
+| 物理 RAM (`/memory`) | 4 GiB: `[0x40000000, +0x14600000]`・`[0x54700000, +0xAB700000]`・`[0x100000000, +0x40000000]` | 実測済み |
 | カーネル固定配置 | `0x42000000`〜`0x43FFFFFF`（32 MiB、`start.S` が自己移設） | QEMU 検証済み |
-| ページプール | `0x44000000`〜`0x49FFFFFF`（96 MiB、`0x50000000` SCP 予約より下） | QEMU 検証済み |
-| GICv3 (`arm,gic-v3`) | DTB `reg[0..1]`（暫定 GICD `0x0C000000` / GICR `0x0C100000`） | 未実測 |
-| UART0 (`mediatek,mt8183-uart`) | DTB `status="okay"` 時のみ使用（暫定 `0x11002000`） | 未実測 |
-| SimpleFB (`simple-framebuffer`) | Depthcharge 引き継ぎ（解像度・向き・ピクセル形式を DTB から取得、`vm_map_fb` NC マップ） | QEMU 検証済み・実機向き未実測 |
-| initrd (`/chosen`) | Depthcharge FIT `ramdisk@1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
-| USB xHCI + HID キーボード | DTB (`generic-xhci` / `mediatek,mt8183-xhci` 等) 経由、Intel xHCI 1.2 + USB 2.0 1 段ハブ + 複合 HID Boot Keyboard 対応 | QEMU (`qemu-xhci` 直結・ハブ配下) 検証済み・実機未実測 |
-| eMMC / Wi-Fi / PMIC RTC / 音声 | 未対応（今後の課題） | 未着手 |
+| ページプール | `0x44000000`〜`0x49FFFFFF`（96 MiB、`0x50000000`〜`0x528FFFFF` SCP 予約領域より下） | QEMU 検証済み |
+| GICv3 (`arm,gic-v3`) | GICD `0x0C000000` (256 KiB) / GICR `0x0C100000` (2 MiB, CPU0..7 分) | 実測済み |
+| PSCI (`/psci`) | `arm,psci-1.0`、`method = "smc"` | 実測済み |
+| UART0 (`mediatek,mt8183-uart`) | `/soc/serial@11002000` (`0x11002000`, `status = "okay"`) | 実測済み |
+| フレームバッファ | DTB に `simple-framebuffer` ノードは無く、`/firmware/coreboot` (`reg = 0xFFED9000`) の **coreboot Table (`LBIO`, `LB_TAG_FORWARD=0x11`, `LB_TAG_FRAMEBUFFER=0x12`)** で引き渡し。`boot.c` は `simple-framebuffer` と coreboot Table の両対応（`vm_map_fb` NC マップ） | 実測済み・実装済み（実機起動確認待ち） |
+| LCD パネル向き | `/soc/dsi@14014000/panel@0` (`compatible = "boe,tv101wum-nl6"`, **`rotation = 270`**)。縦長パネルを横向きに使うため `simplefb.c` で 0/90/180/270° 回転描画に対応（1200×1920 縦パネル時は 1920×1200 横画面として 5 倍拡大中央配置） | 実測済み・実装済み（実機起動確認待ち） |
+| initrd (`/chosen`) | Depthcharge FIT `ramdisk-1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
+| USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は 1 段 HS ハブ（TT / Hub Interrupt IN EP 設定含む）＋複合 HID Boot Keyboard 対応 | 実測済み・QEMU (`qemu-xhci` 直結＋ハブ配下) 検証済み（実機起動確認待ち） |
+| eMMC / Wi-Fi / PMIC RTC / 音声 | 実測構成: eMMC `mtk-msdc 0x11230000`・Wi-Fi `ath10k` (`0x11240000` SDIO)・PMIC/RTC `mt6358`・CrOS EC `11012000.spi`。いずれも未対応（今後の課題） | 未着手 |

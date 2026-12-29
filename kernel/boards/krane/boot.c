@@ -23,13 +23,15 @@ uint64_t boot_xhci_base;
 uint64_t boot_pci_ecam_base;
 uint64_t boot_pci_mmio_base;
 
-/* DTB /chosen/framebuffer (simple-framebuffer) の引き継ぎ情報 */
+/* DTB /chosen/framebuffer (simple-framebuffer) または
+ * coreboot table (LB_TAG_FRAMEBUFFER) の引き継ぎ情報 */
 uint64_t boot_fb_pa;
 uint64_t boot_fb_size;
 uint32_t boot_fb_w;
 uint32_t boot_fb_h;
 uint32_t boot_fb_stride;
 int boot_fb_format; /* 0 = なし, 1 = x8r8g8b8, 2 = x8b8g8r8, 3 = r5g6b5 */
+uint32_t boot_fb_rotation; /* 0, 90, 180, 270 (パネル物理回転角) */
 
 /* DTB /chosen linux,initrd-start / linux,initrd-end の引き継ぎ情報 */
 uint64_t boot_initrd_start;
@@ -65,6 +67,107 @@ static void boot_memmove(unsigned char *dst, const unsigned char *src,
     }
 }
 
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t rd_le64(const uint8_t *p)
+{
+    return (uint64_t)rd_le32(p) | ((uint64_t)rd_le32(p + 4) << 32);
+}
+
+static uint64_t rd_be64(const uint8_t *p)
+{
+    return ((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) |
+           ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) |
+           ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) |
+           ((uint64_t)p[6] << 8)  | (uint64_t)p[7];
+}
+
+/* coreboot Table Specification (LBIO / LB_TAG_FORWARD=0x11 / LB_TAG_FRAMEBUFFER=0x12)
+ * Depthcharge が /firmware/coreboot の reg[0] に渡すコアブート表から
+ * フレームバッファの物理アドレス・解像度・ピクセル形式・向きを読み取る。 */
+static void parse_coreboot_fb(uint64_t cb_pa)
+{
+    int hop;
+    for (hop = 0; hop < 2 && cb_pa != 0ULL; hop++) {
+        const uint8_t *hdr = (const uint8_t *)(uintptr_t)cb_pa;
+        uint32_t hdr_bytes, tbl_bytes, tbl_entries, off, i;
+        uint64_t next_pa = 0ULL;
+
+        /* "LBIO" = 0x4F49424C (LE) */
+        if (rd_le32(hdr) != 0x4F49424CU) {
+            return;
+        }
+        hdr_bytes = rd_le32(hdr + 4);
+        tbl_bytes = rd_le32(hdr + 12);
+        tbl_entries = rd_le32(hdr + 20);
+        if (hdr_bytes < 24U || tbl_bytes > 0x100000U) {
+            return;
+        }
+        off = 0U;
+        for (i = 0U; i < tbl_entries && off + 8U <= tbl_bytes; i++) {
+            const uint8_t *rec = hdr + hdr_bytes + off;
+            uint32_t tag = rd_le32(rec);
+            uint32_t rsz = rd_le32(rec + 4);
+            if (rsz < 8U || off + rsz > tbl_bytes) {
+                break;
+            }
+            if (tag == 0x0011U && rsz >= 16U) { /* LB_TAG_FORWARD */
+                next_pa = rd_le64(rec + 8);
+            } else if (tag == 0x0012U && rsz >= 0x25U) { /* LB_TAG_FRAMEBUFFER */
+                uint64_t pa = rd_le64(rec + 8);
+                uint32_t w = rd_le32(rec + 16);
+                uint32_t h = rd_le32(rec + 20);
+                uint32_t stride = rd_le32(rec + 24);
+                uint8_t bpp = rec[28];
+                uint8_t rpos = rec[29];
+                int fcode = 0;
+
+                if (bpp == 32U) {
+                    fcode = (rpos == 0U) ? 2 : 1; /* 1=x8r8g8b8, 2=x8b8g8r8 */
+                } else if (bpp == 16U) {
+                    fcode = 3; /* r5g6b5 */
+                }
+                if (pa != 0ULL && fcode != 0 && w > 0U && h > 0U && stride >= w * (bpp / 8U)) {
+                    boot_fb_pa = pa;
+                    boot_fb_w = w;
+                    boot_fb_h = h;
+                    boot_fb_stride = stride;
+                    boot_fb_size = (uint64_t)stride * (uint64_t)h;
+                    boot_fb_format = fcode;
+                    if (rsz >= 0x26U) {
+                        uint8_t ori = rec[37];
+                        if (ori == 1U) {
+                            boot_fb_rotation = 180U;
+                        } else if (ori == 2U) {
+                            boot_fb_rotation = 90U;
+                        } else if (ori == 3U) {
+                            boot_fb_rotation = 270U;
+                        }
+                    }
+                    kputs("coreboot: fb ");
+                    kput_hex(pa);
+                    kputs(" ");
+                    kput_dec(w);
+                    kputc('x');
+                    kput_dec(h);
+                    kputs(" stride ");
+                    kput_dec(stride);
+                    kputs(" bpp ");
+                    kput_dec(bpp);
+                    kputc('\n');
+                    return;
+                }
+            }
+            off += rsz;
+        }
+        cb_pa = next_pa;
+    }
+}
+
 void board_early_init(void)
 {
     const void *fdt;
@@ -88,6 +191,7 @@ void board_early_init(void)
     boot_fb_h = 0;
     boot_fb_stride = 0;
     boot_fb_format = 0;
+    boot_fb_rotation = 0;
     boot_initrd_start = 0;
     boot_initrd_end = 0;
 
@@ -231,6 +335,44 @@ void board_early_init(void)
                 kputs(")\n");
             }
         }
+    }
+
+    /* simple-framebuffer が無い場合、/firmware/coreboot の coreboot table
+     * (LB_TAG_FRAMEBUFFER = 0x0012) から Depthcharge 引き継ぎ FB を取得する。
+     * 実機 krane (/sys/firmware/fdt) では /firmware が #size-cells を省略しつつ
+     * reg に 64bit アドレスを置くため、生プロパティ先頭 8B から物理アドレスを読む。 */
+    if (boot_fb_pa == 0ULL) {
+        node = fdt_find_compatible(fdt, "coreboot");
+        if (node >= 0) {
+            int rlen = 0;
+            const uint8_t *rp = (const uint8_t *)fdt_get_prop(fdt, node, "reg", &rlen);
+            if (rp != 0 && rlen >= 8) {
+                uint64_t cb_pa = (rlen >= 16) ? rd_be64(rp)
+                                              : (((uint64_t)rp[0] << 24) |
+                                                 ((uint64_t)rp[1] << 16) |
+                                                 ((uint64_t)rp[2] << 8) |
+                                                 (uint64_t)rp[3]);
+                kputs("dtb: coreboot ");
+                kput_hex(cb_pa);
+                kputc('\n');
+                parse_coreboot_fb(cb_pa);
+            }
+        }
+    }
+
+    /* パネル回転角: coreboot orientation 未指定時は DTB のパネル rotation を参照
+     * (実機 krane: boe,tv101wum-nl6 で rotation = 270) */
+    if (boot_fb_rotation == 0U) {
+        uint32_t rot = 0U;
+        node = fdt_find_compatible(fdt, "boe,tv101wum-nl6");
+        if (node >= 0 && fdt_get_u32(fdt, node, "rotation", &rot) == 0 &&
+            (rot == 90U || rot == 180U || rot == 270U)) {
+            boot_fb_rotation = rot;
+        }
+    }
+    if (boot_fb_rotation == 0U && boot_fb_h > boot_fb_w) {
+        /* 縦長パネルを横向きタブレットとして使う場合の既定フォールバック (自前判断) */
+        boot_fb_rotation = 270U;
     }
 
     /* プラットフォーム xHCI (実機 MT8183 / generic-xhci) の検出 */

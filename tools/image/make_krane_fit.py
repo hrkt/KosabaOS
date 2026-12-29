@@ -160,6 +160,18 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
         interrupts = <0 91 0x00000008 0>;
         status = "{uart_status}";
     }};
+
+    /* 実機 google,krane-sku176 /sys/firmware/fdt 実測値 (2026-12-29) */
+    xhci@11200000 {{
+        compatible = "mediatek,mt8183-xhci", "mediatek,mtk-xhci";
+        reg = <0x0 0x11200000 0x0 0x1000>;
+        status = "okay";
+    }};
+
+    panel@0 {{
+        compatible = "boe,tv101wum-nl6";
+        rotation = <270>;
+    }};
 }};
 """
 
@@ -217,6 +229,17 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
     f.prop("reg", prop_u64(0x11002000, 0x1000))
     f.prop("interrupts", prop_u32(0, 91, 8, 0))
     f.prop("status", prop_str(uart_status))
+    f.end_node()
+
+    f.begin_node("xhci@11200000")
+    f.prop("compatible", prop_str("mediatek,mt8183-xhci", "mediatek,mtk-xhci"))
+    f.prop("reg", prop_u64(0x11200000, 0x1000))
+    f.prop("status", prop_str("okay"))
+    f.end_node()
+
+    f.begin_node("panel@0")
+    f.prop("compatible", prop_str("boe,tv101wum-nl6"))
+    f.prop("rotation", prop_u32(270))
     f.end_node()
 
     f.end_node()

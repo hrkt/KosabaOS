@@ -250,6 +250,7 @@ struct xhci_kbd_dev {
 };
 
 static struct xhci_kbd_dev xhci_kbds[XHCI_MAX_KBDS] __attribute__((aligned(64)));
+static struct xhci_trb xhci_hub_ring[16] __attribute__((aligned(64)));
 
 /* コントローラ状態 */
 static int xhci_ready;
@@ -634,7 +635,8 @@ static uint32_t ep0_default_mps(uint32_t speed)
 }
 
 static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
-                          uint32_t hub_speed, uint8_t cfg_val);
+                          uint32_t hub_speed, uint8_t cfg_val,
+                          uint8_t hub_ep, uint16_t hub_mps, uint8_t hub_ival);
 
 /* 1 台の USB デバイスを Enable Slot → Address → Descriptor 解析し、
  * HID Boot Keyboard または 1 段 USB Hub として初期化する */
@@ -653,6 +655,9 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     uint16_t kbd_mps = 8U;
     uint8_t kbd_ival = 10U;
     int is_hub = 0;
+    uint8_t hub_ep = 0U;
+    uint16_t hub_mps = 1U;
+    uint8_t hub_ival = 12U;
     uint32_t pos;
 
     if (xhci_cmd(0ULL, 0U, TRB_CTRL_TYPE(TRB_TYPE_ENABLE_SLOT), &slot) != 0) {
@@ -759,19 +764,29 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
                 if (icls == 0x09U) {
                     is_hub = 1;
                 }
-            } else if (dtype == 0x05U && dlen >= 7U && cur_is_kbd && kbd_if < 0) {
+            } else if (dtype == 0x05U && dlen >= 7U && (cur_is_kbd || is_hub)) {
                 /* Endpoint Descriptor: Interrupt IN (bmAttributes & 3 == 3, addr & 0x80) */
                 uint8_t ep_addr = xhci_ctl_buf[pos + 2U];
                 uint8_t ep_attr = xhci_ctl_buf[pos + 3U];
                 if ((ep_addr & 0x80U) != 0U && (ep_attr & 0x03U) == 0x03U) {
-                    kbd_if = cur_if;
-                    kbd_ep = ep_addr & 0x0FU;
-                    kbd_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
-                              ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
-                    if (kbd_mps < 8U) {
-                        kbd_mps = 8U;
+                    if (cur_is_kbd && kbd_if < 0) {
+                        kbd_if = cur_if;
+                        kbd_ep = ep_addr & 0x0FU;
+                        kbd_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
+                                  ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
+                        if (kbd_mps < 8U) {
+                            kbd_mps = 8U;
+                        }
+                        kbd_ival = xhci_ctl_buf[pos + 6U];
+                    } else if (is_hub && hub_ep == 0U) {
+                        hub_ep = ep_addr & 0x0FU;
+                        hub_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
+                                  ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
+                        if (hub_mps == 0U) {
+                            hub_mps = 1U;
+                        }
+                        hub_ival = xhci_ctl_buf[pos + 6U];
                     }
-                    kbd_ival = xhci_ctl_buf[pos + 6U];
                 }
             }
             pos += dlen;
@@ -853,15 +868,16 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     }
 
     if (is_hub && allow_hub && cfg_val != 0U) {
-        enumerate_hub(slot, root_port, speed, cfg_val);
+        enumerate_hub(slot, root_port, speed, cfg_val, hub_ep, hub_mps, hub_ival);
     }
 }
 
 /* 1 段 USB 2.0 ハブの配下ポートを走査してキーボードを検出 (USB 2.0 §11.24 / xHCI §6.2.2) */
 static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
-                          uint32_t hub_speed, uint8_t cfg_val)
+                          uint32_t hub_speed, uint8_t cfg_val,
+                          uint8_t hub_ep, uint16_t hub_mps, uint8_t hub_ival)
 {
-    uint32_t nports, p;
+    uint32_t nports, p, ttt;
     uint32_t *icc, *sc;
 
     if (xhci_ctrl_xfer(hub_slot, 0x00U, 0x09U, (uint16_t)cfg_val, 0U, 0U, 0) != 0) {
@@ -872,6 +888,7 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         return;
     }
     nports = xhci_ctl_buf[2];
+    ttt = (uint32_t)((xhci_ctl_buf[3] >> 5) & 3U); /* wHubCharacteristics[6:5] */
     if (nports == 0U) {
         return;
     }
@@ -879,7 +896,8 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         nports = 8U; /* 自前判断: 上限 8 ポート */
     }
 
-    /* Slot Context の Hub ビット・ポート数を更新 (xHCI §4.6.6 / §6.2.2) */
+    /* Slot Context の Hub=1 / ポート数 / TTT とハブ Interrupt IN EP を同時設定
+     * (xHCI §4.6.6 / §6.2.2: 厳格な実機コントローラでも deconfigure 扱いされない) */
     dma_inv(xhci_dev_ctx[hub_slot], sizeof(xhci_dev_ctx[hub_slot]));
     memset(xhci_input_ctx, 0, sizeof(xhci_input_ctx));
     icc = ictx_at(0U);
@@ -887,8 +905,32 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     memcpy(sc, dctx_at(hub_slot, 0U), xhci_ctx_size);
     sc[0] |= (1U << 26); /* Hub = 1 */
     sc[1] = (sc[1] & 0x00FFFFFFU) | (nports << 24);
+    if (hub_speed == 3U) {
+        sc[2] = (sc[2] & ~(3U << 16)) | (ttt << 16); /* High-Speed Hub TT Think Time */
+    }
     icc[1] = (1U << 0);
-    dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * 2ULL);
+    if (hub_ep >= 1U && hub_ep <= 15U) {
+        uint32_t hub_dci = (uint32_t)hub_ep * 2U + 1U;
+        uint32_t *epc = ictx_at(1U + hub_dci);
+        uint32_t ce = (sc[0] >> 27) & 0x1FU;
+        uint32_t ival = xhci_calc_interval(hub_speed, hub_ival);
+        uint64_t trdp;
+        memset(xhci_hub_ring, 0, sizeof(xhci_hub_ring));
+        dma_clean(xhci_hub_ring, sizeof(xhci_hub_ring));
+        trdp = (uint64_t)(uintptr_t)xhci_hub_ring | 1ULL;
+        if (hub_dci > ce) {
+            sc[0] = (sc[0] & ~(0x1FU << 27)) | (hub_dci << 27);
+        }
+        icc[1] |= (1U << hub_dci);
+        epc[0] = (ival & 0xFFU) << 16;
+        epc[1] = (3U << 1) | (7U << 3) | ((uint32_t)hub_mps << 16);
+        epc[2] = (uint32_t)(trdp & 0xFFFFFFFFULL);
+        epc[3] = (uint32_t)(trdp >> 32);
+        epc[4] = (uint32_t)hub_mps | ((uint32_t)hub_mps << 16);
+        dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * (hub_dci + 2U));
+    } else {
+        dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * 2ULL);
+    }
     (void)xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
                    TRB_CTRL_TYPE(TRB_TYPE_CONFIG_EP) | TRB_CTRL_SLOT(hub_slot), 0);
 
