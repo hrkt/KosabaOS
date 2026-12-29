@@ -14,14 +14,22 @@
 #include <stdint.h>
 #include "board.h"
 #include "uart.h"
+#include "xhci.h"
 
 extern uint64_t boot_uart_base;
 extern int boot_has_uart;
+extern int boot_uart_is_pl011;
 
 #define MTK_UART_RBR_THR  0x00ULL
 #define MTK_UART_LSR      0x14ULL
 #define MTK_LSR_DR        (1U << 0)
 #define MTK_LSR_THRE      (1U << 5)
+
+/* ARM PL011 (ARM DDI 0183G, QEMU virt 検証時のみ) */
+#define PL011_DR          0x00ULL
+#define PL011_FR          0x18ULL
+#define PL011_FR_RXFE     (1U << 4)
+#define PL011_FR_TXFF     (1U << 5)
 
 static inline volatile uint32_t *uart_reg(uint64_t off)
 {
@@ -40,6 +48,15 @@ void uart_putc(char c)
     if (!boot_has_uart) {
         return;
     }
+    if (boot_uart_is_pl011) {
+        for (spin = 0; spin < 100000U; spin++) {
+            if ((*uart_reg(PL011_FR) & PL011_FR_TXFF) == 0U) {
+                *uart_reg(PL011_DR) = (uint32_t)(unsigned char)c;
+                return;
+            }
+        }
+        return;
+    }
     for (spin = 0; spin < 100000U; spin++) {
         if ((*uart_reg(MTK_UART_LSR) & MTK_LSR_THRE) != 0U) {
             *uart_reg(MTK_UART_RBR_THR) = (uint32_t)(unsigned char)c;
@@ -48,27 +65,38 @@ void uart_putc(char c)
     }
 }
 
-char uart_getc(void)
-{
-    if (!boot_has_uart) {
-        for (;;) {
-            __asm__ volatile("wfi");
-        }
-    }
-    while ((*uart_reg(MTK_UART_LSR) & MTK_LSR_DR) == 0U) {
-    }
-    return (char)(*uart_reg(MTK_UART_RBR_THR) & 0xFFU);
-}
-
 int uart_try_getc(void)
 {
+    int kc = xhci_kbd_try_getc();
+    if (kc >= 0) {
+        return kc;
+    }
     if (!boot_has_uart) {
         return -1;
+    }
+    if (boot_uart_is_pl011) {
+        if ((*uart_reg(PL011_FR) & PL011_FR_RXFE) != 0U) {
+            return -1;
+        }
+        return (int)(*uart_reg(PL011_DR) & 0xFFU);
     }
     if ((*uart_reg(MTK_UART_LSR) & MTK_LSR_DR) == 0U) {
         return -1;
     }
     return (int)(*uart_reg(MTK_UART_RBR_THR) & 0xFFU);
+}
+
+char uart_getc(void)
+{
+    for (;;) {
+        int c = uart_try_getc();
+        if (c >= 0) {
+            return (char)c;
+        }
+        if (!boot_has_uart && !xhci_kbd_present()) {
+            __asm__ volatile("wfi");
+        }
+    }
 }
 
 void uart_puts(const char *s)

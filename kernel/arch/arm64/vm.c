@@ -363,6 +363,12 @@ void vm_map_device(uint64_t pa)
     uint64_t l2_idx = (pa >> 21) & 0x1FF;
     if (l1_idx == 1) {
         l2_ram_table[l2_idx] = (pa & ~0x1FFFFFULL) | KERN_DEV_BLOCK;
+        tlb_flush_all();
+    } else if (l1_idx >= 2 && l1_idx < 512) {
+        if ((l1_table[l1_idx] & DESC_VALID) == 0) {
+            l1_table[l1_idx] = (pa & ~0x3FFFFFFFULL) | KERN_DEV_BLOCK;
+            tlb_flush_all();
+        }
     }
 }
 

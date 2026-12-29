@@ -15,7 +15,13 @@ uint64_t boot_gicd_base;
 uint64_t boot_gicr_base;
 uint64_t boot_uart_base;
 int boot_has_uart;
+int boot_uart_is_pl011;
 int boot_psci_use_smc;
+
+/* DTB から読み取った xHCI / PCIe ECAM 情報 (xhci.c 用) */
+uint64_t boot_xhci_base;
+uint64_t boot_pci_ecam_base;
+uint64_t boot_pci_mmio_base;
 
 /* DTB /chosen/framebuffer (simple-framebuffer) の引き継ぎ情報 */
 uint64_t boot_fb_pa;
@@ -72,6 +78,10 @@ void board_early_init(void)
     boot_gicr_base = BOARD_GICR_BASE;
     boot_uart_base = BOARD_UART_BASE;
     boot_has_uart = 0;
+    boot_uart_is_pl011 = 0;
+    boot_xhci_base = 0;
+    boot_pci_ecam_base = 0;
+    boot_pci_mmio_base = 0;
     boot_fb_pa = 0;
     boot_fb_size = 0;
     boot_fb_w = 0;
@@ -102,6 +112,18 @@ void board_early_init(void)
         if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
             boot_uart_base = addr;
             boot_has_uart = 1;
+        }
+    }
+    /* QEMU virt での krane カーネル検証用: MT8183 UART 不在時は PL011 を検出 */
+    if (!boot_has_uart) {
+        node = fdt_find_compatible(fdt, "arm,pl011");
+        if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+            const char *st = fdt_get_string(fdt, node, "status");
+            if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
+                boot_uart_base = addr;
+                boot_has_uart = 1;
+                boot_uart_is_pl011 = 1;
+            }
         }
     }
 
@@ -154,7 +176,7 @@ void board_early_init(void)
     if (boot_has_uart) {
         kputs("dtb: uart ");
         kput_hex(boot_uart_base);
-        kputs(" (mt8183)\n");
+        kputs(boot_uart_is_pl011 ? " (pl011)\n" : " (mt8183)\n");
     }
 
     node = fdt_find_node(fdt, "/psci");
@@ -208,6 +230,70 @@ void board_early_init(void)
                 kputs(fmt);
                 kputs(")\n");
             }
+        }
+    }
+
+    /* プラットフォーム xHCI (実機 MT8183 / generic-xhci) の検出 */
+    {
+        static const char *const xhci_compats[] = {
+            "generic-xhci",
+            "usb-xhci",
+            "mediatek,mt8183-xhci",
+            "mediatek,mtk-xhci",
+            0
+        };
+        int ci;
+        for (ci = 0; xhci_compats[ci] != 0; ci++) {
+            node = fdt_find_compatible(fdt, xhci_compats[ci]);
+            if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+                const char *st = fdt_get_string(fdt, node, "status");
+                if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
+                    boot_xhci_base = addr;
+                    kputs("dtb: xhci ");
+                    kput_hex(addr);
+                    kputs(" (");
+                    kputs(xhci_compats[ci]);
+                    kputs(")\n");
+                    break;
+                }
+            }
+        }
+    }
+
+    /* PCIe ECAM (QEMU virt の qemu-xhci 検証用、Devicetree v0.4 §2.3.8) */
+    if (boot_xhci_base == 0ULL) {
+        node = fdt_find_compatible(fdt, "pci-host-ecam-generic");
+        if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+            int rlen = 0;
+            const uint8_t *rp = (const uint8_t *)fdt_get_prop(fdt, node, "ranges", &rlen);
+            boot_pci_ecam_base = addr;
+            if (rp != 0 && rlen >= 28) {
+                int off;
+                for (off = 0; off + 28 <= rlen; off += 28) {
+                    uint32_t phys_hi = ((uint32_t)rp[off] << 24) |
+                                       ((uint32_t)rp[off + 1] << 16) |
+                                       ((uint32_t)rp[off + 2] << 8) |
+                                       (uint32_t)rp[off + 3];
+                    uint32_t space = (phys_hi >> 24) & 3U;
+                    if (space == 2U) { /* 32-bit MMIO space */
+                        uint64_t cpu_hi = ((uint64_t)rp[off + 12] << 24) |
+                                          ((uint64_t)rp[off + 13] << 16) |
+                                          ((uint64_t)rp[off + 14] << 8) |
+                                          (uint64_t)rp[off + 15];
+                        uint64_t cpu_lo = ((uint64_t)rp[off + 16] << 24) |
+                                          ((uint64_t)rp[off + 17] << 16) |
+                                          ((uint64_t)rp[off + 18] << 8) |
+                                          (uint64_t)rp[off + 19];
+                        boot_pci_mmio_base = (cpu_hi << 32) | cpu_lo;
+                        break;
+                    }
+                }
+            }
+            kputs("dtb: pcie ecam ");
+            kput_hex(boot_pci_ecam_base);
+            kputs(" mmio ");
+            kput_hex(boot_pci_mmio_base);
+            kputc('\n');
         }
     }
 

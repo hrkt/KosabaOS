@@ -149,6 +149,8 @@ def main():
     ap.add_argument("--out-dir", default=None,
                     help="rootfs/ と rootfs.img の置き場所 "
                          "(省略時は build/<arch>)")
+    ap.add_argument("--vtfront", action="store_true",
+                    help="ETC/VTFRONT マーカーを入れて起動時から液晶端末を前面にする")
     ap.add_argument("--no-check", action="store_true",
                     help="生成直後の独立検証を省略する")
     args = ap.parse_args()
@@ -217,6 +219,9 @@ def main():
     if os.path.isdir(tree_dir):
         shutil.rmtree(tree_dir)
     os.makedirs(os.path.join(tree_dir, "ETC"), exist_ok=True)
+    if args.vtfront:
+        with open(os.path.join(tree_dir, "ETC", "VTFRONT"), "wb") as f:
+            f.write(b"1\n")
     kfs_path = os.path.join(tree_dir, "KOSABA.IMG")
     with open(kfs_path, "wb") as f:
         f.write(kfs_img)
@@ -230,6 +235,8 @@ def main():
         size_mib = need_mib
     entries = [("ETC", None, False),
                ("KOSABA.IMG", kfs_img, False)]
+    if args.vtfront:
+        entries.append(("ETC/VTFRONT", b"1\n", False))
     total = size_mib * 1024 * 1024 // make_sd_image.SECTOR
     img = make_sd_image.build_tree(entries, total)
     img_path = os.path.join(out_dir, "rootfs.img")

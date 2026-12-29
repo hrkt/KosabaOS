@@ -61,6 +61,7 @@ if [ -z "$NO_RAMDISK" ]; then
     echo "krane-usb: 2. build arm64 rootfs.img"
     MAIN_HASH=$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
     python3 "$REPO/tools/image/make_rootfs.py" --arch arm64 --board virt \
+        --vtfront \
         --kernel-version "$MAIN_HASH" \
         --out-dir "$OUT_DIR/rootfs"
     cp "$OUT_DIR/rootfs/rootfs.img" "$OUT_DIR/rootfs.img"

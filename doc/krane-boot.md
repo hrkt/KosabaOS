@@ -7,13 +7,15 @@
 - **QEMU / ホストで検証済み**:
   - `BOARD=krane` ビルド（ARM64 Linux `Image` ヘッダ、`text_offset=0x02000000`、`__bss_end <= 0x44000000`）
   - 位置独立な自己リロケーション（ロード先アドレスが `0x42000000` 以外でも自動で `0x42000000` へ移設）
-  - EL2 → EL1 降格・GICv3 `GICR_TYPER` アフィニティ走査・DTB からの GIC / UART / PSCI / SimpleFB / initrd 読み取り
+  - EL2 → EL1 降格・GICv3 `GICR_TYPER` アフィニティ走査・DTB からの GIC / UART / PSCI / SimpleFB / xHCI / initrd 読み取り
   - `vm_map_fb()` の Normal Non-Cacheable（`MAIR_EL1 AttrIdx 2 = 0x44`）マッピングおよび `vm_map_ram()` による任意物理アドレス initrd マッピング
+  - `make_rootfs.py --vtfront` による `/etc/VTFRONT` 同梱（起動時から `getty` → `vtcon` が SimpleFB 画面へ `nish>` と出力を自動表示）
+  - クリーンルーム Intel xHCI 1.2 + USB 2.0（1 段ハブ＋複合デバイス対応）+ USB HID 1.11 Boot Keyboard ドライバ（`kernel/boards/krane/xhci.c`）：QEMU AArch64 (`-device qemu-xhci -device usb-kbd` および USB ハブ配下 `port 5.1`) にて USB キーボード入力のみから `write` → `iwac --kosaba --arch arm64 --out /tmp/hi /tmp/hi.c` → `chmod 755 /tmp/hi` → `run /tmp/hi` の実行まで通し確認済み
   - `tools/image/make_krane_fit.py` / `make_krane_usb.sh` による MT8183 最小 DTB・Depthcharge FIT（`krane.itb`）生成と、`kernel/common/fdt.c` での構造検証
-- **実機到着後に確認が必要**:
+- **実機確認事項**:
   - Depthcharge からの実機初回起動（`Ctrl+U`）
-  - 実機 `/sys/firmware/fdt` の実測アドレス確認（`GIC` / `simple-framebuffer` の解像度・向き・ピクセル形式・`reserved-memory`）
-  - 入力デバイス（着脱式キーボードの USB HID / I2C-HID）および eMMC / Wi-Fi / PMIC RTC（現段階では initrd + SimpleFB + UART0 まで）
+  - 実機 `/sys/firmware/fdt` の実測アドレス確認（`GIC` / `simple-framebuffer` の解像度・向き・ピクセル形式・`xHCI` ノード・`reserved-memory`）
+  - 実機 MT8183 xHCI（Depthcharge 引き継ぎでの着脱式キーボード / USB-C ハブ認識）および eMMC / Wi-Fi / PMIC RTC
 
 ## MT8183 (`krane`) のメモリ・デバイス配置
 

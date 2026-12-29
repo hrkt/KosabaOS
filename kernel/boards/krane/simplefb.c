@@ -14,6 +14,7 @@
 #include "klog.h"
 #include "panic.h"
 #include "vm.h"
+#include "xhci.h"
 
 #define LOGIC_W 320
 #define LOGIC_H 240
@@ -75,6 +76,7 @@ void display_probe(void)
         boot_fb_w < LOGIC_W || boot_fb_h < LOGIC_H ||
         boot_fb_stride == 0U) {
         kputs("display: simplefb absent (krane)\n");
+        xhci_init();
         return;
     }
 
@@ -115,6 +117,7 @@ void display_probe(void)
     kputs(" (scale ");
     kput_dec((uint64_t)sfb_scale);
     kputs("x)\n");
+    xhci_init();
 }
 
 int display_probe_fault(uint64_t code, uint64_t stval)
