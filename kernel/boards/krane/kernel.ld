@@ -20,6 +20,8 @@ SECTIONS {
   .rodata : ALIGN(8) {
     *(.rodata)
     *(.rodata.*)
+    *(.data.rel.ro)
+    *(.data.rel.ro.*)
   }
 
   .data : ALIGN(8) {

@@ -479,27 +479,38 @@ void board_early_init(void)
 
     /* プラットフォーム xHCI (実機 MT8183 / generic-xhci) の検出 */
     {
-        static const char *const xhci_compats[] = {
-            "generic-xhci",
-            "usb-xhci",
-            "mediatek,mt8183-xhci",
-            "mediatek,mtk-xhci",
-            0
-        };
-        int ci;
-        for (ci = 0; xhci_compats[ci] != 0; ci++) {
-            node = fdt_find_compatible(fdt, xhci_compats[ci]);
-            if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
-                const char *st = fdt_get_string(fdt, node, "status");
-                if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
-                    boot_xhci_base = addr;
-                    kputs("dtb: xhci ");
-                    kput_hex(addr);
-                    kputs(" (");
-                    kputs(xhci_compats[ci]);
-                    kputs(")\n");
-                    break;
-                }
+        const char *matched_compat = 0;
+        node = fdt_find_compatible(fdt, "generic-xhci");
+        if (node >= 0) {
+            matched_compat = "generic-xhci";
+        }
+        if (node < 0) {
+            node = fdt_find_compatible(fdt, "usb-xhci");
+            if (node >= 0) {
+                matched_compat = "usb-xhci";
+            }
+        }
+        if (node < 0) {
+            node = fdt_find_compatible(fdt, "mediatek,mt8183-xhci");
+            if (node >= 0) {
+                matched_compat = "mediatek,mt8183-xhci";
+            }
+        }
+        if (node < 0) {
+            node = fdt_find_compatible(fdt, "mediatek,mtk-xhci");
+            if (node >= 0) {
+                matched_compat = "mediatek,mtk-xhci";
+            }
+        }
+        if (node >= 0 && fdt_get_reg(fdt, node, 0, &addr, &size) == 0) {
+            const char *st = fdt_get_string(fdt, node, "status");
+            if (st == 0 || str_eq(st, "okay") || str_eq(st, "ok")) {
+                boot_xhci_base = addr;
+                kputs("dtb: xhci ");
+                kput_hex(addr);
+                kputs(" (");
+                kputs(matched_compat);
+                kputs(")\n");
             }
         }
     }
@@ -575,6 +586,8 @@ void board_early_init(void)
             kputs(" size ");
             kput_dec(ilen);
             kputc('\n');
+        } else {
+            kputs("dtb: initrd absent in /chosen\n");
         }
     }
 }

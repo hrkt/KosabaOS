@@ -38,8 +38,8 @@ echo "build: CC=$CC"
 echo "build: QEMU=$QEMU"
 echo "build: BOARD=$BOARD"
 
-UFLAGS="-march=armv8-a -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096 -I$REPO/userland -T $REPO/tools/build/user.ld"
-KFLAGS="-march=armv8-a -mgeneral-regs-only -ffreestanding -nostdlib -no-pie -Wl,--build-id=none -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096"
+UFLAGS="-march=armv8-a -ffreestanding -fno-pie -nostdlib -no-pie -Wl,--build-id=none -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096 -I$REPO/userland -T $REPO/tools/build/user.ld"
+KFLAGS="-march=armv8-a -mgeneral-regs-only -ffreestanding -fno-pie -nostdlib -no-pie -Wl,--build-id=none -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096"
 
 # User programs (embedded into kernel via arch/arm64/embed.S)
 "$CC" $UFLAGS -o user.elf "$REPO/tests/guest/uprog.c"
