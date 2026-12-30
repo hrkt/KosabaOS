@@ -1013,8 +1013,15 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     } else {
         dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * 2ULL);
     }
-    (void)xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
-                   TRB_CTRL_TYPE(TRB_TYPE_CONFIG_EP) | TRB_CTRL_SLOT(hub_slot), 0);
+    {
+        int hrc = xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
+                           TRB_CTRL_TYPE(TRB_TYPE_CONFIG_EP) | TRB_CTRL_SLOT(hub_slot), 0);
+        if (hrc != 0) {
+            kputs("xhci: hub config_ep rc=");
+            kput_dec((uint64_t)(hrc < 0 ? -hrc : hrc));
+            kputc('\n');
+        }
+    }
 
     for (p = 1U; p <= nports; p++) {
         /* SET_FEATURE(PORT_POWER = 8) */
@@ -1394,6 +1401,58 @@ int xhci_diag_evt_seen(void)
     return xhci_diag_got_evt;
 }
 
+/* 実機切り分け用: Slot/EP2 の Device Context 状態と HID GET_REPORT (HID 1.11 §7.2.1) を確認 */
+void xhci_diag_dump(void)
+{
+    int i;
+    for (i = 0; i < XHCI_MAX_KBDS; i++) {
+        struct xhci_kbd_dev *k = &xhci_kbds[i];
+        uint32_t *sc, *epc;
+        uint64_t trdp;
+        int grc;
+        if (!k->active) {
+            continue;
+        }
+        dma_inv(xhci_dev_ctx[k->slot_id], sizeof(xhci_dev_ctx[k->slot_id]));
+        sc = dctx_at(k->slot_id, 0U);
+        epc = dctx_at(k->slot_id, k->dci);
+        trdp = (uint64_t)epc[2] | ((uint64_t)epc[3] << 32);
+        kputs("xhci-diag: slot=");
+        kput_dec(k->slot_id);
+        kputs(" sstate=");
+        kput_dec((sc[3] >> 27) & 0x1FU);
+        kputs(" addr=");
+        kput_dec(sc[3] & 0xFFU);
+        kputs(" ep=");
+        kput_dec(k->dci);
+        kputs(" epst=");
+        kput_dec(epc[0] & 7U);
+        kputs(" trdp=");
+        kput_hex(trdp);
+        kputs(" ring=");
+        kput_hex((uint64_t)(uintptr_t)k->ring);
+        kputc('\n');
+
+        /* HID GET_REPORT (Input Report, Report ID=0, HID 1.11 §7.2.1) */
+        grc = xhci_ctrl_xfer(k->slot_id, 0xA1U, 0x01U, 0x0100U, 0U, 8U, xhci_ctl_buf);
+        kputs("xhci-diag: get_report rc=");
+        kput_dec((uint64_t)(grc < 0 ? -grc : grc));
+        if (grc == 0) {
+            uint64_t r64 = (uint64_t)xhci_ctl_buf[0] |
+                           ((uint64_t)xhci_ctl_buf[1] << 8) |
+                           ((uint64_t)xhci_ctl_buf[2] << 16) |
+                           ((uint64_t)xhci_ctl_buf[3] << 24) |
+                           ((uint64_t)xhci_ctl_buf[4] << 32) |
+                           ((uint64_t)xhci_ctl_buf[5] << 40) |
+                           ((uint64_t)xhci_ctl_buf[6] << 48) |
+                           ((uint64_t)xhci_ctl_buf[7] << 56);
+            kputs(" raw=");
+            kput_hex(r64);
+        }
+        kputc('\n');
+    }
+}
+
 static void xhci_poll_events(void)
 {
     struct xhci_trb ev;
@@ -1404,15 +1463,16 @@ static void xhci_poll_events(void)
     }
     while (budget-- > 0 && xhci_evt_pop(&ev)) {
         uint32_t etype = (ev.ctrl >> 10) & 0x3FU;
+        uint32_t slot = (ev.ctrl >> 24) & 0xFFU;
+        uint32_t ep = (ev.ctrl >> 16) & 0x1FU;
+        uint32_t cc = (ev.status >> 24) & 0xFFU;
+        uint32_t rem = ev.status & 0x00FFFFFFU;
         if (etype == TRB_TYPE_XFER_EVT) {
-            uint32_t slot = (ev.ctrl >> 24) & 0xFFU;
-            uint32_t ep = (ev.ctrl >> 16) & 0x1FU;
-            uint32_t cc = (ev.status >> 24) & 0xFFU;
-            uint32_t rem = ev.status & 0x00FFFFFFU;
-            int i;
+            int i, matched = 0;
             for (i = 0; i < XHCI_MAX_KBDS; i++) {
                 struct xhci_kbd_dev *k = &xhci_kbds[i];
                 if (k->active && k->slot_id == slot && k->dci == ep) {
+                    matched = 1;
                     xhci_diag_got_evt = 1;
                     if (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PKT) {
                         dma_inv(k->report, 64U);
@@ -1445,12 +1505,29 @@ static void xhci_poll_events(void)
                         kput_dec(rem);
                         kputc('\n');
                     }
-                    if (boot_ramoops_console_pa == 0ULL) {
-                        kbd_queue_trb(k);
-                    }
+                    kbd_queue_trb(k);
                     break;
                 }
             }
+            if (!matched && xhci_evt_log_budget > 0) {
+                xhci_evt_log_budget--;
+                kputs("xhci: other xfer slot=");
+                kput_dec(slot);
+                kputs(" ep=");
+                kput_dec(ep);
+                kputs(" cc=");
+                kput_dec(cc);
+                kputc('\n');
+            }
+        } else if (xhci_evt_log_budget > 0) {
+            xhci_evt_log_budget--;
+            kputs("xhci: other evt type=");
+            kput_dec(etype);
+            kputs(" slot=");
+            kput_dec(slot);
+            kputs(" cc=");
+            kput_dec(cc);
+            kputc('\n');
         }
     }
 }

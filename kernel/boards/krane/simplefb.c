@@ -32,6 +32,7 @@ extern uint64_t boot_initrd_end;
 extern uint64_t boot_ramoops_console_pa;
 extern void krane_psci_reset(void);
 extern int xhci_diag_evt_seen(void);
+extern void xhci_diag_dump(void);
 
 static inline uint64_t sfb_cntpct(void)
 {
@@ -79,6 +80,7 @@ static void krane_diag_poll_and_reset(void)
         }
     }
 
+    xhci_diag_dump();
     kputs("krane-diag: done (keys=");
     kput_dec((uint64_t)key_count);
     kputs("), invoking PSCI SYSTEM_RESET\n");
