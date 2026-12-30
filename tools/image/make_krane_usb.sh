@@ -145,7 +145,7 @@ if [ -n "$MAKE_USB_IMG" ] && [ -f "$OUT_DIR/krane.kpart" ]; then
         dd if=/dev/zero of="$USB_IMG" bs=1M count="$TOTAL_MB" status=none
         cgpt create "$USB_IMG"
         cgpt add -i 1 -t kernel -b "$P1_START" -s "$KPART_SECS" -l KosabaOS -S 1 -T 5 -P 10 "$USB_IMG"
-        cgpt add -i 2 -t data -b "$P2_START" -s "$P2_SECS" -l KOSABA_XFER "$USB_IMG"
+        cgpt add -i 2 -t EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 -b "$P2_START" -s "$P2_SECS" -l KOSABA_XFER "$USB_IMG"
         dd if="$OUT_DIR/krane.kpart" of="$USB_IMG" bs=512 seek="$P1_START" conv=notrunc status=none
 
         # Partition 2 を FAT32 フォーマット (mkfs.vfat が無ければ純 Python Microsoft FAT32 仕様生成)

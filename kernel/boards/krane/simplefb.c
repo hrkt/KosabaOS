@@ -46,67 +46,9 @@ static inline uint64_t sfb_cntfrq(void)
     return v != 0ULL ? v : 13000000ULL;
 }
 
-/* 実機 krane 切り分け (案 A、自前判断・SoC 固有レジスタ不使用):
- * coreboot LB_TAG_FRAMEBUFFER.physical_address == 0 の場合、cbmem -c 実測で
- * Depthcharge が占有していた 0x80000000..0x81180000 (17.5 MiB) に 1 MiB 単位の
- * 識別カラー帯を書き込み、表示 DMA が生きているか・先頭オフセットがどこかを実測する。
- * あわせて 6 秒間 USB キーボード入力を監視して ramoops へ記録し、PSCI SYSTEM_RESET で
- * ChromeOS へ自動復帰して /sys/fs/pstore/console-ramoops-0 を回収できるようにする。 */
-static void krane_diag_paint_fb(void)
-{
-    static const uint32_t colors[18] = {
-        0x00FF0000U, /* m=0  0x80000000: 赤 */
-        0x0000FF00U, /* m=1  0x80100000: 緑 */
-        0x000000FFU, /* m=2  0x80200000: 青 */
-        0x00FFFF00U, /* m=3  0x80300000: 黄 */
-        0x0000FFFFU, /* m=4  0x80400000: シアン */
-        0x00FF00FFU, /* m=5  0x80500000: マゼンタ */
-        0x00FFFFFFU, /* m=6  0x80600000: 白 */
-        0x00FF8000U, /* m=7  0x80700000: オレンジ */
-        0x0080FF00U, /* m=8  0x80800000: 黄緑 */
-        0x000080FFU, /* m=9  0x80900000: 水色 */
-        0x008000FFU, /* m=10 0x80A00000: 紫 */
-        0x00FF0080U, /* m=11 0x80B00000: ピンク */
-        0x00800000U, /* m=12 0x80C00000: 暗赤 */
-        0x00008000U, /* m=13 0x80D00000: 暗緑 */
-        0x00000080U, /* m=14 0x80E00000: 暗青 */
-        0x00808000U, /* m=15 0x80F00000: 暗黄 */
-        0x00008080U, /* m=16 0x81000000: 暗シアン */
-        0x00808080U  /* m=17 0x81100000: 灰 */
-    };
-    uint64_t m;
-
-    kputs("krane-diag: mapping 0x80000000..0x81200000 (NC) for FB scanout test\n");
-    vm_map_fb(0x80000000ULL, 0x01200000ULL);
-
-    for (m = 0ULL; m < 18ULL; m++) {
-        uint64_t base = 0x80000000ULL + m * 0x100000ULL;
-        uint64_t len = (m == 17ULL) ? 0x80000ULL : 0x100000ULL;
-        volatile uint32_t *p;
-        uint64_t i, words = len / 4ULL;
-        uint32_t c = colors[m];
-
-        /* DTB や initrd と重なるスライスは安全のためスキップ */
-        if (boot_dtb_pa != 0ULL && boot_dtb_pa >= base && boot_dtb_pa < base + len) {
-            continue;
-        }
-        if (boot_initrd_start != 0ULL && boot_initrd_start < base + len &&
-            boot_initrd_end > base) {
-            continue;
-        }
-        p = (volatile uint32_t *)(uintptr_t)base;
-        /* 各 1 MiB の先頭 4 KiB は黒区切り、残りを識別色で塗る */
-        for (i = 0ULL; i < 1024ULL && i < words; i++) {
-            p[i] = 0x00000000U;
-        }
-        for (; i < words; i++) {
-            p[i] = c;
-        }
-    }
-    __asm__ volatile("dsb sy" ::: "memory");
-    kputs("krane-diag: FB color stripes painted; starting xhci_init...\n");
-}
-
+/* 実機 krane 切り分け (自前判断):
+ * coreboot LB_TAG_FRAMEBUFFER.physical_address == 0 の場合、xHCI キーボード入力を
+ * 4 秒間監視して ramoops へ記録し、PSCI SYSTEM_RESET で ChromeOS へ自動復帰する。 */
 static void krane_diag_poll_and_reset(void)
 {
     uint64_t end_tick;
@@ -114,9 +56,9 @@ static void krane_diag_poll_and_reset(void)
 
     kputs("krane-diag: xhci_init done; xhci_kbd_present=");
     kput_dec((uint64_t)xhci_kbd_present());
-    kputs("\nkrane-diag: polling USB keyboard for 6s before PSCI SYSTEM_RESET...\n");
+    kputs("\nkrane-diag: polling USB keyboard for 4s before PSCI SYSTEM_RESET...\n");
 
-    end_tick = sfb_cntpct() + sfb_cntfrq() * 6ULL;
+    end_tick = sfb_cntpct() + sfb_cntfrq() * 4ULL;
     while (sfb_cntpct() < end_tick) {
         int kc = xhci_kbd_try_getc();
         if (kc >= 0) {
@@ -213,9 +155,6 @@ void display_probe(void)
         boot_fb_w == 0U || boot_fb_h == 0U ||
         boot_fb_stride == 0U) {
         kputs("display: simplefb absent (krane)\n");
-        if (boot_ramoops_console_pa != 0ULL) {
-            krane_diag_paint_fb();
-        }
         xhci_init();
         if (boot_ramoops_console_pa != 0ULL) {
             krane_diag_poll_and_reset();

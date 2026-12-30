@@ -465,7 +465,7 @@ static int xhci_cmd(uint64_t param, uint32_t status, uint32_t ctrl,
 
     xhci_ring_doorbell(0U, 0U);
 
-    deadline = timer_now() + (timer_freq() / 2ULL); /* 500 ms */
+    deadline = timer_now() + (timer_freq() / 5ULL); /* 200 ms */
     while (timer_now() < deadline) {
         struct xhci_trb ev;
         if (!xhci_evt_pop(&ev)) {
@@ -547,7 +547,7 @@ static int xhci_ctrl_xfer(uint32_t slot, uint8_t bmReqType, uint8_t bReq,
 
     xhci_ring_doorbell(slot, 1U); /* EP0 DCI = 1 */
 
-    deadline = timer_now() + (timer_freq() / 2ULL); /* 500 ms */
+    deadline = timer_now() + (timer_freq() / 5ULL); /* 200 ms */
     while (timer_now() < deadline) {
         struct xhci_trb ev;
         if (!xhci_evt_pop(&ev)) {
@@ -727,6 +727,15 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         return;
     }
     dev_class = xhci_ctl_buf[4];
+    kputs("xhci: dev slot=");
+    kput_dec(slot);
+    kputs(" vid:pid=");
+    kput_hex((uint64_t)((uint16_t)xhci_ctl_buf[8] | ((uint16_t)xhci_ctl_buf[9] << 8)));
+    kputc(':');
+    kput_hex((uint64_t)((uint16_t)xhci_ctl_buf[10] | ((uint16_t)xhci_ctl_buf[11] << 8)));
+    kputs(" cls=");
+    kput_dec(dev_class);
+    kputc('\n');
     if (dev_class == 0x09U) {
         is_hub = 1;
     }
@@ -889,6 +898,15 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     }
     nports = xhci_ctl_buf[2];
     ttt = (uint32_t)((xhci_ctl_buf[3] >> 5) & 3U); /* wHubCharacteristics[6:5] */
+    kputs("xhci: hub slot=");
+    kput_dec(hub_slot);
+    kputs(" nports=");
+    kput_dec(nports);
+    kputs(" ep=");
+    kput_dec(hub_ep);
+    kputs(" ttt=");
+    kput_dec(ttt);
+    kputc('\n');
     if (nports == 0U) {
         return;
     }
@@ -1200,13 +1218,18 @@ void xhci_init(void)
         uint32_t psc = mmio_r32(psc_addr);
         uint32_t speed;
 
+        kputs("xhci: port ");
+        kput_dec(port);
+        kputs(" psc=");
+        kput_hex(psc);
+        kputc('\n');
         if ((psc & PORTSC_CCS) == 0U) {
             continue;
         }
         /* USB 2.0 ポート (PED=0) は Port Reset を発行 (PP 保持、PED/RW1C を立てない) */
         if ((psc & PORTSC_PED) == 0U) {
             mmio_w32(psc_addr, (psc & PORTSC_PP) | PORTSC_PR);
-            deadline = timer_now() + (timer_freq() / 4ULL); /* 250 ms */
+            deadline = timer_now() + (timer_freq() / 5ULL); /* 200 ms */
             while (timer_now() < deadline) {
                 psc = mmio_r32(psc_addr);
                 if ((psc & PORTSC_PR) == 0U && (psc & PORTSC_PED) != 0U) {
@@ -1216,6 +1239,11 @@ void xhci_init(void)
             /* PRC / CSC などの変更ビットをクリア (PP 保持、PED=0) */
             mmio_w32(psc_addr, (psc & PORTSC_PP) | (psc & PORTSC_RW1C_MASK));
             psc = mmio_r32(psc_addr);
+            kputs("xhci: port ");
+            kput_dec(port);
+            kputs(" post-reset psc=");
+            kput_hex(psc);
+            kputc('\n');
         }
         if ((psc & PORTSC_PED) == 0U) {
             continue;
