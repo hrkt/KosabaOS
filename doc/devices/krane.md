@@ -167,5 +167,8 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - `boot: EL2 -> EL1`、`dtb: 0x5f800000 (MediaTek krane sku176 board)`、`dtb: memory 0x40000000 size 0x14600000`、`dtb: gic 0x0c000000 / 0x0c100000`、`dtb: psci smc`、`page: pool total 24576, free 24576`、`vm: ARMv8 39-bit paging on (identity map)`、および TF-A BL31 経由の `PSCI SYSTEM_RESET` 完走。
 - **Ubuntu `aarch64-linux-gnu-gcc` 既定 PIE の罠**:
   - `-no-pie` だけでは `static const char *const[]` が `.data.rel.ro` に置かれ `kernel.ld` から漏れる。`build-arm64.sh` へ `-fno-pie`、`kernel.ld` へ `*(.data.rel.ro*)` を追加して解消。
+- **実機 MT8183 xHCI (`0x11200000`) への初アクセス成功（2026-12-30）**:
+  - `xhci: mmio 0x11200000 ports=1 slots=15 csz=32` で、Depthcharge 終了後も MT8183 xHCI はクロック有効・コントローラ初期化 (`halt` / `HCRST` / `RS=1`) まで正常応答することを確認！
+  - 実機では `HCRST` 後に `port 1 psc=0x1c0`（`PORTSC.PP = 0`、Port Power OFF）になるため、`xhci.c` に `PORTSC_PP (1<<9)` の有効化と接続待ち（Intel xHCI 1.2 §4.19.4）を追加。
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
-  - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているのに `mediatek,mt8183-xhci` と `/chosen` が見つからない現象を観測。`62c94cc` で FDT 構造走査の診断ログと実測 `0x11200000` フォールバックを追加して確認中。
+  - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。

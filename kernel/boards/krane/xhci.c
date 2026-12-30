@@ -661,6 +661,7 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     uint32_t pos;
 
     if (xhci_cmd(0ULL, 0U, TRB_CTRL_TYPE(TRB_TYPE_ENABLE_SLOT), &slot) != 0) {
+        kputs("xhci: enable_slot failed\n");
         return;
     }
     if (slot == 0U || slot > XHCI_MAX_SLOTS) {
@@ -700,13 +701,24 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     ep0[4] = 8U; /* Average TRB Length = 8 */
     dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * 4ULL);
 
-    if (xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
-                 TRB_CTRL_TYPE(TRB_TYPE_ADDR_DEV) | TRB_CTRL_SLOT(slot), 0) != 0) {
-        return;
+    {
+        int rc = xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
+                          TRB_CTRL_TYPE(TRB_TYPE_ADDR_DEV) | TRB_CTRL_SLOT(slot), 0);
+        if (rc != 0) {
+            kputs("xhci: addr_dev failed slot=");
+            kput_dec(slot);
+            kputs(" rc=");
+            kput_dec((uint64_t)(rc < 0 ? -rc : rc));
+            kputc('\n');
+            return;
+        }
     }
 
     /* GET_DESCRIPTOR (Device, 先頭 8 バイトで bMaxPacketSize0 を確認) */
     if (xhci_ctrl_xfer(slot, 0x80U, 0x06U, 0x0100U, 0U, 8U, xhci_ctl_buf) != 0) {
+        kputs("xhci: get_dev_desc8 failed slot=");
+        kput_dec(slot);
+        kputc('\n');
         return;
     }
     if (speed == 1U && xhci_ctl_buf[7] != 0U && (uint32_t)xhci_ctl_buf[7] != mps0) {
@@ -956,7 +968,7 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         /* SET_FEATURE(PORT_POWER = 8) */
         (void)xhci_ctrl_xfer(hub_slot, 0x23U, 0x03U, 8U, (uint16_t)p, 0U, 0);
     }
-    delay_ms(50U);
+    delay_ms(200U); /* USB 2.0 §11.23.2.1 bPwrOn2PwrGood + T_ATTDB 待ち */
 
     for (p = 1U; p <= nports; p++) {
         uint16_t pst;
@@ -968,6 +980,11 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
             continue;
         }
         pst = (uint16_t)xhci_ctl_buf[0] | ((uint16_t)xhci_ctl_buf[1] << 8);
+        kputs("xhci: hub p=");
+        kput_dec(p);
+        kputs(" st=");
+        kput_hex(pst);
+        kputc('\n');
         if ((pst & 0x0001U) == 0U) { /* PORT_CONNECTION */
             continue;
         }
@@ -1209,7 +1226,42 @@ void xhci_init(void)
     }
 
     xhci_ready = 1;
-    delay_ms(50U); /* ルートポート給電・接続安定待ち (自前判断) */
+
+    /* ルートポートの Port Power (PORTSC.PP = bit9, xHCI §4.19.4 / §5.4.8) を有効化。
+     * 実機 MT8183 等では HCRST 後に PP=0 (psc=0x1c0) となるため、PP=1 を立てて
+     * 接続デバイス (内蔵ハブ 05e3:0610 等) の給電と CCS 立ち上がりを待つ。 */
+    {
+        int powered = 0;
+        for (port = 1U; port <= xhci_max_ports; port++) {
+            uint64_t psc_addr = xhci_op_base + XHCI_OP_PORTSC_BASE +
+                                (uint64_t)(port - 1U) * 0x10ULL;
+            uint32_t psc = mmio_r32(psc_addr);
+            if ((psc & PORTSC_PP) == 0U) {
+                mmio_w32(psc_addr, PORTSC_PP);
+                powered = 1;
+            }
+        }
+        if (powered) {
+            delay_ms(150U); /* USB 2.0 §7.1.7.3 給電安定 + デバウンス待ち */
+            deadline = timer_now() + (timer_freq() / 2ULL); /* 最大 +500 ms */
+            while (timer_now() < deadline) {
+                int any_ccs = 0;
+                for (port = 1U; port <= xhci_max_ports; port++) {
+                    uint64_t psc_addr = xhci_op_base + XHCI_OP_PORTSC_BASE +
+                                        (uint64_t)(port - 1U) * 0x10ULL;
+                    if ((mmio_r32(psc_addr) & PORTSC_CCS) != 0U) {
+                        any_ccs = 1;
+                    }
+                }
+                if (any_ccs) {
+                    break;
+                }
+                delay_ms(10U);
+            }
+        } else {
+            delay_ms(50U);
+        }
+    }
 
     /* 7. 全ルートポートを走査して接続済みキーボード・ハブを列挙 (§4.3) */
     for (port = 1U; port <= xhci_max_ports; port++) {
