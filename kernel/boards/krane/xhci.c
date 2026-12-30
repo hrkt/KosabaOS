@@ -221,20 +221,20 @@ struct xhci_erst_entry {
 #define XHCI_MAX_SCRATCH     32
 #define KBD_CHAR_RING_SIZE   64
 
-/* ---- 静的 DMA バッファ (すべて 64B 以上整列) ---- */
+/* ---- 静的 DMA バッファ (ページ境界跨ぎ防止のため 4KB 整列、xHCI §6.1–§6.4) ---- */
 
-static uint64_t xhci_dcbaa[XHCI_MAX_SLOTS + 1] __attribute__((aligned(64)));
-static uint64_t xhci_scratch_arr[XHCI_MAX_SCRATCH] __attribute__((aligned(64)));
-static struct xhci_trb xhci_cmd_ring[XHCI_CMD_RING_LEN] __attribute__((aligned(64)));
-static struct xhci_trb xhci_evt_ring[XHCI_EVT_RING_LEN] __attribute__((aligned(64)));
+static uint64_t xhci_dcbaa[XHCI_MAX_SLOTS + 1] __attribute__((aligned(4096)));
+static uint64_t xhci_scratch_arr[XHCI_MAX_SCRATCH] __attribute__((aligned(4096)));
+static struct xhci_trb xhci_cmd_ring[XHCI_CMD_RING_LEN] __attribute__((aligned(4096)));
+static struct xhci_trb xhci_evt_ring[XHCI_EVT_RING_LEN] __attribute__((aligned(4096)));
 static struct xhci_erst_entry xhci_erst[1] __attribute__((aligned(64)));
 
 /* 64B コンテキスト時でも最大 33 エントリ = 2112B → 4KB 境界で確保 */
-static uint8_t xhci_input_ctx[4096] __attribute__((aligned(64)));
-static uint8_t xhci_dev_ctx[XHCI_MAX_SLOTS + 1][2048] __attribute__((aligned(64)));
+static uint8_t xhci_input_ctx[4096] __attribute__((aligned(4096)));
+static uint8_t xhci_dev_ctx[XHCI_MAX_SLOTS + 1][2048] __attribute__((aligned(4096)));
 static struct xhci_trb xhci_ep0_ring[XHCI_MAX_SLOTS + 1][XHCI_EP0_RING_LEN]
-    __attribute__((aligned(64)));
-static uint8_t xhci_ctl_buf[512] __attribute__((aligned(64)));
+    __attribute__((aligned(4096)));
+static uint8_t xhci_ctl_buf[512] __attribute__((aligned(4096)));
 
 struct xhci_kbd_dev {
     int active;
@@ -704,11 +704,20 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     {
         int rc = xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
                           TRB_CTRL_TYPE(TRB_TYPE_ADDR_DEV) | TRB_CTRL_SLOT(slot), 0);
+        if (rc == -4) {
+            /* USB 2.0 §7.1.7.3: Transaction Error 時は 50ms 待って 1 回再試行 */
+            delay_ms(50U);
+            rc = xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
+                          TRB_CTRL_TYPE(TRB_TYPE_ADDR_DEV) | TRB_CTRL_SLOT(slot), 0);
+        }
         if (rc != 0) {
             kputs("xhci: addr_dev failed slot=");
             kput_dec(slot);
             kputs(" rc=");
             kput_dec((uint64_t)(rc < 0 ? -rc : rc));
+            kputs(" psc=");
+            kput_hex(mmio_r32(xhci_op_base + XHCI_OP_PORTSC_BASE +
+                              (uint64_t)(root_port - 1U) * 0x10ULL));
             kputc('\n');
             return;
         }
@@ -1005,6 +1014,7 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         /* CLEAR_FEATURE(C_PORT_RESET = 20, C_PORT_CONNECTION = 16) */
         (void)xhci_ctrl_xfer(hub_slot, 0x23U, 0x01U, 20U, (uint16_t)p, 0U, 0);
         (void)xhci_ctrl_xfer(hub_slot, 0x23U, 0x01U, 16U, (uint16_t)p, 0U, 0);
+        delay_ms(20U); /* USB 2.0 §7.1.7.3 T_RSTRCY (最低 10 ms) */
         if ((pst & 0x0002U) == 0U) {
             continue;
         }
@@ -1290,6 +1300,7 @@ void xhci_init(void)
             }
             /* PRC / CSC などの変更ビットをクリア (PP 保持、PED=0) */
             mmio_w32(psc_addr, (psc & PORTSC_PP) | (psc & PORTSC_RW1C_MASK));
+            delay_ms(50U); /* USB 2.0 §7.1.7.3 T_RSTRCY (最低 10 ms、余裕を見て 50 ms) */
             psc = mmio_r32(psc_addr);
             kputs("xhci: port ");
             kput_dec(port);

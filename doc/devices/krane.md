@@ -167,9 +167,10 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - `boot: EL2 -> EL1`、`dtb: 0x5f800000 (MediaTek krane sku176 board)`、`dtb: memory 0x40000000 size 0x14600000`、`dtb: gic 0x0c000000 / 0x0c100000`、`dtb: psci smc`、`page: pool total 24576, free 24576`、`vm: ARMv8 39-bit paging on (identity map)`、および TF-A BL31 経由の `PSCI SYSTEM_RESET` 完走。
 - **Ubuntu `aarch64-linux-gnu-gcc` 既定 PIE の罠**:
   - `-no-pie` だけでは `static const char *const[]` が `.data.rel.ro` に置かれ `kernel.ld` から漏れる。`build-arm64.sh` へ `-fno-pie`、`kernel.ld` へ `*(.data.rel.ro*)` を追加して解消。
-- **実機 MT8183 xHCI (`0x11200000`) への初アクセス成功（2026-12-30）**:
-  - `xhci: mmio 0x11200000 ports=1 slots=15 csz=32` で、Depthcharge 終了後も MT8183 xHCI はクロック有効・コントローラ初期化 (`halt` / `HCRST` / `RS=1`) まで正常応答することを確認！
-  - 実機では `HCRST` 後に `port 1 psc=0x1c0`（`PORTSC.PP = 0`、Port Power OFF）になるため、`xhci.c` に `PORTSC_PP (1<<9)` の有効化と接続待ち（Intel xHCI 1.2 §4.19.4）を追加。
+- **実機 MT8183 xHCI (`0x11200000`) への初アクセス・ポートリセット・Enable Slot 成功（2026-12-30）**:
+  - `xhci: mmio 0x11200000 ports=1 slots=15 csz=32` でコントローラ初期化 (`halt` / `HCRST` / `RS=1`) が正常応答。
+  - 実機では `HCRST` 後に `port 1 psc=0x1c0`（`PORTSC.PP = 0`、Port Power OFF）になるため `PORTSC_PP (1<<9)` を立てたところ、`port 1 psc=0x202e1`（接続検出）→ リセット後 `psc=0xe03`（High-Speed 480 Mbps 有効化）→ `Enable Slot (slot=1)` まで成功！
+  - 直後の `Address Device` で `CC=4 (USB Transaction Error)` が出たため、USB 2.0 §7.1.7.3 のリセット回復待ち (`T_RSTRCY` >= 10ms → 50ms) と DMA バッファ 4KB 整列・再試行を追加。
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
   - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。
 
