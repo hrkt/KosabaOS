@@ -723,12 +723,30 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         }
     }
 
+    /* USB 2.0 §9.2.6.3: SetAddress() 後のアドレス切替回復待ち (最低 2 ms、MCU 搭載機器向けに 15 ms) */
+    delay_ms(15U);
+
     /* GET_DESCRIPTOR (Device, 先頭 8 バイトで bMaxPacketSize0 を確認) */
-    if (xhci_ctrl_xfer(slot, 0x80U, 0x06U, 0x0100U, 0U, 8U, xhci_ctl_buf) != 0) {
-        kputs("xhci: get_dev_desc8 failed slot=");
-        kput_dec(slot);
-        kputc('\n');
-        return;
+    {
+        int rc = xhci_ctrl_xfer(slot, 0x80U, 0x06U, 0x0100U, 0U, 8U, xhci_ctl_buf);
+        if (rc != 0) {
+            delay_ms(30U);
+            rc = xhci_ctrl_xfer(slot, 0x80U, 0x06U, 0x0100U, 0U, 8U, xhci_ctl_buf);
+        }
+        if (rc != 0) {
+            kputs("xhci: get_dev_desc8 failed slot=");
+            kput_dec(slot);
+            kputs(" rc=");
+            kput_dec((uint64_t)(rc < 0 ? -rc : rc));
+            kputs(" spd=");
+            kput_dec(speed);
+            kputs(" tt=");
+            kput_dec(parent_hub_slot);
+            kputc('.');
+            kput_dec(parent_port);
+            kputc('\n');
+            return;
+        }
     }
     if (speed == 1U && xhci_ctl_buf[7] != 0U && (uint32_t)xhci_ctl_buf[7] != mps0) {
         /* Full-Speed で EP0 MPS != 64 (例: 8/16/32) なら Evaluate Context で反映 */
@@ -879,6 +897,9 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
 
         if (xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
                      TRB_CTRL_TYPE(TRB_TYPE_CONFIG_EP) | TRB_CTRL_SLOT(slot), 0) != 0) {
+            kputs("xhci: kbd config_ep failed slot=");
+            kput_dec(slot);
+            kputc('\n');
             return;
         }
         k->active = 1;
@@ -1015,6 +1036,11 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         (void)xhci_ctrl_xfer(hub_slot, 0x23U, 0x01U, 20U, (uint16_t)p, 0U, 0);
         (void)xhci_ctrl_xfer(hub_slot, 0x23U, 0x01U, 16U, (uint16_t)p, 0U, 0);
         delay_ms(20U); /* USB 2.0 §7.1.7.3 T_RSTRCY (最低 10 ms) */
+        kputs("xhci: hub p=");
+        kput_dec(p);
+        kputs(" post-reset st=");
+        kput_hex(pst);
+        kputc('\n');
         if ((pst & 0x0002U) == 0U) {
             continue;
         }
