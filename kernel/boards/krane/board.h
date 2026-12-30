@@ -32,7 +32,8 @@
 #define BOARD_FEATURE_LCD 0
 #define BOARD_FEATURE_AUDIO 0
 #define BOARD_DRAFT_FAULT_CODES 0
-#define BOARD_FEATURE_VM_HOOK 0
+#define BOARD_FEATURE_VM_HOOK 1
+void board_vm_hook(void);
 
 /* Wasm デモ専用の仮想デバイス群は実機には不在 */
 #define BOARD_FEATURE_HOST_BRIDGE 0

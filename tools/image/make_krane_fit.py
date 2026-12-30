@@ -176,6 +176,22 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
     firmware {{
         ranges;
     }};
+
+    /* 実機 google,krane-sku176 /reserved-memory/ramoops 実測値 */
+    reserved-memory {{
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        ramoops {{
+            compatible = "ramoops";
+            reg = <0x0 0xffedb000 0x0 0x100000>;
+            record-size = <0x40000>;
+            console-size = <0x40000>;
+            ftrace-size = <0x20000>;
+            pmsg-size = <0x20000>;
+        }};
+    }};
 }};
 """
 
@@ -248,6 +264,20 @@ def build_minimal_krane_dtb(enable_uart: bool) -> tuple[str, bytes]:
 
     f.begin_node("firmware")
     f.prop("ranges", b"")
+    f.end_node()
+
+    f.begin_node("reserved-memory")
+    f.prop("#address-cells", prop_u32(2))
+    f.prop("#size-cells", prop_u32(2))
+    f.prop("ranges", b"")
+    f.begin_node("ramoops")
+    f.prop("compatible", prop_str("ramoops"))
+    f.prop("reg", prop_u64(0xFFEDB000, 0x100000))
+    f.prop("record-size", prop_u32(0x40000))
+    f.prop("console-size", prop_u32(0x40000))
+    f.prop("ftrace-size", prop_u32(0x20000))
+    f.prop("pmsg-size", prop_u32(0x20000))
+    f.end_node()
     f.end_node()
 
     f.end_node()

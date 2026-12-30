@@ -19,6 +19,38 @@
 extern uint64_t boot_uart_base;
 extern int boot_has_uart;
 extern int boot_uart_is_pl011;
+extern uint64_t boot_ramoops_console_pa;
+extern uint32_t boot_ramoops_console_size;
+
+/* Linux pstore / ramoops persistent_ram_buffer ABI (公開仕様: Documentation/admin-guide/ramoops.rst)
+ * 先頭 12 バイト: sig ("DBGC" = 0x43474244), start, size、以降にログ本文を追記する。 */
+#define RAMOOPS_SIG 0x43474244U
+static uint32_t ramoops_pos;
+
+static void ramoops_putc(char c)
+{
+    volatile uint32_t *hdr;
+    volatile uint8_t *buf;
+    uint32_t cap;
+
+    if (boot_ramoops_console_pa == 0ULL || boot_ramoops_console_size <= 16U) {
+        return;
+    }
+    cap = boot_ramoops_console_size - 16U;
+    if (ramoops_pos >= cap) {
+        return;
+    }
+    hdr = (volatile uint32_t *)(uintptr_t)boot_ramoops_console_pa;
+    buf = (volatile uint8_t *)(uintptr_t)(boot_ramoops_console_pa + 12ULL);
+    if (hdr[0] != RAMOOPS_SIG) {
+        hdr[0] = RAMOOPS_SIG;
+        ramoops_pos = 0U;
+    }
+    buf[ramoops_pos++] = (uint8_t)c;
+    hdr[1] = ramoops_pos;
+    hdr[2] = ramoops_pos;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
 
 #define MTK_UART_RBR_THR  0x00ULL
 #define MTK_UART_LSR      0x14ULL
@@ -45,6 +77,7 @@ void uart_init(void)
 void uart_putc(char c)
 {
     uint32_t spin;
+    ramoops_putc(c);
     if (!boot_has_uart) {
         return;
     }
