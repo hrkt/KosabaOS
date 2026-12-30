@@ -8,6 +8,7 @@
 #include "board.h"
 #include "fdt.h"
 #include "klog.h"
+#include "version.h"
 #include "vm.h"
 
 uint64_t boot_dtb_pa;
@@ -297,7 +298,7 @@ void board_early_init(void)
             hdr[1] = 0U;
             hdr[2] = 0U;
             __asm__ volatile("dsb sy" ::: "memory");
-            kputs("=== KosabaOS krane ramoops boot log ===\n");
+            kputs("=== KosabaOS krane ramoops boot log (" KERNEL_VERSION_STRING ") ===\n");
             kputs("ramoops: console=");
             kput_hex(cpa);
             kputs(" size=");

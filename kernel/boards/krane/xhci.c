@@ -820,6 +820,17 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
                 if (icls == 0x09U) {
                     is_hub = 1;
                 }
+                if (slot >= 2U) {
+                    kputs("xhci: if=");
+                    kput_dec((uint64_t)cur_if);
+                    kputs(" cls=");
+                    kput_dec(icls);
+                    kputc('/');
+                    kput_dec(isub);
+                    kputc('/');
+                    kput_dec(ipro);
+                    kputc('\n');
+                }
             } else if (dtype == 0x05U && dlen >= 7U && (cur_is_kbd || is_hub)) {
                 /* Endpoint Descriptor: Interrupt IN (bmAttributes & 3 == 3, addr & 0x80) */
                 uint8_t ep_addr = xhci_ctl_buf[pos + 2U];
@@ -865,10 +876,11 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         if (xhci_ctrl_xfer(slot, 0x00U, 0x09U, (uint16_t)cfg_val, 0U, 0U, 0) != 0) {
             return;
         }
-        /* HID SET_PROTOCOL(Boot = 0) & SET_IDLE(0) (HID 1.11 §7.2.4–§7.2.5) */
+        /* HID SET_PROTOCOL(Boot = 0) (HID 1.11 §7.2.5)
+         * ※ SET_IDLE(0) は実機 Google Inc. Hammer で CC=6 (STALL) となり
+         *    EP0 が Halted になるため送らない (HID 1.11 §7.2.4: 任意コマンド)。 */
         {
             int sp_rc = xhci_ctrl_xfer(slot, 0x21U, 0x0BU, 0U, (uint16_t)kbd_if, 0U, 0);
-            int si_rc = xhci_ctrl_xfer(slot, 0x21U, 0x0AU, 0U, (uint16_t)kbd_if, 0U, 0);
             kputs("xhci: hid if=");
             kput_dec((uint64_t)kbd_if);
             kputs(" mps=");
@@ -877,8 +889,6 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
             kput_dec(kbd_ival);
             kputs(" sp=");
             kput_dec((uint64_t)(sp_rc < 0 ? -sp_rc : sp_rc));
-            kputs(" si=");
-            kput_dec((uint64_t)(si_rc < 0 ? -si_rc : si_rc));
             kputc('\n');
         }
 
@@ -1434,7 +1444,7 @@ void xhci_diag_dump(void)
         kputc('\n');
 
         /* HID GET_REPORT (Input Report, Report ID=0, HID 1.11 §7.2.1) */
-        grc = xhci_ctrl_xfer(k->slot_id, 0xA1U, 0x01U, 0x0100U, 0U, 8U, xhci_ctl_buf);
+        grc = xhci_ctrl_xfer(k->slot_id, 0xA1U, 0x01U, 0x0100U, 0U, (uint16_t)k->mps, xhci_ctl_buf);
         kputs("xhci-diag: get_report rc=");
         kput_dec((uint64_t)(grc < 0 ? -grc : grc));
         if (grc == 0) {
@@ -1448,6 +1458,8 @@ void xhci_diag_dump(void)
                            ((uint64_t)xhci_ctl_buf[7] << 56);
             kputs(" raw=");
             kput_hex(r64);
+            kputs(" b8=");
+            kput_hex(xhci_ctl_buf[8]);
         }
         kputc('\n');
     }

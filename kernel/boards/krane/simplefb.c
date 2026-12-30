@@ -58,9 +58,9 @@ static void krane_diag_poll_and_reset(void)
 
     kputs("krane-diag: xhci_init done; xhci_kbd_present=");
     kput_dec((uint64_t)xhci_kbd_present());
-    kputs("\nkrane-diag: polling USB keyboard for 6s before PSCI SYSTEM_RESET...\n");
+    kputs("\nkrane-diag: polling USB keyboard for 8s before PSCI SYSTEM_RESET...\n");
 
-    end_tick = sfb_cntpct() + sfb_cntfrq() * 6ULL;
+    end_tick = sfb_cntpct() + sfb_cntfrq() * 8ULL;
     while (sfb_cntpct() < end_tick) {
         int kc = xhci_kbd_try_getc();
         if (kc >= 0) {
@@ -73,10 +73,9 @@ static void krane_diag_poll_and_reset(void)
             }
             kputc('\n');
             key_count++;
-            break; /* 1 キー受信したら即 PSCI リセットして ramoops へ確定させる */
-        }
-        if (xhci_diag_evt_seen()) {
-            break; /* 生 HID イベントを受信した時点で即リセットしてログ回収 */
+            if (key_count >= 3) {
+                break;
+            }
         }
     }
 
