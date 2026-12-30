@@ -512,6 +512,54 @@ void board_early_init(void)
                 kputs(matched_compat);
                 kputs(")\n");
             }
+        } else if (boot_ramoops_console_pa != 0ULL) {
+            /* 実機 google,krane-sku176 の /sys/firmware/fdt・cbmem -c 実測値 (0x11200000)。
+             * Depthcharge 再生成 DTB での走査失敗原因もログへ出す。 */
+            const uint8_t *fb = (const uint8_t *)fdt;
+            uint32_t off_s = ((uint32_t)fb[8] << 24) | ((uint32_t)fb[9] << 16) |
+                             ((uint32_t)fb[10] << 8) | (uint32_t)fb[11];
+            uint32_t sz_s = ((uint32_t)fb[36] << 24) | ((uint32_t)fb[37] << 16) |
+                            ((uint32_t)fb[38] << 8) | (uint32_t)fb[39];
+            uint32_t pos = 0U, bad_tok = 0U;
+            while (pos + 4U <= sz_s) {
+                uint32_t tok = ((uint32_t)fb[off_s + pos] << 24) |
+                               ((uint32_t)fb[off_s + pos + 1U] << 16) |
+                               ((uint32_t)fb[off_s + pos + 2U] << 8) |
+                               (uint32_t)fb[off_s + pos + 3U];
+                if (tok == 1U) {
+                    uint32_t p2 = pos + 4U;
+                    while (p2 < sz_s && fb[off_s + p2] != 0U) {
+                        p2++;
+                    }
+                    pos = (p2 + 4U) & ~3U;
+                } else if (tok == 2U || tok == 4U) {
+                    pos += 4U;
+                } else if (tok == 3U) {
+                    uint32_t pl = ((uint32_t)fb[off_s + pos + 4U] << 24) |
+                                  ((uint32_t)fb[off_s + pos + 5U] << 16) |
+                                  ((uint32_t)fb[off_s + pos + 6U] << 8) |
+                                  (uint32_t)fb[off_s + pos + 7U];
+                    pos += 12U + ((pl + 3U) & ~3U);
+                } else if (tok == 9U) {
+                    bad_tok = 9U;
+                    break;
+                } else {
+                    bad_tok = tok;
+                    break;
+                }
+            }
+            kputs("dtb: xhci not found (node=");
+            kput_dec((uint64_t)(node < 0 ? 999999 : node));
+            kputs(" off_s=");
+            kput_hex(off_s);
+            kputs(" sz_s=");
+            kput_hex(sz_s);
+            kputs(" stop=");
+            kput_hex(pos);
+            kputs(" tok=");
+            kput_hex(bad_tok);
+            kputs("), fallback 0x11200000\n");
+            boot_xhci_base = 0x11200000ULL;
         }
     }
 
