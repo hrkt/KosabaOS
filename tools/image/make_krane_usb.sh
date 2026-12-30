@@ -125,22 +125,104 @@ fi
 
 if [ -n "$MAKE_USB_IMG" ] && [ -f "$OUT_DIR/krane.kpart" ]; then
     if command -v cgpt >/dev/null 2>&1; then
-        echo "krane-usb: 5. create GPT ChromeOS USB image (krane-usb.img)"
+        echo "krane-usb: 5. create 2-partition GPT ChromeOS USB image (krane-usb.img)"
         KPART_BYTES=$(wc -c < "$OUT_DIR/krane.kpart")
-        # 512 バイトセクタ切り上げ + 最低 32 MiB (65536 セクタ) 確保
+        # Partition 1 (ChromeOS kernel): 512B セクタ切り上げ + 最低 32 MiB (65536 セクタ)
         KPART_SECS=$(( (KPART_BYTES + 511) / 512 ))
         if [ "$KPART_SECS" -lt 65536 ]; then
             KPART_SECS=65536
         fi
-        # 先頭 GPT (8192) + カーネルパーティション + 末尾予備 (4096)
-        TOTAL_MB=$(( ((8192 + KPART_SECS + 4096) * 512 + 1048575) / 1048576 ))
+        # 2048 セクタ (1 MiB) 境界へ揃える
+        P1_START=8192
+        P2_START=$(( ((P1_START + KPART_SECS + 2047) / 2048) * 2048 ))
+        # Partition 2 (ファイル受け渡し用 FAT32): 64 MiB (131072 セクタ、Microsoft FAT32 仕様 >= 65525 クラスタ)
+        P2_SECS=131072
+        # 末尾 GPT バックアップ用の予備 4096 セクタを確保
+        TOTAL_MB=$(( ((P2_START + P2_SECS + 4096) * 512 + 1048575) / 1048576 ))
         USB_IMG="$OUT_DIR/krane-usb.img"
+        XFER_IMG="$OUT_DIR/xfer-fat32.img"
+
         dd if=/dev/zero of="$USB_IMG" bs=1M count="$TOTAL_MB" status=none
         cgpt create "$USB_IMG"
-        cgpt add -i 1 -t kernel -b 8192 -s "$KPART_SECS" -l KosabaOS -S 1 -T 5 -P 10 "$USB_IMG"
-        dd if="$OUT_DIR/krane.kpart" of="$USB_IMG" bs=512 seek=8192 conv=notrunc status=none
+        cgpt add -i 1 -t kernel -b "$P1_START" -s "$KPART_SECS" -l KosabaOS -S 1 -T 5 -P 10 "$USB_IMG"
+        cgpt add -i 2 -t data -b "$P2_START" -s "$P2_SECS" -l KOSABA_XFER "$USB_IMG"
+        dd if="$OUT_DIR/krane.kpart" of="$USB_IMG" bs=512 seek="$P1_START" conv=notrunc status=none
+
+        # Partition 2 を FAT32 フォーマット (mkfs.vfat が無ければ純 Python Microsoft FAT32 仕様生成)
+        MKFS_VFAT=""
+        for cand in mkfs.vfat /usr/sbin/mkfs.vfat /sbin/mkfs.vfat; do
+            if command -v "$cand" >/dev/null 2>&1; then
+                MKFS_VFAT="$cand"
+                break
+            fi
+        done
+        if [ -n "$MKFS_VFAT" ]; then
+            dd if=/dev/zero of="$XFER_IMG" bs=512 count="$P2_SECS" status=none
+            "$MKFS_VFAT" -F 32 -n KOSABA_XFER "$XFER_IMG" >/dev/null
+        else
+            python3 - "$XFER_IMG" "$P2_START" "$P2_SECS" <<'PYEOF'
+import struct, sys
+
+# Microsoft FAT32 File System Specification (fatgen103) に基づく 64 MiB FAT32 生成
+out_path = sys.argv[1]
+hidd_sec = int(sys.argv[2])
+tot_sec = int(sys.argv[3])
+bps = 512
+spc = 1
+rsvd = 32
+nfats = 2
+fatsz = 1
+while fatsz * (bps // 4) < (tot_sec - rsvd - nfats * fatsz) // spc + 2:
+    fatsz += 1
+nclus = (tot_sec - rsvd - nfats * fatsz) // spc
+
+bpb = bytearray(bps)
+bpb[0:3] = b"\xEB\x58\x90"
+bpb[3:11] = b"MSWIN4.1"
+struct.pack_into("<HBHBHHBHHHII", bpb, 11,
+                 bps, spc, rsvd, nfats, 0, 0, 0xF8, 0, 63, 255, hidd_sec, tot_sec)
+struct.pack_into("<IHHIHH", bpb, 36, fatsz, 0, 0, 2, 1, 6)
+bpb[64] = 0x80
+bpb[66] = 0x29
+struct.pack_into("<I", bpb, 67, 0x4B4F5341)
+bpb[71:82] = b"KOSABA_XFER"
+bpb[82:90] = b"FAT32   "
+bpb[510:512] = b"\x55\xAA"
+
+fsi = bytearray(bps)
+struct.pack_into("<I", fsi, 0, 0x41615252)
+struct.pack_into("<I", fsi, 484, 0x61417272)
+struct.pack_into("<II", fsi, 488, nclus - 1, 3)
+struct.pack_into("<I", fsi, 508, 0xAA550000)
+
+fat_head = struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
+vol_ent = bytearray(32)
+vol_ent[0:11] = b"KOSABA_XFER"
+vol_ent[11] = 0x08
+
+with open(out_path, "wb") as f:
+    f.truncate(tot_sec * bps)
+    f.seek(0)
+    f.write(bpb)
+    f.seek(1 * bps)
+    f.write(fsi)
+    f.seek(6 * bps)
+    f.write(bpb)
+    f.seek(7 * bps)
+    f.write(fsi)
+    for fi in range(nfats):
+        f.seek((rsvd + fi * fatsz) * bps)
+        f.write(fat_head)
+    f.seek((rsvd + nfats * fatsz) * bps)
+    f.write(vol_ent)
+PYEOF
+        fi
+        dd if="$XFER_IMG" of="$USB_IMG" bs=512 seek="$P2_START" conv=notrunc status=none
+        rm -f "$XFER_IMG"
         ls -lh "$USB_IMG"
+        echo "  構成: P1=KosabaOS (ChromeOS kernel) + P2=KOSABA_XFER (64 MiB FAT32、Windows/ChromeOS 両方からマウント可)"
         echo "  USB メモリへの書き込み例: sudo dd if=$USB_IMG of=/dev/sdX bs=4M status=progress conv=fsync"
+        echo "  2回目以降の更新は P2 へ krane.kpart を置いて Chromebook 側で: sudo dd if=/media/removable/KOSABA_XFER/krane.kpart of=/dev/sda1 bs=4M conv=fsync"
     else
         echo "krane-usb: cgpt が見つからないため krane-usb.img の生成をスキップしました" >&2
     fi
