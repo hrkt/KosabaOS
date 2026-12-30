@@ -1288,7 +1288,8 @@ void xhci_init(void)
              (uint64_t)(uintptr_t)xhci_evt_ring | ERDP_EHB);
     mmio_w64(xhci_rt_base + XHCI_IR0_OFF + XHCI_IR_ERSTBA,
              (uint64_t)(uintptr_t)xhci_erst);
-    mmio_w32(xhci_rt_base + XHCI_IR0_OFF + XHCI_IR_IMAN, 0U);
+    mmio_w32(xhci_rt_base + XHCI_IR0_OFF + XHCI_IR_IMAN, 1U); /* IP=1 (RW1C) クリア, IE=0 */
+    mmio_w32(xhci_op_base + XHCI_OP_USBSTS, (1U << 3));       /* USBSTS.EINT (RW1C) クリア */
 
     /* 6. コントローラ起動 (USBCMD.RS = 1 → USBSTS.HCH = 0) */
     mmio_w32(xhci_op_base + XHCI_OP_USBCMD, USBCMD_RS);

@@ -100,6 +100,18 @@ static inline void gic_write_eoir1(uint32_t intid)
     __asm__ volatile("msr S3_0_C12_C12_1, %0; isb" : : "r"((uint64_t)intid));
 }
 
+static uint64_t gicr_cpu_base;
+
+static void gic_wait_rwp(uint64_t ctlr_addr, uint32_t rwp_mask)
+{
+    uint32_t spin;
+    for (spin = 0; spin < 1000000U; spin++) {
+        if ((*(volatile uint32_t *)(uintptr_t)ctlr_addr & rwp_mask) == 0U) {
+            return;
+        }
+    }
+}
+
 static void gicv3_init(void)
 {
     uint64_t gicd = boot_gicd_base != 0ULL ? boot_gicd_base : BOARD_GICD_BASE;
@@ -108,23 +120,51 @@ static void gicv3_init(void)
     uint64_t sgi = gicr + 0x10000ULL;
     uint64_t sre;
 
+    gicr_cpu_base = gicr;
+
     /* CPU 側システムレジスタインターフェースを有効化 (ICC_SRE_EL1.SRE = 1) */
     __asm__ volatile("mrs %0, S3_0_C12_C12_5" : "=r"(sre));
     sre |= 1ULL;
     __asm__ volatile("msr S3_0_C12_C12_5, %0; isb" : : "r"(sre));
 
+    /* Distributor: 一旦 Group 1 NS 配信を止め、全 SPI (INTID 32..1019) の
+     * Enable / Pending / Active をクリアしてから再有効化する (ARM GICv3 §12.9)。
+     * ファームウェア (Depthcharge 等) が残したレベルトリガ SPI による無限割り込み嵐を防ぐ */
+    *(volatile uint32_t *)(uintptr_t)(gicd + 0x0000ULL) = (1U << 4); /* ARE_NS, EnableGrp1NS=0 */
+    gic_wait_rwp(gicd + 0x0000ULL, (1U << 31));
+    {
+        uint32_t typer = *(volatile uint32_t *)(uintptr_t)(gicd + 0x0004ULL);
+        uint32_t max_it = ((typer & 0x1FU) + 1U) * 32U;
+        uint32_t n;
+        if (max_it > 1020U) {
+            max_it = 1020U;
+        }
+        for (n = 1U; n * 32U < max_it; n++) {
+            *(volatile uint32_t *)(uintptr_t)(gicd + 0x0180ULL + (uint64_t)n * 4ULL) = 0xFFFFFFFFU;
+            *(volatile uint32_t *)(uintptr_t)(gicd + 0x0280ULL + (uint64_t)n * 4ULL) = 0xFFFFFFFFU;
+            *(volatile uint32_t *)(uintptr_t)(gicd + 0x0380ULL + (uint64_t)n * 4ULL) = 0xFFFFFFFFU;
+        }
+    }
+    gic_wait_rwp(gicd + 0x0000ULL, (1U << 31));
+
     /* Distributor: ARE_NS (bit4) | EnableGrp1NS (bit1) */
     *(volatile uint32_t *)(uintptr_t)(gicd + 0x0000ULL) = (1U << 4) | (1U << 1);
+    gic_wait_rwp(gicd + 0x0000ULL, (1U << 31));
 
     /* Redistributor を起床させる (ProcessorSleep = 0 → ChildrenAsleep == 0 待ち) */
     *(volatile uint32_t *)(uintptr_t)(gicr + 0x0014ULL) &= ~(1U << 1);
-    while (*(volatile uint32_t *)(uintptr_t)(gicr + 0x0014ULL) & (1U << 2)) {
-    }
+    gic_wait_rwp(gicr + 0x0014ULL, (1U << 2));
 
-    /* Non-secure Physical Timer PPI (INTID 30) を Group 1 NS・優先度 0x80 で有効化 */
+    /* 全 SGI/PPI (INTID 0..31) の Enable / Pending / Active をクリアしてから
+     * Non-secure Physical Timer PPI (INTID 30) のみ有効化 */
+    *(volatile uint32_t *)(uintptr_t)(sgi + 0x0180ULL) = 0xFFFFFFFFU;
+    *(volatile uint32_t *)(uintptr_t)(sgi + 0x0280ULL) = 0xFFFFFFFFU;
+    *(volatile uint32_t *)(uintptr_t)(sgi + 0x0380ULL) = 0xFFFFFFFFU;
+    gic_wait_rwp(gicr + 0x0000ULL, (1U << 3));
     *(volatile uint32_t *)(uintptr_t)(sgi + 0x0080ULL) |= (1U << BOARD_TIMER_IRQ);
     ((volatile uint8_t *)(uintptr_t)(sgi + 0x0400ULL))[BOARD_TIMER_IRQ] = 0x80;
     *(volatile uint32_t *)(uintptr_t)(sgi + 0x0100ULL) = (1U << BOARD_TIMER_IRQ);
+    gic_wait_rwp(gicr + 0x0000ULL, (1U << 3));
 
     /* CPU インタフェース: 優先度マスク 0xFF、Group 1 割り込み有効 */
     __asm__ volatile("msr S3_0_C4_C6_0, %0" : : "r"(0xFFULL)); /* ICC_PMR_EL1 */
@@ -452,6 +492,13 @@ void trap_irq_handler(struct arch_trap_frame *frame, int from_user)
         return;
     }
 
+    if (intid >= 32U && intid < 1020U) {
+        uint64_t gicd = boot_gicd_base != 0ULL ? boot_gicd_base : BOARD_GICD_BASE;
+        *(volatile uint32_t *)(uintptr_t)(gicd + 0x0180ULL + (uint64_t)(intid / 32U) * 4ULL) =
+            (1U << (intid & 31U));
+    } else if (intid >= 16U && intid < 32U && gicr_cpu_base != 0ULL) {
+        *(volatile uint32_t *)(uintptr_t)(gicr_cpu_base + 0x10180ULL) = (1U << intid);
+    }
     gic_write_eoir1(intid);
     kputs("trap: unexpected irq ");
     kput_dec(intid);
