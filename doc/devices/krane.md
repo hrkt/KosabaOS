@@ -131,3 +131,41 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 | initrd (`/chosen`) | Depthcharge FIT `ramdisk-1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
 | USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は 1 段 HS ハブ（TT / Hub Interrupt IN EP 設定含む）＋複合 HID Boot Keyboard 対応 | 実測済み・QEMU (`qemu-xhci` 直結＋ハブ配下) 検証済み（実機起動確認待ち） |
 | eMMC / Wi-Fi / PMIC RTC / 音声 | 実測構成: eMMC `mtk-msdc 0x11230000`・Wi-Fi `ath10k` (`0x11240000` SDIO)・PMIC/RTC `mt6358`・CrOS EC `11012000.spi`。いずれも未対応（今後の課題） | 未着手 |
+
+---
+
+## 4. 実機ブリングアップ実測ログ・ハマりどころ（時系列メモ）
+
+実機 `google,krane-sku176`（CT-X636F）での立ち上げ中に判明した挙動・罠・解決策の記録。クリーンルーム開発の方針に従い、すべて実機の `cbmem`・`/proc/iomem`・`/sys/firmware/fdt`・`/sys/fs/pstore/console-ramoops-0` の実測のみに基づく。
+
+### USB 起動ディスク作成・Windows/ChromeOS 受け渡しの罠
+
+- **Rufus は ChromeOS 専用 GPT を弾く**: `krane-usb.img` には PC/UEFI ブート領域が無いため、Rufus は「非対応のイメージです」と拒否する。Windows GUI なら **balenaEtcher** / **Win32 Disk Imager** / **Raspberry Pi Imager**（カスタムイメージ）を使うか、ChromeOS 開発シェルで直接 `dd` する。
+- **小容量 GPT イメージを大容量 USB へ `dd` すると Windows が `RAW` 扱いする**: バックアップ GPT が USB 実容量の末尾とズレるため。Chromebook 側で 1 回だけ `cgpt repair /dev/sda && cgpt boot -p /dev/sda` を実行すると Windows でも GPT パーティションが見えるようになる。
+- **`cgpt add -t data` は Linux 用 GUID (`0FC63DAF-...`) になる**: Windows はドライブ文字を割り当てない。Windows と ChromeOS の両方でマウントする受け渡しパーティションには Microsoft Basic Data GUID (`EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`) を使う（`make_krane_usb.sh` へ反映済み）。
+- **VT2 黒画面では USB 自動マウントが走らない**: ChromeOS の GUI ログイン前は `/media/removable/` に現れないため、`mkdir -p /tmp/u && mount /dev/sda3 /tmp/u` のように手動マウントする。
+- **着脱式キーボード (`Hammer`) からの EC リセットは効かない**: `Hammer` は USB HID 接続のため、キーボード上段の更新キー `↻`＋電源ボタン等はハードリセットとして効かない。本体側面の物理ボタン（音量上＋電源、または電源 10 秒長押し）を使う。
+
+### `cbmem` 実測で判明した Depthcharge / coreboot の実態
+
+- **`/dev/mem` は `read` 不可 (`Bad address`) だが `cbmem -r <ID>` で生ダンプ可能**: `cbmem -l` の `COREBOOT` ID (`43425442`) に対し `cbmem -r 43425442 | head -c 896 | od -tx4 -Ax` で `0xffed9000` の全内容を確認できた。
+- **`LB_TAG_FRAMEBUFFER` (`0x12`) の `physical_address` は `0`！**:
+  - 実測ダンプ（オフセット `0x130`）: `tag=0x12, size=0x28, pa=0x0000000000000000, 1200x1920, stride=4800, bpp=32, rpos=16, gpos=8, bpos=0, orientation=2`。
+  - `krane` の coreboot/Depthcharge は OS へ引き継ぐ標準 SimpleFB の物理アドレスを渡さない。
+- **Depthcharge のメモリ配置と退出手順 (`cbmem -c` / `cbmem -2`)**:
+  - `ramstage`: `BOE TV101WUM-NL6 (1200x1920@60Hz)` 初期化、`[SSUSB] u3phy_ports_enable u2p:1, u3p:0`、`phy power-on done.`。
+  - Depthcharge 本体: `0x80000000..0x811809c0`（18.3 MiB、BL31 が `SPSR=0x8` の EL2 で起動）。
+  - 退出直前: `vboot_draw_screen: screen=0x0`（黒画面描画）→ `Shutting down all USB controllers.` → `Relocating kernel-1 to 0x42000000` → `jumping to kernel`。
+  - `0x80000000..0x81180000` 全域へ 1 MiB 単位の NC 識別カラー帯を書き込んでも LCD は反応せず、Depthcharge 退出時に表示／バックライトが消灯しているか、別領域を使用していることが分かった。
+
+### 実機 MT8183 での KosabaOS 初起動達成（2026-12-30）
+
+- **シリアル無し・画面無しでの永続ログ回収 (`ramoops:console` + PSCI)**:
+  - `/proc/iomem` 実測: `ffedb000-fff1afff dmesg(0/1)`、`fff1b000-fff5afff dmesg(1/1)`、**`fff5b000-fff9afff ramoops:console`**、`fff9b000-fffbafff ftrace`、`fffbb000-fffdafff pmsg`。
+  - `0xfff5b000` へ `DBGC` (`0x43474244`) ヘッダ付きで `uart_putc()` 全文を書き出し（`board_vm_hook()` で MMU 有効化前に NC マップ）、ARM PSCI v1.0 `SYSTEM_RESET` (`0x84000009` via `smc #0`) でウォーム再起動することで、ChromeOS 側の `/sys/fs/pstore/console-ramoops-0` と `cbmem -2` から完全な実機ログを回収できた（※ 電源 10 秒長押しのコールドブートでは DRAM が消えるため残らない）。
+- **実機 Cortex-A53 上で確認できた起動パス**:
+  - `boot: EL2 -> EL1`、`dtb: 0x5f800000 (MediaTek krane sku176 board)`、`dtb: memory 0x40000000 size 0x14600000`、`dtb: gic 0x0c000000 / 0x0c100000`、`dtb: psci smc`、`page: pool total 24576, free 24576`、`vm: ARMv8 39-bit paging on (identity map)`、および TF-A BL31 経由の `PSCI SYSTEM_RESET` 完走。
+- **Ubuntu `aarch64-linux-gnu-gcc` 既定 PIE の罠**:
+  - `-no-pie` だけでは `static const char *const[]` が `.data.rel.ro` に置かれ `kernel.ld` から漏れる。`build-arm64.sh` へ `-fno-pie`、`kernel.ld` へ `*(.data.rel.ro*)` を追加して解消。
+- **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
+  - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているのに `mediatek,mt8183-xhci` と `/chosen` が見つからない現象を観測。`62c94cc` で FDT 構造走査の診断ログと実測 `0x11200000` フォールバックを追加して確認中。
