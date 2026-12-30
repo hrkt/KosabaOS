@@ -39,6 +39,7 @@
 extern uint64_t boot_xhci_base;
 extern uint64_t boot_pci_ecam_base;
 extern uint64_t boot_pci_mmio_base;
+extern uint64_t boot_ramoops_console_pa;
 
 /* ---- ARMv8-A タイマ & DMA キャッシュ保守 (§C6.2.67) ---- */
 
@@ -1386,6 +1387,12 @@ int xhci_kbd_present(void)
 }
 
 static int xhci_evt_log_budget = 12;
+static int xhci_diag_got_evt;
+
+int xhci_diag_evt_seen(void)
+{
+    return xhci_diag_got_evt;
+}
 
 static void xhci_poll_events(void)
 {
@@ -1401,10 +1408,12 @@ static void xhci_poll_events(void)
             uint32_t slot = (ev.ctrl >> 24) & 0xFFU;
             uint32_t ep = (ev.ctrl >> 16) & 0x1FU;
             uint32_t cc = (ev.status >> 24) & 0xFFU;
+            uint32_t rem = ev.status & 0x00FFFFFFU;
             int i;
             for (i = 0; i < XHCI_MAX_KBDS; i++) {
                 struct xhci_kbd_dev *k = &xhci_kbds[i];
                 if (k->active && k->slot_id == slot && k->dci == ep) {
+                    xhci_diag_got_evt = 1;
                     if (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PKT) {
                         dma_inv(k->report, 64U);
                         if (xhci_evt_log_budget > 0) {
@@ -1419,8 +1428,12 @@ static void xhci_poll_events(void)
                             xhci_evt_log_budget--;
                             kputs("xhci: kbd evt cc=");
                             kput_dec(cc);
+                            kputs(" rem=");
+                            kput_dec(rem);
                             kputs(" raw=");
                             kput_hex(r64);
+                            kputs(" b8=");
+                            kput_hex(k->report[8]);
                             kputc('\n');
                         }
                         hid_process_report(k);
@@ -1428,9 +1441,13 @@ static void xhci_poll_events(void)
                         xhci_evt_log_budget--;
                         kputs("xhci: kbd evt err cc=");
                         kput_dec(cc);
+                        kputs(" rem=");
+                        kput_dec(rem);
                         kputc('\n');
                     }
-                    kbd_queue_trb(k);
+                    if (boot_ramoops_console_pa == 0ULL) {
+                        kbd_queue_trb(k);
+                    }
                     break;
                 }
             }

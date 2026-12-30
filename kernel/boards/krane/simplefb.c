@@ -31,6 +31,7 @@ extern uint64_t boot_initrd_start;
 extern uint64_t boot_initrd_end;
 extern uint64_t boot_ramoops_console_pa;
 extern void krane_psci_reset(void);
+extern int xhci_diag_evt_seen(void);
 
 static inline uint64_t sfb_cntpct(void)
 {
@@ -71,6 +72,10 @@ static void krane_diag_poll_and_reset(void)
             }
             kputc('\n');
             key_count++;
+            break; /* 1 キー受信したら即 PSCI リセットして ramoops へ確定させる */
+        }
+        if (xhci_diag_evt_seen()) {
+            break; /* 生 HID イベントを受信した時点で即リセットしてログ回収 */
         }
     }
 
