@@ -129,7 +129,7 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 | フレームバッファ | DTB に `simple-framebuffer` ノードは無く、`/firmware/coreboot` (`reg = 0xFFED9000`) の **coreboot Table (`LBIO`, `LB_TAG_FORWARD=0x11`, `LB_TAG_FRAMEBUFFER=0x12`)** で引き渡し。`boot.c` は `simple-framebuffer` と coreboot Table の両対応（`vm_map_fb` NC マップ） | 実測済み・実装済み（実機起動確認待ち） |
 | LCD パネル向き | `/soc/dsi@14014000/panel@0` (`compatible = "boe,tv101wum-nl6"`, **`rotation = 270`**)。縦長パネルを横向きに使うため `simplefb.c` で 0/90/180/270° 回転描画に対応（1200×1920 縦パネル時は 1920×1200 横画面として 5 倍拡大中央配置） | 実測済み・実装済み（実機起動確認待ち） |
 | initrd (`/chosen`) | Depthcharge FIT `ramdisk-1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
-| USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は 1 段 HS ハブ（TT / Hub Interrupt IN EP 設定含む）＋複合 HID Boot Keyboard 対応 | 実測済み・QEMU (`qemu-xhci` 直結＋ハブ配下) 検証済み（実機起動確認待ち） |
+| USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID, EP 2)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は 1 段 HS ハブ（TT / Hub Interrupt IN EP 設定含む）＋複合 HID Boot Keyboard 対応 | **実機認識成功 (`slot 2, ep 2, port 1.1`, `xhci_kbd_present=1`)**・実機キー入力確認中 |
 | eMMC / Wi-Fi / PMIC RTC / 音声 | 実測構成: eMMC `mtk-msdc 0x11230000`・Wi-Fi `ath10k` (`0x11240000` SDIO)・PMIC/RTC `mt6358`・CrOS EC `11012000.spi`。いずれも未対応（今後の課題） | 未着手 |
 
 ---
@@ -167,11 +167,11 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - `boot: EL2 -> EL1`、`dtb: 0x5f800000 (MediaTek krane sku176 board)`、`dtb: memory 0x40000000 size 0x14600000`、`dtb: gic 0x0c000000 / 0x0c100000`、`dtb: psci smc`、`page: pool total 24576, free 24576`、`vm: ARMv8 39-bit paging on (identity map)`、および TF-A BL31 経由の `PSCI SYSTEM_RESET` 完走。
 - **Ubuntu `aarch64-linux-gnu-gcc` 既定 PIE の罠**:
   - `-no-pie` だけでは `static const char *const[]` が `.data.rel.ro` に置かれ `kernel.ld` から漏れる。`build-arm64.sh` へ `-fno-pie`、`kernel.ld` へ `*(.data.rel.ro*)` を追加して解消。
-- **実機 MT8183 xHCI (`0x11200000`) → 内蔵ハブ (`05e3:0610`) 列挙・配下デバイス Address Device まで成功（2026-12-30）**:
+- **実機 MT8183 xHCI (`0x11200000`) → 内蔵ハブ (`05e3:0610`) → 着脱式キーボード (`Google Inc. Hammer`, `18d1:503c`) 認識成功（2026-12-30）**:
   - `xhci: mmio 0x11200000 ports=1 slots=15 csz=32` でコントローラ初期化 (`halt` / `HCRST` / `RS=1`) が正常応答。
   - `HCRST` 後に `PORTSC.PP = 0` (`psc=0x1c0`) になるため `PORTSC_PP (1<<9)` を立てたところ、`psc=0x202e1` → リセット後 `psc=0xe03`（High-Speed 480 Mbps）→ `Enable Slot (slot=1)` まで成功。
-  - リセット直後の `Address Device` で `CC=4 (USB Transaction Error)` が出たため USB 2.0 §7.1.7.3 `T_RSTRCY` 待ち (50ms) と DMA 4KB 整列を入れたところ、**内蔵 Genesys Logic USB 2.0 ハブ (`05e3:0610`, `cls=9`, `nports=4`, `ep=1`, `ttt=3`) の列挙・ハブ構成・配下ポート 1 (`Hammer`) の `Address Device (slot=2)` まで一発通過！**
-  - 配下 `slot=2` の `GET_DESCRIPTOR(8B)` で失敗したため、USB 2.0 §9.2.6.3 の `SetAddress()` 後回復待ち (`15ms`) と失敗時 `rc`・`spd`・`tt` 詳細ログを追加。
+  - リセット直後の `Address Device` で `CC=4 (USB Transaction Error)` が出たため USB 2.0 §7.1.7.3 `T_RSTRCY` 待ち (50ms) と DMA 4KB 整列を入れたところ、内蔵 Genesys Logic USB 2.0 ハブ (`05e3:0610`, `cls=9`, `nports=4`, `ep=1`, `ttt=3`) の列挙・構成・配下ポート 1 の `Address Device (slot=2)` を通過。
+  - さらに USB 2.0 §9.2.6.3 の `SetAddress()` 後回復待ち (`15ms`) を追加したところ、**複合 USB HID キーボード `Google Inc. Hammer` (`18d1:503c`, Full-Speed `st=0x0103`) を完全認識し、`xhci: usb hid keyboard ready (slot 2, ep 2, port 1.1)` (`xhci_kbd_present=1`) に到達！**（仕様書＋QEMU＋実機実測のみの完全クリーンルーム実装で実機 xHCI＋HS ハブ TT＋複合 HID キーボードまで開通）
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
   - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。
 
