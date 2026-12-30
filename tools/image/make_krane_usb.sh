@@ -111,6 +111,10 @@ if [ -n "$VBUTIL" ] && [ -n "$KEYBLOCK" ]; then
         --config "$OUT_DIR/kcmdline" \
         --arch arm
     ls -lh "$OUT_DIR/krane.kpart"
+    if [ -f "$SCRIPT_DIR/krane-update.sh" ]; then
+        cp "$SCRIPT_DIR/krane-update.sh" "$OUT_DIR/update.sh"
+        chmod +x "$OUT_DIR/update.sh"
+    fi
 else
     echo "krane-usb: 4. vbutil_kernel / devkeys 未導入のため krane.itb までで終了"
     echo "  Linux / ChromeOS 開発シェルで署名する手順:"

@@ -76,6 +76,15 @@ sh tools/image/make_krane_usb.sh --dtb /path/to/krane-device.dtb
 sh krane-chromeos-flash.sh /tmp/krane-files /dev/sda
 ```
 
+2 パーティション USB 作成済みの 2 回目以降の更新には、`build/krane/update.sh`（元ファイル: [`tools/image/krane-update.sh`](../../tools/image/krane-update.sh)）を `krane.kpart` と一緒に USB の FAT32 領域へ入れておくと、Chromebook 側で 1 行で更新できる：
+```sh
+# 初回（自動で /mnt/stateful_partition/kflash.sh にも保存される）
+mkdir -p /tmp/u && mount /dev/sda3 /tmp/u && sh /tmp/u/update.sh
+
+# 2 回目以降（mount/dd/umount/reboot まで全自動）
+sh /mnt/stateful_partition/kflash.sh -r
+```
+
 手動で打つ場合:
 
 ```sh
