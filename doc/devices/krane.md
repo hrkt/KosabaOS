@@ -172,3 +172,40 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - 実機では `HCRST` 後に `port 1 psc=0x1c0`（`PORTSC.PP = 0`、Port Power OFF）になるため、`xhci.c` に `PORTSC_PP (1<<9)` の有効化と接続待ち（Intel xHCI 1.2 §4.19.4）を追加。
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
   - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。
+
+---
+
+## 5. クリーンルーム開発における参照仕様・実測情報一覧
+
+`kernel/boards/krane/` および `tools/image/make_krane_*` の設計・実装は [`doc/clean-room.md`](../clean-room.md) に従い、以下の**公開仕様**・**実機実測値**・**ブラックボックス検証**のみを根拠としている（Linux / BSD / U-Boot / coreboot / Depthcharge 等の既存ドライバソースは参照しない）。
+
+### 5.1 参照した公開仕様書
+
+| 対象領域 | 公開仕様・ドキュメント | 主な適用箇所 |
+|---|---|---|
+| CPU / MMU / キャッシュ / タイマ | ARMv8-A Architecture Reference Manual (ARM DDI 0487) | `start.S`（EL2→EL1 降格）、`vm.c`（VMSAv8-64 39-bit ページング）、`xhci.c`（`DC CVAC`/`DC CIVAC`・`DSB SY`）、Generic Timer (`CNTPCT_EL0`) |
+| 割り込みコントローラ | ARM GICv3/v4 Architecture Specification (ARM IHI 0069) | `trap.c`（GICD / GICR / ICC システムレジスタ初期化・PPI 30） |
+| 電源・SMP・リセット | ARM Power State Coordination Interface (PSCI) v1.0 (ARM DEN 0022D) | `smp.c`（`CPU_ON` `0xC4000003`）、`boot.c`（`SYSTEM_RESET` `0x84000009`） |
+| 起動プロトコル | Linux ARM64 Boot Protocol（公開文書 `booting.rst`） | `start.S`（64B ARM64 Image ヘッダ `ARM\x64`・`x0 = DTB`） |
+| デバイスツリー / FIT | Devicetree Specification v0.4 / U-Boot FIT 公開仕様 | `fdt.c`・`boot.c`・`make_krane_fit.py`（FDT 構造・`simple-framebuffer`・`panel-common` `rotation`・FIT 構造） |
+| ファームウェア引き継ぎ表 | coreboot Table 公開仕様（`LBIO` / `LB_TAG_FORWARD=0x11` / `LB_TAG_FRAMEBUFFER=0x12`） | `boot.c`（`parse_coreboot_fb`） |
+| 永続ログ領域 | Linux pstore / ramoops 公開 ABI（`ramoops.rst`、`DBGC` ヘッダ） | `boot.c`・`uart.c`（`ramoops:console` 書き出し） |
+| USB ホストコントローラ | Intel eXtensible Host Controller Interface (xHCI) Specification Rev 1.2 | `xhci.c`（§4.2 初期化、§4.5–4.6 リング・コマンド、§4.19.4 / §5.4.8 `PORTSC.PP`・ポートリセット、§5.3–5.5 レジスタ、§6.1–6.4 コンテキスト・TRB） |
+| USB バス・ハブ | Universal Serial Bus Specification Rev 2.0 | `xhci.c`（§7.1.7 給電安定待ち、§9.3–9.6 標準記述子・リクエスト、§11.23–11.24 1 段ハブ制御） |
+| USB HID キーボード | USB Device Class Definition for HID v1.11 / HID Usage Tables v1.12 | `xhci.c`（§7.2 `SET_PROTOCOL`/`SET_IDLE`、Appendix B.1 8B Boot Keyboard レポート、§10 Page `0x07` キー配列） |
+| PCIe 設定空間（QEMU 検証用） | PCI Local Bus Specification Rev 3.0 / PCIe Base Specification §7.2.2 (ECAM) | `xhci.c`（QEMU `qemu-xhci` 検証パス） |
+| シリアル（参考・QEMU 用） | NS16550A データシート / ARM PrimeCell PL011 TRM (ARM DDI 0183G) | `uart.c` |
+| ファイルシステム（USB 受け渡し） | Microsoft FAT32 File System Specification (`fatgen103`) | `make_krane_usb.sh`（P2 `KOSABA_XFER` 64 MiB FAT32 生成） |
+
+### 5.2 実機から採取した実測情報（`google,krane-sku176` / CT-X636F）
+
+- `/sys/firmware/fdt`（DTB バイナリ実測：メモリ範囲・GICv3・PSCI・`xhci@11200000`・`boe,tv101wum-nl6` `rotation=270`・`/firmware/coreboot`・`/reserved-memory/ramoops`）
+- `lsusb`・`dmesg`（内蔵 Genesys Logic USB 2.0 ハブ `05e3:0610`・着脱式キーボード `Google Inc. Hammer` `18d1:503c`）
+- `cbmem -l`・`cbmem -c`・`cbmem -2`・`cbmem -r 43425442`（CBMEM 配置、`LB_TAG_FRAMEBUFFER.pa = 0`、Depthcharge FIT ロード挙動）
+- `/proc/iomem`・`/sys/fs/pstore/console-ramoops-0`（`ramoops:console` 実アドレス `0xfff5b000` および KosabaOS 実機ブートログ）
+
+### 5.3 ブラックボックス検証相手
+
+- QEMU `qemu-system-aarch64`（`-machine virt,gic-version=3`、`-device qemu-xhci`、`-device usb-hub`、`-device usb-kbd`）
+- `fsck.vfat`（`make_krane_usb.sh` 生成 FAT32 の整合性検証）
+- `vbutil_kernel` / `cgpt`（ChromeOS 署名・GPT 生成ツール）
