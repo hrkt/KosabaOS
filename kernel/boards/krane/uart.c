@@ -74,10 +74,37 @@ void uart_init(void)
     /* coreboot / Depthcharge による既定初期化を引き継ぐ (未有効時は触らない) */
 }
 
+void uart_replay_ramoops_to_cdc(void)
+{
+    volatile uint32_t *hdr;
+    volatile uint8_t *buf;
+    uint32_t i, n;
+
+    if (!xhci_cdc_present() || boot_ramoops_console_pa == 0ULL) {
+        return;
+    }
+    hdr = (volatile uint32_t *)(uintptr_t)boot_ramoops_console_pa;
+    buf = (volatile uint8_t *)(uintptr_t)(boot_ramoops_console_pa + 12ULL);
+    if (hdr[0] != RAMOOPS_SIG) {
+        return;
+    }
+    n = ramoops_pos;
+    if (n > boot_ramoops_console_size - 16U) {
+        n = boot_ramoops_console_size - 16U;
+    }
+    for (i = 0U; i < n; i++) {
+        xhci_cdc_putc((char)buf[i]);
+    }
+    xhci_cdc_flush();
+}
+
 void uart_putc(char c)
 {
     uint32_t spin;
     ramoops_putc(c);
+    if (xhci_cdc_present()) {
+        xhci_cdc_putc(c);
+    }
     if (!boot_has_uart) {
         return;
     }
@@ -100,7 +127,11 @@ void uart_putc(char c)
 
 int uart_try_getc(void)
 {
-    int kc = xhci_kbd_try_getc();
+    int kc = xhci_cdc_try_getc();
+    if (kc >= 0) {
+        return kc;
+    }
+    kc = xhci_kbd_try_getc();
     if (kc >= 0) {
         return kc;
     }
@@ -126,7 +157,7 @@ char uart_getc(void)
         if (c >= 0) {
             return (char)c;
         }
-        if (!boot_has_uart && !xhci_kbd_present()) {
+        if (!boot_has_uart && !xhci_kbd_present() && !xhci_cdc_present()) {
             __asm__ volatile("wfi");
         }
     }

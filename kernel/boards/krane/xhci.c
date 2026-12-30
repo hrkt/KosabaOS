@@ -1,4 +1,4 @@
-/* kernel/boards/krane/xhci.c -- クリーンルーム Intel xHCI 1.2 + USB HID キーボードドライバ
+/* kernel/boards/krane/xhci.c -- クリーンルーム Intel xHCI 1.2 + USB HID キーボード / CDC-ACM ドライバ
  *
  * 参照仕様 (doc/clean-room.md 準拠):
  *   - Intel eXtensible Host Controller Interface (xHCI) Specification Rev 1.2:
@@ -7,24 +7,27 @@
  *       §5.3 Capability Registers (CAPLENGTH, HCSPARAMS1/2, HCCPARAMS1, DBOFF, RTSOFF)
  *       §5.4 Operational Registers (USBCMD, USBSTS, CRCR, DCBAAP, CONFIG, PORTSC)
  *       §5.5 Runtime Registers (Interrupter 0: IMAN, ERSTSZ, ERSTBA, ERDP)
- *       §6.1–§6.4 DCBAA, Slot/Endpoint/Input Context, TRB Formats
+ *       §6.1–§6.4 DCBAA, Slot/Endpoint/Input Context, TRB Formats (Multi-tier Route/TT)
  *   - Universal Serial Bus Specification Rev 2.0:
  *       §9.3–§9.6 Standard Device Requests / Descriptors
- *       §11.24 Hub Class Requests & Port Status (1 段ハブ配下のキーボード対応)
+ *       §11.24 Hub Class Requests & Port Status (最大 2 段ハブ配下に対応)
  *   - USB Device Class Definition for HID v1.11:
- *       §7.2.4 SET_IDLE / §7.2.5 SET_PROTOCOL (Boot Protocol = 0)
+ *       §7.2.1 GET_REPORT / §7.2.5 SET_PROTOCOL (Boot Protocol = 0)
  *       Appendix B.1 Boot Interface Keyboard 8-byte Report
  *   - USB HID Usage Tables v1.12 (§10 Keyboard/Keypad Page 0x07)
+ *   - USB Class Definitions for Communication Devices (CDC) Rev 1.2 / PSTN 1.2:
+ *       §4.2–§4.3 CDC Comm (0x02/0x02) & Data (0x0A) Bulk IN/OUT
+ *       §6.3.10 SET_LINE_CODING (0x20) / §6.3.12 SET_CONTROL_LINE_STATE (0x22)
  *   - PCI Local Bus Specification Rev 3.0 / PCI Express Base Specification §7.2.2 (ECAM)
  *   - ARMv8-A Architecture Reference Manual (§C6.2.67 DC CVAC / DC CIVAC, DSB SY)
  *
  * 設計上の自前判断:
  *   - ポーリング専用 (IMAN.IE = 0): uart_try_getc() 経由で Event Ring の
- *     Cycle ビットを確認し、キー入力を取りこぼさず取り出す。
- *   - 対象デバイス上限: 最大 2 台の HID Boot Keyboard + 1 段 USB 2.0 ハブ
- *     (Chromebook 着脱式複合キーボードおよび USB-C ハブ経由の外付けキーボードに対応)。
+ *     Cycle ビットを確認し、キー入力・CDC-ACM 受信を取りこぼさず取り出す。
+ *   - 対象デバイス上限: 最大 2 台の HID Boot Keyboard + 1 台の USB CDC-ACM +
+ *     最大 2 段の USB 2.0 ハブ (内蔵ハブ＋外付け USB-C ハブ経由の ESP32-C3/Pico 対応)。
  *   - 全待機ループに Generic Timer (CNTPCT_EL0) ベースの有限タイムアウトを設け、
- *     xHCI / キーボード不在でも起動が止まらないようにする。
+ *     xHCI / 周辺機器不在でも起動が止まらないようにする。
  */
 
 #include <stdint.h>
@@ -220,8 +223,11 @@ struct xhci_erst_entry {
 #define XHCI_EP0_RING_LEN    32
 #define XHCI_INT_RING_LEN    32
 #define XHCI_MAX_KBDS        2
+#define XHCI_MAX_HUBS        4
 #define XHCI_MAX_SCRATCH     32
 #define KBD_CHAR_RING_SIZE   64
+#define CDC_RX_RING_SIZE     256
+#define XHCI_BULK_RING_LEN   32
 
 /* ---- 静的 DMA バッファ (ページ境界跨ぎ防止のため 4KB 整列、xHCI §6.1–§6.4) ---- */
 
@@ -254,7 +260,44 @@ struct xhci_kbd_dev {
 };
 
 static struct xhci_kbd_dev xhci_kbds[XHCI_MAX_KBDS] __attribute__((aligned(4096)));
-static struct xhci_trb xhci_hub_ring[16] __attribute__((aligned(4096)));
+static struct xhci_trb xhci_hub_rings[XHCI_MAX_HUBS][16] __attribute__((aligned(4096)));
+static uint32_t xhci_hub_count;
+
+/* USB-IF CDC-ACM (仮想シリアル: Bulk IN / Bulk OUT) デバイス状態 */
+struct xhci_cdc_dev {
+    int active;
+    uint32_t slot_id;
+    uint32_t dci_in;
+    uint32_t dci_out;
+    uint32_t mps_in;
+    uint32_t mps_out;
+    uint32_t in_req_len;
+    uint32_t tx_idx;
+    uint32_t tx_cycle;
+    uint32_t rx_idx;
+    uint32_t rx_cycle;
+    struct xhci_trb tx_ring[XHCI_BULK_RING_LEN] __attribute__((aligned(64)));
+    struct xhci_trb rx_ring[XHCI_BULK_RING_LEN] __attribute__((aligned(64)));
+    uint8_t tx_buf[64] __attribute__((aligned(64)));
+    uint8_t rx_buf[64] __attribute__((aligned(64)));
+};
+
+static struct xhci_cdc_dev xhci_cdc __attribute__((aligned(4096)));
+static uint8_t cdc_rx_chars[CDC_RX_RING_SIZE];
+static uint32_t cdc_rx_head;
+static uint32_t cdc_rx_tail;
+static uint32_t cdc_tx_len;
+static int cdc_tx_busy;
+
+static void cdc_rx_push(uint8_t b)
+{
+    uint32_t next = (cdc_rx_head + 1U) % CDC_RX_RING_SIZE;
+    if (next == cdc_rx_tail) {
+        return;
+    }
+    cdc_rx_chars[cdc_rx_head] = b;
+    cdc_rx_head = next;
+}
 
 /* コントローラ状態 */
 static int xhci_ready;
@@ -648,15 +691,53 @@ static uint32_t ep0_default_mps(uint32_t speed)
     return 64U;      /* Full / High Speed */
 }
 
+static void cdc_queue_in_trb(void)
+{
+    struct xhci_cdc_dev *c = &xhci_cdc;
+    uint32_t idx = c->rx_idx;
+    struct xhci_trb *t = &c->rx_ring[idx];
+    uint32_t len = c->mps_in;
+
+    if (!c->active) {
+        return;
+    }
+    if (len == 0U || len > 64U) {
+        len = 64U;
+    }
+    c->in_req_len = len;
+    dma_inv(c->rx_buf, 64U);
+    t->param = (uint64_t)(uintptr_t)c->rx_buf;
+    t->status = len;
+    t->ctrl = TRB_CTRL_TYPE(TRB_TYPE_NORMAL) | TRB_CTRL_ISP | TRB_CTRL_IOC | c->rx_cycle;
+    dma_clean(t, sizeof(*t));
+
+    idx++;
+    if (idx >= XHCI_BULK_RING_LEN - 1U) {
+        struct xhci_trb *link = &c->rx_ring[XHCI_BULK_RING_LEN - 1U];
+        link->param = (uint64_t)(uintptr_t)c->rx_ring;
+        link->status = 0U;
+        link->ctrl = TRB_CTRL_TYPE(TRB_TYPE_LINK) | TRB_CTRL_TC | c->rx_cycle;
+        dma_clean(link, sizeof(*link));
+        idx = 0U;
+        c->rx_cycle ^= 1U;
+    }
+    c->rx_idx = idx;
+    xhci_ring_doorbell(c->slot_id, c->dci_in);
+}
+
 static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
-                          uint32_t hub_speed, uint8_t cfg_val,
-                          uint8_t hub_ep, uint16_t hub_mps, uint8_t hub_ival);
+                          uint32_t hub_speed, uint32_t hub_route,
+                          uint32_t hub_tier, uint32_t hub_tt_slot,
+                          uint32_t hub_tt_port, int hub_depth,
+                          uint8_t cfg_val, uint8_t hub_ep,
+                          uint16_t hub_mps, uint8_t hub_ival);
 
 /* 1 台の USB デバイスを Enable Slot → Address → Descriptor 解析し、
- * HID Boot Keyboard または 1 段 USB Hub として初期化する */
+ * HID Boot Keyboard / USB CDC-ACM Serial / 多段 USB Hub として初期化する */
 static void enumerate_device(uint32_t root_port, uint32_t speed,
-                             uint32_t route, uint32_t parent_hub_slot,
-                             uint32_t parent_port, int allow_hub)
+                             uint32_t route, uint32_t tier,
+                             uint32_t parent_hub_slot,
+                             uint32_t parent_port, int hub_depth)
 {
     uint32_t slot = 0U;
     uint32_t *icc, *sc, *ep0;
@@ -668,6 +749,11 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
     uint8_t kbd_ep = 0U;
     uint16_t kbd_mps = 8U;
     uint8_t kbd_ival = 10U;
+    int cdc_comm_if = -1;
+    uint8_t cdc_in_ep = 0U;
+    uint16_t cdc_in_mps = 64U;
+    uint8_t cdc_out_ep = 0U;
+    uint16_t cdc_out_mps = 64U;
     int is_hub = 0;
     uint8_t hub_ep = 0U;
     uint16_t hub_mps = 1U;
@@ -806,10 +892,11 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         return;
     }
 
-    /* 全インタフェースを走査 (複合デバイスの HID Boot Keyboard にも対応) */
+    /* 全インタフェースを走査 (複合デバイスの HID Boot Keyboard / CDC-ACM / Hub に対応) */
     {
         int cur_if = -1;
         int cur_is_kbd = 0;
+        int cur_is_cdc_data = 0;
         pos = 0U;
         while (pos + 2U <= cfg_total) {
             uint8_t dlen = xhci_ctl_buf[pos];
@@ -823,6 +910,10 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
                 uint8_t ipro = xhci_ctl_buf[pos + 7U];
                 cur_if = (int)xhci_ctl_buf[pos + 2U];
                 cur_is_kbd = (icls == 0x03U && isub == 0x01U && ipro == 0x01U);
+                cur_is_cdc_data = (icls == 0x0AU);
+                if (icls == 0x02U && isub == 0x02U && cdc_comm_if < 0) {
+                    cdc_comm_if = cur_if; /* USB CDC-ACM Comm Interface */
+                }
                 if (icls == 0x09U) {
                     is_hub = 1;
                 }
@@ -837,28 +928,34 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
                     kput_dec(ipro);
                     kputc('\n');
                 }
-            } else if (dtype == 0x05U && dlen >= 7U && (cur_is_kbd || is_hub)) {
-                /* Endpoint Descriptor: Interrupt IN (bmAttributes & 3 == 3, addr & 0x80) */
+            } else if (dtype == 0x05U && dlen >= 7U) {
                 uint8_t ep_addr = xhci_ctl_buf[pos + 2U];
                 uint8_t ep_attr = xhci_ctl_buf[pos + 3U];
-                if ((ep_addr & 0x80U) != 0U && (ep_attr & 0x03U) == 0x03U) {
+                uint16_t ep_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
+                                  ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
+                /* Interrupt IN (bmAttributes & 3 == 3, addr & 0x80) */
+                if ((cur_is_kbd || is_hub) &&
+                    (ep_addr & 0x80U) != 0U && (ep_attr & 0x03U) == 0x03U) {
                     if (cur_is_kbd && kbd_if < 0) {
                         kbd_if = cur_if;
                         kbd_ep = ep_addr & 0x0FU;
-                        kbd_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
-                                  ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
-                        if (kbd_mps < 8U) {
-                            kbd_mps = 8U;
-                        }
+                        kbd_mps = (ep_mps < 8U) ? 8U : ep_mps;
                         kbd_ival = xhci_ctl_buf[pos + 6U];
                     } else if (is_hub && hub_ep == 0U) {
                         hub_ep = ep_addr & 0x0FU;
-                        hub_mps = (uint16_t)xhci_ctl_buf[pos + 4U] |
-                                  ((uint16_t)xhci_ctl_buf[pos + 5U] << 8);
-                        if (hub_mps == 0U) {
-                            hub_mps = 1U;
-                        }
+                        hub_mps = (ep_mps == 0U) ? 1U : ep_mps;
                         hub_ival = xhci_ctl_buf[pos + 6U];
+                    }
+                }
+                /* Bulk IN / OUT for CDC Data Interface (bmAttributes & 3 == 2) */
+                if (cur_is_cdc_data && (ep_attr & 0x03U) == 0x02U) {
+                    uint8_t ep_num = ep_addr & 0x0FU;
+                    if ((ep_addr & 0x80U) != 0U && cdc_in_ep == 0U) {
+                        cdc_in_ep = ep_num;
+                        cdc_in_mps = (ep_mps == 0U) ? 64U : ep_mps;
+                    } else if ((ep_addr & 0x80U) == 0U && cdc_out_ep == 0U) {
+                        cdc_out_ep = ep_num;
+                        cdc_out_mps = (ep_mps == 0U) ? 64U : ep_mps;
                     }
                 }
             }
@@ -913,6 +1010,7 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         icc = ictx_at(0U);
         sc = ictx_at(1U);
         memcpy(sc, dctx_at(slot, 0U), xhci_ctx_size);
+        sc[3] = 0U; /* xHCI §6.2.2.2: Input Slot Context DW3 は 0 */
         /* Context Entries を max(既存, dci) へ更新 */
         {
             uint32_t ce = (sc[0] >> 27) & 0x1FU;
@@ -957,15 +1055,105 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
         return;
     }
 
-    if (is_hub && allow_hub && cfg_val != 0U) {
-        enumerate_hub(slot, root_port, speed, cfg_val, hub_ep, hub_mps, hub_ival);
+    /* USB-IF CDC-ACM 仮想シリアル (USB CDC 1.2 / PSTN 1.2 / xHCI §4.6.6 Bulk IN+OUT) */
+    if (!xhci_cdc.active && cdc_comm_if >= 0 &&
+        cdc_in_ep >= 1U && cdc_in_ep <= 15U &&
+        cdc_out_ep >= 1U && cdc_out_ep <= 15U) {
+        struct xhci_cdc_dev *c = &xhci_cdc;
+        uint32_t dci_out = (uint32_t)cdc_out_ep * 2U;
+        uint32_t dci_in = (uint32_t)cdc_in_ep * 2U + 1U;
+        uint32_t max_dci = (dci_in > dci_out) ? dci_in : dci_out;
+        uint32_t *epc_out, *epc_in;
+        uint64_t tx_trdp, rx_trdp;
+        uint32_t ce;
+
+        if (xhci_ctrl_xfer(slot, 0x00U, 0x09U, (uint16_t)cfg_val, 0U, 0U, 0) != 0) {
+            return;
+        }
+        /* SET_LINE_CODING (115200 bps, 8N1: CDC PSTN 1.2 §6.3.10) */
+        xhci_ctl_buf[0] = 0x00U;
+        xhci_ctl_buf[1] = 0xC2U;
+        xhci_ctl_buf[2] = 0x01U;
+        xhci_ctl_buf[3] = 0x00U;
+        xhci_ctl_buf[4] = 0x00U; /* 1 stop bit */
+        xhci_ctl_buf[5] = 0x00U; /* no parity */
+        xhci_ctl_buf[6] = 0x08U; /* 8 data bits */
+        (void)xhci_ctrl_xfer(slot, 0x21U, 0x20U, 0U, (uint16_t)cdc_comm_if, 7U, xhci_ctl_buf);
+        /* SET_CONTROL_LINE_STATE (DTR=1 | RTS=1: CDC PSTN 1.2 §6.3.12) */
+        (void)xhci_ctrl_xfer(slot, 0x21U, 0x22U, 0x0003U, (uint16_t)cdc_comm_if, 0U, 0);
+
+        memset(c, 0, sizeof(*c));
+        c->slot_id = slot;
+        c->dci_in = dci_in;
+        c->dci_out = dci_out;
+        c->mps_in = cdc_in_mps;
+        c->mps_out = cdc_out_mps;
+        c->tx_cycle = 1U;
+        c->rx_cycle = 1U;
+        dma_clean(c->tx_ring, sizeof(c->tx_ring));
+        dma_clean(c->rx_ring, sizeof(c->rx_ring));
+
+        dma_inv(xhci_dev_ctx[slot], sizeof(xhci_dev_ctx[slot]));
+        memset(xhci_input_ctx, 0, sizeof(xhci_input_ctx));
+        icc = ictx_at(0U);
+        sc = ictx_at(1U);
+        memcpy(sc, dctx_at(slot, 0U), xhci_ctx_size);
+        sc[3] = 0U;
+        ce = (sc[0] >> 27) & 0x1FU;
+        if (max_dci > ce) {
+            sc[0] = (sc[0] & ~(0x1FU << 27)) | (max_dci << 27);
+        }
+        icc[1] = (1U << 0) | (1U << dci_out) | (1U << dci_in);
+
+        epc_out = ictx_at(1U + dci_out);
+        tx_trdp = (uint64_t)(uintptr_t)c->tx_ring | 1ULL;
+        epc_out[0] = 0U;
+        epc_out[1] = (3U << 1) | (2U << 3) | ((uint32_t)cdc_out_mps << 16); /* CErr=3, Bulk OUT */
+        epc_out[2] = (uint32_t)(tx_trdp & 0xFFFFFFFFULL);
+        epc_out[3] = (uint32_t)(tx_trdp >> 32);
+        epc_out[4] = 64U;
+
+        epc_in = ictx_at(1U + dci_in);
+        rx_trdp = (uint64_t)(uintptr_t)c->rx_ring | 1ULL;
+        epc_in[0] = 0U;
+        epc_in[1] = (3U << 1) | (6U << 3) | ((uint32_t)cdc_in_mps << 16); /* CErr=3, Bulk IN */
+        epc_in[2] = (uint32_t)(rx_trdp & 0xFFFFFFFFULL);
+        epc_in[3] = (uint32_t)(rx_trdp >> 32);
+        epc_in[4] = 64U;
+
+        dma_clean(xhci_input_ctx, (uint64_t)xhci_ctx_size * (max_dci + 2U));
+        if (xhci_cmd((uint64_t)(uintptr_t)xhci_input_ctx, 0U,
+                     TRB_CTRL_TYPE(TRB_TYPE_CONFIG_EP) | TRB_CTRL_SLOT(slot), 0) != 0) {
+            kputs("xhci: cdc config_ep failed slot=");
+            kput_dec(slot);
+            kputc('\n');
+            return;
+        }
+        kputs("xhci: usb cdc-acm serial ready (slot ");
+        kput_dec(slot);
+        kputs(", in ep ");
+        kput_dec(cdc_in_ep);
+        kputs(", out ep ");
+        kput_dec(cdc_out_ep);
+        kputs(")\n");
+        c->active = 1;
+        return;
+    }
+
+    if (is_hub && hub_depth > 0 && cfg_val != 0U) {
+        enumerate_hub(slot, root_port, speed, route, tier,
+                      parent_hub_slot, parent_port, hub_depth - 1,
+                      cfg_val, hub_ep, hub_mps, hub_ival);
     }
 }
 
-/* 1 段 USB 2.0 ハブの配下ポートを走査してキーボードを検出 (USB 2.0 §11.24 / xHCI §6.2.2) */
+/* 多段 USB 2.0 ハブの配下ポートを走査してキーボード / CDC-ACM を検出 (USB 2.0 §11.24 / xHCI §6.2.2) */
 static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
-                          uint32_t hub_speed, uint8_t cfg_val,
-                          uint8_t hub_ep, uint16_t hub_mps, uint8_t hub_ival)
+                          uint32_t hub_speed, uint32_t hub_route,
+                          uint32_t hub_tier, uint32_t hub_tt_slot,
+                          uint32_t hub_tt_port, int hub_depth,
+                          uint8_t cfg_val, uint8_t hub_ep,
+                          uint16_t hub_mps, uint8_t hub_ival)
 {
     uint32_t nports, p, ttt;
     uint32_t *icc, *sc;
@@ -981,6 +1169,8 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     ttt = (uint32_t)((xhci_ctl_buf[3] >> 5) & 3U); /* wHubCharacteristics[6:5] */
     kputs("xhci: hub slot=");
     kput_dec(hub_slot);
+    kputs(" tier=");
+    kput_dec(hub_tier);
     kputs(" nports=");
     kput_dec(nports);
     kputs(" ep=");
@@ -1002,21 +1192,23 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     icc = ictx_at(0U);
     sc = ictx_at(1U);
     memcpy(sc, dctx_at(hub_slot, 0U), xhci_ctx_size);
+    sc[3] = 0U;
     sc[0] |= (1U << 26); /* Hub = 1 */
     sc[1] = (sc[1] & 0x00FFFFFFU) | (nports << 24);
     if (hub_speed == 3U) {
         sc[2] = (sc[2] & ~(3U << 16)) | (ttt << 16); /* High-Speed Hub TT Think Time */
     }
     icc[1] = (1U << 0);
-    if (hub_ep >= 1U && hub_ep <= 15U) {
+    if (hub_ep >= 1U && hub_ep <= 15U && xhci_hub_count < XHCI_MAX_HUBS) {
+        struct xhci_trb *hring = xhci_hub_rings[xhci_hub_count++];
         uint32_t hub_dci = (uint32_t)hub_ep * 2U + 1U;
         uint32_t *epc = ictx_at(1U + hub_dci);
         uint32_t ce = (sc[0] >> 27) & 0x1FU;
         uint32_t ival = xhci_calc_interval(hub_speed, hub_ival);
         uint64_t trdp;
-        memset(xhci_hub_ring, 0, sizeof(xhci_hub_ring));
-        dma_clean(xhci_hub_ring, sizeof(xhci_hub_ring));
-        trdp = (uint64_t)(uintptr_t)xhci_hub_ring | 1ULL;
+        memset(hring, 0, sizeof(xhci_hub_rings[0]));
+        dma_clean(hring, sizeof(xhci_hub_rings[0]));
+        trdp = (uint64_t)(uintptr_t)hring | 1ULL;
         if (hub_dci > ce) {
             sc[0] = (sc[0] & ~(0x1FU << 27)) | (hub_dci << 27);
         }
@@ -1050,6 +1242,8 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         uint16_t pst;
         uint32_t dspeed;
         uint32_t parent_s = 0U, parent_p = 0U;
+        uint32_t p4 = (p > 15U) ? 15U : p;
+        uint32_t child_route = (hub_tier < 5U) ? (hub_route | (p4 << (hub_tier * 4U))) : hub_route;
         uint32_t tries;
 
         if (xhci_ctrl_xfer(hub_slot, 0xA3U, 0x00U, 0U, (uint16_t)p, 4U, xhci_ctl_buf) != 0) {
@@ -1097,11 +1291,18 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
         } else {
             dspeed = 1U; /* Full Speed */
         }
-        if (hub_speed == 3U && (dspeed == 1U || dspeed == 2U)) {
-            parent_s = hub_slot;
-            parent_p = p;
+        /* xHCI §6.2.2.1: FS/LS デバイスは直近の上流 HS ハブを TT として設定 */
+        if (dspeed == 1U || dspeed == 2U) {
+            if (hub_speed == 3U) {
+                parent_s = hub_slot;
+                parent_p = p;
+            } else {
+                parent_s = hub_tt_slot;
+                parent_p = hub_tt_port;
+            }
         }
-        enumerate_device(hub_root_port, dspeed, p, parent_s, parent_p, 0);
+        enumerate_device(hub_root_port, dspeed, child_route, hub_tier + 1U,
+                         parent_s, parent_p, hub_depth);
     }
 }
 
@@ -1180,8 +1381,14 @@ void xhci_init(void)
 
     xhci_ready = 0;
     memset(xhci_kbds, 0, sizeof(xhci_kbds));
+    memset(&xhci_cdc, 0, sizeof(xhci_cdc));
+    xhci_hub_count = 0U;
     kbd_char_head = 0U;
     kbd_char_tail = 0U;
+    cdc_rx_head = 0U;
+    cdc_rx_tail = 0U;
+    cdc_tx_len = 0U;
+    cdc_tx_busy = 0;
 
     if (base == 0ULL) {
         base = find_pci_xhci();
@@ -1385,7 +1592,7 @@ void xhci_init(void)
             continue;
         }
         speed = (psc & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
-        enumerate_device(port, speed, 0U, 0U, 0U, 1);
+        enumerate_device(port, speed, 0U, 0U, 0U, 0U, 2);
     }
 
     if (!xhci_kbd_present()) {
@@ -1397,6 +1604,9 @@ void xhci_init(void)
                 kbd_queue_trb(&xhci_kbds[i]);
             }
         }
+    }
+    if (xhci_cdc.active) {
+        cdc_queue_in_trb();
     }
 }
 
@@ -1489,6 +1699,19 @@ static void xhci_dispatch_event(const struct xhci_trb *ev)
     uint32_t rem = ev->status & 0x00FFFFFFU;
     if (etype == TRB_TYPE_XFER_EVT) {
         int i, matched = 0;
+        if (xhci_cdc.active && slot == xhci_cdc.slot_id && ep == xhci_cdc.dci_in) {
+            matched = 1;
+            if (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PKT) {
+                uint32_t got = (rem <= xhci_cdc.in_req_len) ? (xhci_cdc.in_req_len - rem) : 0U;
+                uint32_t bi;
+                dma_inv(xhci_cdc.rx_buf, 64U);
+                for (bi = 0U; bi < got; bi++) {
+                    cdc_rx_push(xhci_cdc.rx_buf[bi]);
+                }
+                cdc_queue_in_trb();
+            }
+            return;
+        }
         for (i = 0; i < XHCI_MAX_KBDS; i++) {
             struct xhci_kbd_dev *k = &xhci_kbds[i];
             if (k->active && k->slot_id == slot && k->dci == ep) {
@@ -1570,7 +1793,7 @@ static void xhci_poll_get_report(void)
     uint64_t now;
     int i;
 
-    if (!xhci_ready || xhci_diag_got_evt) {
+    if (!xhci_ready || xhci_diag_got_evt || xhci_cdc.active) {
         return;
     }
     now = timer_now();
@@ -1629,6 +1852,97 @@ static void xhci_poll_get_report(void)
             hid_process_report(k);
         }
     }
+}
+
+int xhci_cdc_present(void)
+{
+    return xhci_ready && xhci_cdc.active;
+}
+
+void xhci_cdc_flush(void)
+{
+    struct xhci_cdc_dev *c = &xhci_cdc;
+    uint32_t len, idx;
+    struct xhci_trb *t;
+    uint64_t deadline;
+
+    if (!xhci_ready || !c->active || cdc_tx_len == 0U || cdc_tx_busy) {
+        return;
+    }
+    cdc_tx_busy = 1;
+    len = cdc_tx_len;
+    cdc_tx_len = 0U;
+
+    dma_clean(c->tx_buf, len);
+    idx = c->tx_idx;
+    t = &c->tx_ring[idx];
+    t->param = (uint64_t)(uintptr_t)c->tx_buf;
+    t->status = len;
+    t->ctrl = TRB_CTRL_TYPE(TRB_TYPE_NORMAL) | TRB_CTRL_IOC | c->tx_cycle;
+    dma_clean(t, sizeof(*t));
+
+    idx++;
+    if (idx >= XHCI_BULK_RING_LEN - 1U) {
+        struct xhci_trb *link = &c->tx_ring[XHCI_BULK_RING_LEN - 1U];
+        link->param = (uint64_t)(uintptr_t)c->tx_ring;
+        link->status = 0U;
+        link->ctrl = TRB_CTRL_TYPE(TRB_TYPE_LINK) | TRB_CTRL_TC | c->tx_cycle;
+        dma_clean(link, sizeof(*link));
+        idx = 0U;
+        c->tx_cycle ^= 1U;
+    }
+    c->tx_idx = idx;
+    xhci_ring_doorbell(c->slot_id, c->dci_out);
+
+    deadline = timer_now() + (timer_freq() / 20ULL); /* 50 ms タイムアウト (自前判断) */
+    while (timer_now() < deadline) {
+        struct xhci_trb ev;
+        if (!xhci_evt_pop(&ev)) {
+            continue;
+        }
+        uint32_t etype = (ev.ctrl >> 10) & 0x3FU;
+        uint32_t eslot = (ev.ctrl >> 24) & 0xFFU;
+        uint32_t eep = (ev.ctrl >> 16) & 0x1FU;
+        if (etype == TRB_TYPE_XFER_EVT && eslot == c->slot_id && eep == c->dci_out) {
+            break;
+        }
+        xhci_dispatch_event(&ev);
+    }
+    cdc_tx_busy = 0;
+}
+
+void xhci_cdc_putc(char ch)
+{
+    uint32_t max_chunk;
+    if (!xhci_ready || !xhci_cdc.active || cdc_tx_busy) {
+        return;
+    }
+    max_chunk = xhci_cdc.mps_out;
+    if (max_chunk == 0U || max_chunk > 64U) {
+        max_chunk = 64U;
+    }
+    xhci_cdc.tx_buf[cdc_tx_len++] = (uint8_t)ch;
+    if (ch == '\n' || cdc_tx_len >= max_chunk) {
+        xhci_cdc_flush();
+    }
+}
+
+int xhci_cdc_try_getc(void)
+{
+    uint8_t b;
+    if (!xhci_ready || !xhci_cdc.active) {
+        return -1;
+    }
+    if (cdc_tx_len > 0U) {
+        xhci_cdc_flush();
+    }
+    xhci_poll_events();
+    if (cdc_rx_tail == cdc_rx_head) {
+        return -1;
+    }
+    b = cdc_rx_chars[cdc_rx_tail];
+    cdc_rx_tail = (cdc_rx_tail + 1U) % CDC_RX_RING_SIZE;
+    return (int)b;
 }
 
 int xhci_kbd_try_getc(void)

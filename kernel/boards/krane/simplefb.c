@@ -33,6 +33,7 @@ extern uint64_t boot_ramoops_console_pa;
 extern void krane_psci_reset(void);
 extern int xhci_diag_evt_seen(void);
 extern void xhci_diag_dump(void);
+extern void uart_replay_ramoops_to_cdc(void);
 
 static inline uint64_t sfb_cntpct(void)
 {
@@ -162,6 +163,11 @@ void display_probe(void)
         boot_fb_stride == 0U) {
         kputs("display: simplefb absent (krane)\n");
         xhci_init();
+        if (xhci_cdc_present()) {
+            uart_replay_ramoops_to_cdc();
+            kputs("krane: USB CDC-ACM console active — continuing to nish shell\n");
+            return;
+        }
         if (boot_ramoops_console_pa != 0ULL) {
             krane_diag_poll_and_reset();
         }
