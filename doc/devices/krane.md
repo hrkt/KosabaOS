@@ -172,6 +172,7 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - `HCRST` 後に `PORTSC.PP = 0` (`psc=0x1c0`) になるため `PORTSC_PP (1<<9)` を立てたところ、`psc=0x202e1` → リセット後 `psc=0xe03`（High-Speed 480 Mbps）→ `Enable Slot (slot=1)` まで成功。
   - リセット直後の `Address Device` で `CC=4 (USB Transaction Error)` が出たため USB 2.0 §7.1.7.3 `T_RSTRCY` 待ち (50ms) と DMA 4KB 整列を入れたところ、内蔵 Genesys Logic USB 2.0 ハブ (`05e3:0610`, `cls=9`, `nports=4`, `ep=1`, `ttt=3`) の列挙・構成・配下ポート 1 の `Address Device (slot=2)` を通過。
   - さらに USB 2.0 §9.2.6.3 の `SetAddress()` 後回復待ち (`15ms`) を追加したところ、**複合 USB HID キーボード `Google Inc. Hammer` (`18d1:503c`, Full-Speed `st=0x0103`) を完全認識し、`xhci: usb hid keyboard ready (slot 2, ep 2, port 1.1)` (`xhci_kbd_present=1`) に到達！**（仕様書＋QEMU＋実機実測のみの完全クリーンルーム実装で実機 xHCI＋HS ハブ TT＋複合 HID キーボードまで開通）
+  - 認識直後の初回キーテストで `keys=0` となった原因として、ハブのポート 1 検出直後に `kbd_queue_trb()` を投入していたため、後続ポート (`p=2..4`) の制御転送待ちループが `slot=2` の初回 Interrupt IN 完了イベントを Event Ring から読み捨ててしまい、TRB 残数が 0 になる不具合を発見。全ポート列挙完了後に TRB 投入するよう修正＋`k->mps` 長指定＋生 HID レポートダンプを追加。
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
   - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。
 

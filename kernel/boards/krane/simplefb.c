@@ -56,9 +56,9 @@ static void krane_diag_poll_and_reset(void)
 
     kputs("krane-diag: xhci_init done; xhci_kbd_present=");
     kput_dec((uint64_t)xhci_kbd_present());
-    kputs("\nkrane-diag: polling USB keyboard for 4s before PSCI SYSTEM_RESET...\n");
+    kputs("\nkrane-diag: polling USB keyboard for 6s before PSCI SYSTEM_RESET...\n");
 
-    end_tick = sfb_cntpct() + sfb_cntfrq() * 4ULL;
+    end_tick = sfb_cntpct() + sfb_cntfrq() * 6ULL;
     while (sfb_cntpct() < end_tick) {
         int kc = xhci_kbd_try_getc();
         if (kc >= 0) {

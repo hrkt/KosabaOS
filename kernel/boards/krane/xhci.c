@@ -249,8 +249,8 @@ struct xhci_kbd_dev {
     uint8_t report[64] __attribute__((aligned(64)));
 };
 
-static struct xhci_kbd_dev xhci_kbds[XHCI_MAX_KBDS] __attribute__((aligned(64)));
-static struct xhci_trb xhci_hub_ring[16] __attribute__((aligned(64)));
+static struct xhci_kbd_dev xhci_kbds[XHCI_MAX_KBDS] __attribute__((aligned(4096)));
+static struct xhci_trb xhci_hub_ring[16] __attribute__((aligned(4096)));
 
 /* コントローラ状態 */
 static int xhci_ready;
@@ -578,15 +578,22 @@ static inline uint32_t *dctx_at(uint32_t slot, uint32_t idx)
     return (uint32_t *)(void *)(xhci_dev_ctx[slot] + (uint64_t)idx * (uint64_t)xhci_ctx_size);
 }
 
-/* Interrupt IN EP へ次の 8B レポート受信 TRB を投入する */
+/* Interrupt IN EP へ次のレポート受信 TRB を投入する */
 static void kbd_queue_trb(struct xhci_kbd_dev *k)
 {
     uint32_t idx = k->ring_idx;
     struct xhci_trb *t = &k->ring[idx];
+    uint32_t len = k->mps;
+    if (len < 8U) {
+        len = 8U;
+    }
+    if (len > 64U) {
+        len = 64U;
+    }
 
     dma_inv(k->report, 64U);
     t->param = (uint64_t)(uintptr_t)k->report;
-    t->status = 8U; /* Boot Keyboard report = 8 bytes */
+    t->status = len;
     t->ctrl = TRB_CTRL_TYPE(TRB_TYPE_NORMAL) | TRB_CTRL_IOC | k->ring_cycle;
     dma_clean(t, sizeof(*t));
 
@@ -858,8 +865,21 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
             return;
         }
         /* HID SET_PROTOCOL(Boot = 0) & SET_IDLE(0) (HID 1.11 §7.2.4–§7.2.5) */
-        (void)xhci_ctrl_xfer(slot, 0x21U, 0x0BU, 0U, (uint16_t)kbd_if, 0U, 0);
-        (void)xhci_ctrl_xfer(slot, 0x21U, 0x0AU, 0U, (uint16_t)kbd_if, 0U, 0);
+        {
+            int sp_rc = xhci_ctrl_xfer(slot, 0x21U, 0x0BU, 0U, (uint16_t)kbd_if, 0U, 0);
+            int si_rc = xhci_ctrl_xfer(slot, 0x21U, 0x0AU, 0U, (uint16_t)kbd_if, 0U, 0);
+            kputs("xhci: hid if=");
+            kput_dec((uint64_t)kbd_if);
+            kputs(" mps=");
+            kput_dec(kbd_mps);
+            kputs(" ival=");
+            kput_dec(kbd_ival);
+            kputs(" sp=");
+            kput_dec((uint64_t)(sp_rc < 0 ? -sp_rc : sp_rc));
+            kputs(" si=");
+            kput_dec((uint64_t)(si_rc < 0 ? -si_rc : si_rc));
+            kputc('\n');
+        }
 
         /* Configure Endpoint Command for Interrupt IN (xHCI §4.6.6, §6.2.3) */
         memset(k, 0, sizeof(*k));
@@ -903,7 +923,8 @@ static void enumerate_device(uint32_t root_port, uint32_t speed,
             return;
         }
         k->active = 1;
-        kbd_queue_trb(k);
+        /* TRB 投入は全ポート列挙完了後に一括で行う (後続ポートの制御転送中に
+         * Event Ring から初回 HID イベントが捨てられるのを防ぐ) */
         kputs("xhci: usb hid keyboard ready (slot ");
         kput_dec(slot);
         kputs(", ep ");
@@ -1343,6 +1364,13 @@ void xhci_init(void)
 
     if (!xhci_kbd_present()) {
         kputs("xhci: no usb hid keyboard found\n");
+    } else {
+        /* 全ポート列挙完了後に各キーボードの Interrupt IN TRB を開始 */
+        for (i = 0U; i < XHCI_MAX_KBDS; i++) {
+            if (xhci_kbds[i].active) {
+                kbd_queue_trb(&xhci_kbds[i]);
+            }
+        }
     }
 }
 
@@ -1356,6 +1384,8 @@ int xhci_kbd_present(void)
     }
     return 0;
 }
+
+static int xhci_evt_log_budget = 12;
 
 static void xhci_poll_events(void)
 {
@@ -1377,7 +1407,28 @@ static void xhci_poll_events(void)
                 if (k->active && k->slot_id == slot && k->dci == ep) {
                     if (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PKT) {
                         dma_inv(k->report, 64U);
+                        if (xhci_evt_log_budget > 0) {
+                            uint64_t r64 = (uint64_t)k->report[0] |
+                                           ((uint64_t)k->report[1] << 8) |
+                                           ((uint64_t)k->report[2] << 16) |
+                                           ((uint64_t)k->report[3] << 24) |
+                                           ((uint64_t)k->report[4] << 32) |
+                                           ((uint64_t)k->report[5] << 40) |
+                                           ((uint64_t)k->report[6] << 48) |
+                                           ((uint64_t)k->report[7] << 56);
+                            xhci_evt_log_budget--;
+                            kputs("xhci: kbd evt cc=");
+                            kput_dec(cc);
+                            kputs(" raw=");
+                            kput_hex(r64);
+                            kputc('\n');
+                        }
                         hid_process_report(k);
+                    } else if (xhci_evt_log_budget > 0) {
+                        xhci_evt_log_budget--;
+                        kputs("xhci: kbd evt err cc=");
+                        kput_dec(cc);
+                        kputc('\n');
                     }
                     kbd_queue_trb(k);
                     break;
