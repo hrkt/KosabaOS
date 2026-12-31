@@ -8,6 +8,8 @@
  *   - Devicetree Specification v0.4 (§5.2 Header, §5.4 Structure Block)
  *   - coreboot Table Specification (LBIO / LB_TAG_FORWARD=0x11)
  *   - Intel xHCI Specification Rev 1.2 (§5–§7)
+ *   - RFC 4648 §4 (Base64 データ符号化: ~put / ~get ファイル転送)
+ *   - IEEE 802.3 CRC32 (多項式 0xEDB88320: 転送整合性検証)
  *
  * 設計上の自前判断:
  *   - 共通層 (syscall.c / nish.c) を汚さず、krane/uart.c の行頭 '~' エスケープから
@@ -16,6 +18,7 @@
 
 #include <stdint.h>
 #include "board.h"
+#include "fs.h"
 #include "klog.h"
 #include "uart.h"
 #include "xhci.h"
@@ -151,6 +154,8 @@ static void cmd_help(void)
     kputs("  ~usb               : live Hub port status + HID/CDC summary\n");
     kputs("  ~kbd [proto1]      : Hammer EP5 live 3s debug (+ optional Report proto)\n");
     kputs("  ~peek <hex> [n]    : safe read-only 32-bit dump (n<=64)\n");
+    kputs("  ~put <path> [x]    : receive Base64 file into RAM FS (x=chmod +x)\n");
+    kputs("  ~get <path>        : send RAM FS file as Base64 + CRC32\n");
     kputs("  ~reboot            : PSCI SYSTEM_RESET back to ChromeOS\n");
     kputs("  ~mon               : interactive krane-mon> prompt (q to exit)\n");
 }
@@ -474,6 +479,212 @@ static void cmd_peek(const char *arg)
     }
 }
 
+static void diag_readline(char *buf, int cap);
+
+/* IEEE 802.3 CRC32 (多項式 0xEDB88320) */
+static uint32_t diag_crc32_step(uint32_t crc, const uint8_t *p, uint32_t n)
+{
+    uint32_t i;
+    int b;
+    for (i = 0U; i < n; i++) {
+        crc ^= (uint32_t)p[i];
+        for (b = 0; b < 8; b++) {
+            if (crc & 1U) {
+                crc = (crc >> 1) ^ 0xEDB88320U;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return crc;
+}
+
+/* RFC 4648 §4 Base64 1 文字デコード (不正文字は -1, '=' は -2) */
+static int b64_val(char c)
+{
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A';
+    }
+    if (c >= 'a' && c <= 'z') {
+        return c - 'a' + 26;
+    }
+    if (c >= '0' && c <= '9') {
+        return c - '0' + 52;
+    }
+    if (c == '+') {
+        return 62;
+    }
+    if (c == '/') {
+        return 63;
+    }
+    if (c == '=') {
+        return -2;
+    }
+    return -1;
+}
+
+/* ~put <path> [x]: RFC 4648 Base64 行単位受信 + 各行 OK 応答 (フロー制御) + CRC32 */
+static void cmd_put(const char *arg)
+{
+    char path[FS_NAME_MAX];
+    char line[128];
+    uint8_t raw[96];
+    const char *p = arg;
+    int plen = 0;
+    int exec_flag = 0;
+    struct fs_file *f;
+    uint64_t total = 0ULL;
+    uint32_t crc = 0xFFFFFFFFU;
+
+    while (*p == ' ' || *p == '/') {
+        p++;
+    }
+    while (*p != '\0' && *p != ' ' && plen < FS_NAME_MAX - 1) {
+        path[plen++] = *p++;
+    }
+    path[plen] = '\0';
+    while (*p == ' ') {
+        p++;
+    }
+    if (*p == 'x' || (*p == '+' && p[1] == 'x')) {
+        exec_flag = 1;
+    }
+    if (plen == 0) {
+        kputs("PUT_ERR usage: ~put <path> [x]\n");
+        return;
+    }
+    f = fs_create(path, 0);
+    if (f == 0) {
+        kputs("PUT_ERR cannot create ");
+        kputs(path);
+        kputc('\n');
+        return;
+    }
+    if (exec_flag) {
+        f->mode = FS_MODE_EXEC;
+    }
+    kputs("PUT_READY\n");
+    xhci_cdc_flush();
+
+    for (;;) {
+        int i = 0;
+        uint32_t out_n = 0U;
+        diag_readline(line, (int)sizeof(line));
+        if (line[0] == '\0' || (line[0] == '.' && line[1] == '\0')) {
+            break;
+        }
+        while (line[i] != '\0') {
+            int vals[4];
+            int k = 0;
+            while (k < 4 && line[i] != '\0') {
+                int v = b64_val(line[i++]);
+                if (v == -1) {
+                    continue;
+                }
+                vals[k++] = v;
+            }
+            if (k < 4) {
+                break;
+            }
+            if (vals[0] < 0 || vals[1] < 0) {
+                break;
+            }
+            if (out_n + 3U > sizeof(raw)) {
+                break;
+            }
+            raw[out_n++] = (uint8_t)((vals[0] << 2) | (vals[1] >> 4));
+            if (vals[2] >= 0) {
+                raw[out_n++] = (uint8_t)(((vals[1] & 0xF) << 4) | (vals[2] >> 2));
+                if (vals[3] >= 0) {
+                    raw[out_n++] = (uint8_t)(((vals[2] & 0x3) << 6) | vals[3]);
+                }
+            }
+        }
+        if (out_n > 0U) {
+            uint64_t w = fs_write_data(f, raw, out_n);
+            if (w != (uint64_t)out_n) {
+                kputs("PUT_ERR no space\n");
+                xhci_cdc_flush();
+                return;
+            }
+            crc = diag_crc32_step(crc, raw, out_n);
+            total += w;
+        }
+        kputs("OK\n");
+        xhci_cdc_flush();
+    }
+    kputs("PUT_DONE bytes=");
+    kput_dec(total);
+    kputs(" crc=");
+    put_hex32(crc ^ 0xFFFFFFFFU);
+    kputs(" exec=");
+    kput_dec((uint64_t)exec_flag);
+    kputc('\n');
+}
+
+/* ~get <path>: RAM FS ファイルを RFC 4648 Base64 + CRC32 で送信 */
+static void cmd_get(const char *arg)
+{
+    static const char b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char path[FS_NAME_MAX];
+    const char *p = arg;
+    int plen = 0;
+    struct fs_file *f;
+    uint8_t buf[48];
+    uint64_t pos = 0ULL;
+    uint32_t crc = 0xFFFFFFFFU;
+
+    while (*p == ' ' || *p == '/') {
+        p++;
+    }
+    while (*p != '\0' && *p != ' ' && plen < FS_NAME_MAX - 1) {
+        path[plen++] = *p++;
+    }
+    path[plen] = '\0';
+    if (plen == 0) {
+        kputs("GET_ERR usage: ~get <path>\n");
+        return;
+    }
+    f = fs_find(path);
+    if (f == 0 || f->is_dir) {
+        kputs("GET_ERR not found: ");
+        kputs(path);
+        kputc('\n');
+        return;
+    }
+    kputs("GET_BEGIN bytes=");
+    kput_dec(f->size);
+    kputc('\n');
+    while (pos < f->size) {
+        uint64_t chunk = f->size - pos;
+        uint64_t got, i;
+        if (chunk > sizeof(buf)) {
+            chunk = sizeof(buf);
+        }
+        got = fs_read_at(f, pos, buf, chunk);
+        if (got == 0ULL) {
+            break;
+        }
+        crc = diag_crc32_step(crc, buf, (uint32_t)got);
+        for (i = 0ULL; i < got; i += 3ULL) {
+            uint32_t b0 = buf[i];
+            uint32_t b1 = (i + 1ULL < got) ? buf[i + 1ULL] : 0U;
+            uint32_t b2 = (i + 2ULL < got) ? buf[i + 2ULL] : 0U;
+            kputc(b64[(b0 >> 2) & 0x3FU]);
+            kputc(b64[((b0 & 3U) << 4) | ((b1 >> 4) & 0xFU)]);
+            kputc((i + 1ULL < got) ? b64[((b1 & 0xFU) << 2) | ((b2 >> 6) & 3U)] : '=');
+            kputc((i + 2ULL < got) ? b64[b2 & 0x3FU] : '=');
+        }
+        kputc('\n');
+        xhci_cdc_flush();
+        pos += got;
+    }
+    kputs("GET_END crc=");
+    put_hex32(crc ^ 0xFFFFFFFFU);
+    kputc('\n');
+}
+
 static int diag_exec_line(const char *line)
 {
     char cmd[24];
@@ -518,6 +729,10 @@ static int diag_exec_line(const char *line)
         xhci_diag_kbd(str_eq(arg, "proto1"));
     } else if (str_eq(cmd, "peek")) {
         cmd_peek(arg);
+    } else if (str_eq(cmd, "put")) {
+        cmd_put(arg);
+    } else if (str_eq(cmd, "get")) {
+        cmd_get(arg);
     } else if (str_eq(cmd, "reboot")) {
         kputs("krane: invoking PSCI SYSTEM_RESET...\n");
         xhci_cdc_flush();
