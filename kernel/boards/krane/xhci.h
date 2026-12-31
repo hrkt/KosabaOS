@@ -20,7 +20,7 @@ int xhci_kbd_try_getc(void);
 /* 初期化済みの USB HID キーボードが 1 台以上あるか */
 int xhci_kbd_present(void);
 
-/* USB CDC-ACM (ESP32-C3 / RP2040 Pico 等の仮想シリアル) コンソール */
+/* USB CDC-ACM 仮想シリアルコンソール */
 int xhci_cdc_present(void);
 void xhci_cdc_putc(char c);
 void xhci_cdc_flush(void);

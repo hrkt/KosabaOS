@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""krane-xfer.py -- ESP32-C3 Wi-Fi TCP コンソール経由で KosabaOS (krane) と
+"""krane-xfer.py -- USB CDC-ACM 仮想シリアル (TCP コンソールブリッジ経由) で KosabaOS (krane) と
 ファイル送受信 (~put / ~get) およびボード調査コマンド (~xhci 等) を行う補助ツール。
 
 参照仕様 (doc/clean-room.md 準拠):
@@ -73,7 +73,7 @@ def do_put(host: str, port: int, local_path: str, remote_path: str, make_exec: b
             s.close()
             return 1
 
-    # 45 バイト -> Base64 60 文字ずつ送信し、1 行ごとに OK を待つ (ESP32-C3 バッファ溢れ防止)
+    # 45 バイト -> Base64 60 文字ずつ送信し、1 行ごとに OK を待つ (USB 64B バッファ溢れ防止)
     chunk_sz = 45
     sent = 0
     for off in range(0, len(data), chunk_sz):

@@ -25,7 +25,7 @@
  *   - ポーリング専用 (IMAN.IE = 0): uart_try_getc() 経由で Event Ring の
  *     Cycle ビットを確認し、キー入力・CDC-ACM 受信を取りこぼさず取り出す。
  *   - 対象デバイス上限: 最大 2 台の HID Boot Keyboard + 1 台の USB CDC-ACM +
- *     最大 2 段の USB 2.0 ハブ (内蔵ハブ＋外付け USB-C ハブ経由の ESP32-C3/Pico 対応)。
+ *     最大 2 段の USB 2.0 ハブ (内蔵ハブ＋外付け USB-C ハブ経由の USB CDC-ACM デバイス対応)。
  *   - 全待機ループに Generic Timer (CNTPCT_EL0) ベースの有限タイムアウトを設け、
  *     xHCI / 周辺機器不在でも起動が止まらないようにする。
  */
