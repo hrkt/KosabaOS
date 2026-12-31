@@ -262,6 +262,12 @@ struct xhci_kbd_dev {
 static struct xhci_kbd_dev xhci_kbds[XHCI_MAX_KBDS] __attribute__((aligned(4096)));
 static struct xhci_trb xhci_hub_rings[XHCI_MAX_HUBS][16] __attribute__((aligned(4096)));
 static uint32_t xhci_hub_count;
+static struct {
+    uint32_t slot_id;
+    uint32_t tier;
+    uint32_t nports;
+} xhci_hubs[XHCI_MAX_HUBS];
+static uint32_t xhci_hub_info_count;
 
 /* USB-IF CDC-ACM (仮想シリアル: Bulk IN / Bulk OUT) デバイス状態 */
 struct xhci_cdc_dev {
@@ -1184,6 +1190,12 @@ static void enumerate_hub(uint32_t hub_slot, uint32_t hub_root_port,
     if (nports > 8U) {
         nports = 8U; /* 自前判断: 上限 8 ポート */
     }
+    if (xhci_hub_info_count < XHCI_MAX_HUBS) {
+        xhci_hubs[xhci_hub_info_count].slot_id = hub_slot;
+        xhci_hubs[xhci_hub_info_count].tier = hub_tier;
+        xhci_hubs[xhci_hub_info_count].nports = nports;
+        xhci_hub_info_count++;
+    }
 
     /* Slot Context の Hub=1 / ポート数 / TTT とハブ Interrupt IN EP を同時設定
      * (xHCI §4.6.6 / §6.2.2: 厳格な実機コントローラでも deconfigure 扱いされない) */
@@ -1383,6 +1395,7 @@ void xhci_init(void)
     memset(xhci_kbds, 0, sizeof(xhci_kbds));
     memset(&xhci_cdc, 0, sizeof(xhci_cdc));
     xhci_hub_count = 0U;
+    xhci_hub_info_count = 0U;
     kbd_char_head = 0U;
     kbd_char_tail = 0U;
     cdc_rx_head = 0U;
@@ -1956,4 +1969,226 @@ int xhci_kbd_try_getc(void)
     b = kbd_chars[kbd_char_tail];
     kbd_char_tail = (kbd_char_tail + 1U) % KBD_CHAR_RING_SIZE;
     return (int)b;
+}
+
+/* ---- 対話モニタ向け xHCI / USB ライブ調査 (Intel xHCI 1.2 §5, §6, §7) ---- */
+
+void xhci_diag_full(void)
+{
+    uint32_t hcs1, hcs2, hcs3, hcc1, hcc2, xecp;
+    uint32_t cmd, sts, mf0, mf1, p, s;
+
+    if (!xhci_ready) {
+        kputs("xhci: not ready\n");
+        return;
+    }
+    hcs1 = mmio_r32(xhci_cap_base + 0x04ULL);
+    hcs2 = mmio_r32(xhci_cap_base + 0x08ULL);
+    hcs3 = mmio_r32(xhci_cap_base + 0x0CULL);
+    hcc1 = mmio_r32(xhci_cap_base + 0x10ULL);
+    hcc2 = mmio_r32(xhci_cap_base + 0x1CULL);
+    cmd  = mmio_r32(xhci_op_base + XHCI_OP_USBCMD);
+    sts  = mmio_r32(xhci_op_base + XHCI_OP_USBSTS);
+
+    kputs("xhci: base="); kput_hex(xhci_cap_base);
+    kputs(" op="); kput_hex(xhci_op_base);
+    kputs(" rt="); kput_hex(xhci_rt_base);
+    kputs(" db="); kput_hex(xhci_db_base);
+    kputc('\n');
+    kputs("  HCS1="); kput_hex(hcs1);
+    kputs(" HCS2="); kput_hex(hcs2);
+    kputs(" HCS3="); kput_hex(hcs3);
+    kputc('\n');
+    kputs("  HCC1="); kput_hex(hcc1);
+    kputs(" HCC2="); kput_hex(hcc2);
+    kputs(" CMD="); kput_hex(cmd);
+    kputs(" STS="); kput_hex(sts);
+    kputc('\n');
+
+    /* MFINDEX (Runtime +0x00, Intel xHCI 1.2 §5.5.1): 100ms で 800 進めば正常 */
+    mf0 = mmio_r32(xhci_rt_base + 0x00ULL) & 0x3FFFU;
+    delay_ms(100U);
+    mf1 = mmio_r32(xhci_rt_base + 0x00ULL) & 0x3FFFU;
+    kputs("  MFINDEX: "); kput_dec(mf0);
+    kputs(" -> "); kput_dec(mf1);
+    kputs(" (delta="); kput_dec((mf1 - mf0) & 0x3FFFU);
+    kputs(" / 100ms, evt_deq="); kput_dec(evt_deq);
+    kputs(" cyc="); kput_dec(evt_cycle);
+    kputs(")\n");
+
+    /* Extended Capabilities walk (xHCI §7) */
+    xecp = (hcc1 >> 16) & 0xFFFFU;
+    if (xecp != 0U) {
+        uint64_t off = (uint64_t)xecp * 4ULL;
+        int guard = 0;
+        kputs("  xECP:");
+        while (off != 0ULL && guard++ < 16) {
+            uint32_t v = mmio_r32(xhci_cap_base + off);
+            uint32_t id = v & 0xFFU;
+            uint32_t nxt = (v >> 8) & 0xFFU;
+            kputs(" id="); kput_dec(id);
+            kputs("@"); kput_hex(off);
+            if (id == 2U) { /* Supported Protocol (§7.2) */
+                uint32_t w2 = mmio_r32(xhci_cap_base + off + 8ULL);
+                kputs("(rev="); kput_hex((v >> 16) & 0xFFFFU);
+                kputs(" p="); kput_dec(w2 & 0xFFU);
+                kputs("+"); kput_dec((w2 >> 8) & 0xFFU);
+                kputs(")");
+            }
+            if (nxt == 0U) {
+                break;
+            }
+            off += (uint64_t)nxt * 4ULL;
+        }
+        kputc('\n');
+    }
+
+    for (p = 1U; p <= xhci_max_ports; p++) {
+        uint32_t psc = mmio_r32(xhci_op_base + XHCI_OP_PORTSC_BASE +
+                                (uint64_t)(p - 1U) * 0x10ULL);
+        kputs("  port "); kput_dec(p);
+        kputs(" psc="); kput_hex(psc);
+        kputc('\n');
+    }
+
+    for (s = 1U; s <= xhci_max_slots; s++) {
+        uint32_t *sc;
+        uint32_t sstate, ce, dci;
+        if (xhci_dcbaa[s] == 0ULL) {
+            continue;
+        }
+        dma_inv(xhci_dev_ctx[s], sizeof(xhci_dev_ctx[s]));
+        sc = dctx_at(s, 0U);
+        sstate = (sc[3] >> 27) & 0x1FU;
+        ce = (sc[0] >> 27) & 0x1FU;
+        kputs("  slot "); kput_dec(s);
+        kputs(": state="); kput_dec(sstate);
+        kputs(" addr="); kput_dec(sc[3] & 0xFFU);
+        kputs(" spd="); kput_dec((sc[0] >> 20) & 0xFU);
+        kputs(" route="); kput_hex(sc[0] & 0xFFFFFU);
+        kputs(" hub="); kput_dec((sc[0] >> 26) & 1U);
+        kputs(" tt="); kput_dec(sc[2] & 0xFFU);
+        kputc('.'); kput_dec((sc[2] >> 8) & 0xFFU);
+        kputc('\n');
+        for (dci = 1U; dci <= ce && dci < 32U; dci++) {
+            uint32_t *epc = dctx_at(s, dci);
+            uint32_t epst = epc[0] & 7U;
+            if (epst == 0U) {
+                continue;
+            }
+            kputs("    ep dci="); kput_dec(dci);
+            kputs(" st="); kput_dec(epst);
+            kputs(" type="); kput_dec((epc[1] >> 3) & 7U);
+            kputs(" mps="); kput_dec((epc[1] >> 16) & 0xFFFFU);
+            kputs(" ival="); kput_dec((epc[0] >> 16) & 0xFFU);
+            kputs(" trdp="); kput_hex((uint64_t)epc[2] | ((uint64_t)epc[3] << 32));
+            kputc('\n');
+        }
+    }
+}
+
+void xhci_diag_usb(void)
+{
+    uint32_t h, p;
+    if (!xhci_ready) {
+        kputs("usb: xhci not ready\n");
+        return;
+    }
+    kputs("usb: kbd_present="); kput_dec((uint64_t)xhci_kbd_present());
+    kputs(" cdc_present="); kput_dec((uint64_t)xhci_cdc_present());
+    if (xhci_cdc.active) {
+        kputs(" (cdc slot="); kput_dec(xhci_cdc.slot_id);
+        kputs(" in="); kput_dec(xhci_cdc.dci_in);
+        kputs(" out="); kput_dec(xhci_cdc.dci_out);
+        kputs(")");
+    }
+    kputc('\n');
+    for (h = 0U; h < xhci_hub_info_count; h++) {
+        uint32_t hs = xhci_hubs[h].slot_id;
+        kputs("usb: hub slot="); kput_dec(hs);
+        kputs(" tier="); kput_dec(xhci_hubs[h].tier);
+        kputs(" nports="); kput_dec(xhci_hubs[h].nports);
+        kputc('\n');
+        for (p = 1U; p <= xhci_hubs[h].nports; p++) {
+            int rc = xhci_ctrl_xfer(hs, 0xA3U, 0x00U, 0U, (uint16_t)p, 4U, xhci_ctl_buf);
+            kputs("  p="); kput_dec(p);
+            if (rc == 0) {
+                uint16_t st = (uint16_t)xhci_ctl_buf[0] | ((uint16_t)xhci_ctl_buf[1] << 8);
+                uint16_t ch = (uint16_t)xhci_ctl_buf[2] | ((uint16_t)xhci_ctl_buf[3] << 8);
+                kputs(" st="); kput_hex(st);
+                kputs(" chg="); kput_hex(ch);
+            } else {
+                kputs(" err="); kput_dec((uint64_t)(-rc));
+            }
+            kputc('\n');
+        }
+    }
+}
+
+void xhci_diag_kbd(int set_proto1)
+{
+    int i;
+    if (!xhci_ready || !xhci_kbd_present()) {
+        kputs("kbd: no USB HID keyboard active\n");
+        return;
+    }
+    for (i = 0; i < XHCI_MAX_KBDS; i++) {
+        struct xhci_kbd_dev *k = &xhci_kbds[i];
+        uint32_t *epc;
+        uint64_t end_t;
+        int rc;
+        if (!k->active) {
+            continue;
+        }
+        if (set_proto1) {
+            rc = xhci_ctrl_xfer(k->slot_id, 0x21U, 0x0BU, 1U, k->iface, 0U, 0);
+            kputs("kbd: SET_PROTOCOL(Report=1) rc=");
+            kput_dec((uint64_t)(rc < 0 ? -rc : rc));
+            kputc('\n');
+        }
+        dma_inv(xhci_dev_ctx[k->slot_id], sizeof(xhci_dev_ctx[k->slot_id]));
+        epc = dctx_at(k->slot_id, k->dci);
+        kputs("kbd: slot="); kput_dec(k->slot_id);
+        kputs(" dci="); kput_dec(k->dci);
+        kputs(" epc0..4=");
+        kput_hex(epc[0]); kputc(' ');
+        kput_hex(epc[1]); kputc(' ');
+        kput_hex(epc[2]); kputc(' ');
+        kput_hex(epc[3]); kputc(' ');
+        kput_hex(epc[4]); kputc('\n');
+        kputs("kbd: ring[0] param="); kput_hex(k->ring[0].param);
+        kputs(" st="); kput_hex(k->ring[0].status);
+        kputs(" ctrl="); kput_hex(k->ring[0].ctrl);
+        kputc('\n');
+
+        /* HID Report Descriptor 先頭 16B (HID 1.11 §7.1.1) */
+        rc = xhci_ctrl_xfer(k->slot_id, 0x81U, 0x06U, 0x2200U, k->iface, 16U, xhci_ctl_buf);
+        kputs("kbd: rdesc16 rc="); kput_dec((uint64_t)(rc < 0 ? -rc : rc));
+        if (rc == 0) {
+            int j;
+            kputs(" bytes=");
+            for (j = 0; j < 16; j++) {
+                static const char h[] = "0123456789abcdef";
+                kputc(h[(xhci_ctl_buf[j] >> 4) & 0xF]);
+                kputc(h[xhci_ctl_buf[j] & 0xF]);
+                kputc(' ');
+            }
+        }
+        kputc('\n');
+
+        kputs("kbd: pressing keys on Hammer now (3s live watch)...\n");
+        xhci_cdc_flush();
+        xhci_evt_log_budget = 16;
+        xhci_ring_doorbell(k->slot_id, k->dci);
+        end_t = timer_now() + timer_freq() * 3ULL;
+        while (timer_now() < end_t) {
+            xhci_poll_events();
+        }
+        dma_inv(xhci_dev_ctx[k->slot_id], sizeof(xhci_dev_ctx[k->slot_id]));
+        epc = dctx_at(k->slot_id, k->dci);
+        kputs("kbd: after 3s epst="); kput_dec(epc[0] & 7U);
+        kputs(" trdp="); kput_hex((uint64_t)epc[2] | ((uint64_t)epc[3] << 32));
+        kputs(" evt_seen="); kput_dec((uint64_t)xhci_diag_got_evt);
+        kputc('\n');
+    }
 }

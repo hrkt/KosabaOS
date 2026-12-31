@@ -21,6 +21,7 @@ extern int boot_has_uart;
 extern int boot_uart_is_pl011;
 extern uint64_t boot_ramoops_console_pa;
 extern uint32_t boot_ramoops_console_size;
+extern void krane_mon_from_tilde(void);
 
 /* Linux pstore / ramoops persistent_ram_buffer ABI (公開仕様: Documentation/admin-guide/ramoops.rst)
  * 先頭 12 バイト: sig ("DBGC" = 0x43474244), start, size、以降にログ本文を追記する。 */
@@ -125,7 +126,9 @@ void uart_putc(char c)
     }
 }
 
-int uart_try_getc(void)
+static int uart_at_bol = 1;
+
+int krane_uart_raw_try_getc(void)
 {
     int kc = xhci_cdc_try_getc();
     if (kc >= 0) {
@@ -148,6 +151,21 @@ int uart_try_getc(void)
         return -1;
     }
     return (int)(*uart_reg(MTK_UART_RBR_THR) & 0xFFU);
+}
+
+int uart_try_getc(void)
+{
+    int c = krane_uart_raw_try_getc();
+    if (c < 0) {
+        return -1;
+    }
+    if (uart_at_bol && c == '~') {
+        krane_mon_from_tilde();
+        uart_at_bol = 1;
+        return '\n';
+    }
+    uart_at_bol = (c == '\n' || c == '\r');
+    return c;
 }
 
 char uart_getc(void)

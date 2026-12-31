@@ -135,10 +135,11 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 | GICv3 (`arm,gic-v3`) | GICD `0x0C000000` (256 KiB) / GICR `0x0C100000` (2 MiB, CPU0..7 分) | 実測済み |
 | PSCI (`/psci`) | `arm,psci-1.0`、`method = "smc"` | 実測済み |
 | UART0 (`mediatek,mt8183-uart`) | `/soc/serial@11002000` (`0x11002000`, `status = "okay"`) | 実測済み |
-| フレームバッファ | DTB に `simple-framebuffer` ノードは無く、`/firmware/coreboot` (`reg = 0xFFED9000`) の **coreboot Table (`LBIO`, `LB_TAG_FORWARD=0x11`, `LB_TAG_FRAMEBUFFER=0x12`)** で引き渡し。`boot.c` は `simple-framebuffer` と coreboot Table の両対応（`vm_map_fb` NC マップ） | 実測済み・実装済み（実機起動確認待ち） |
-| LCD パネル向き | `/soc/dsi@14014000/panel@0` (`compatible = "boe,tv101wum-nl6"`, **`rotation = 270`**)。縦長パネルを横向きに使うため `simplefb.c` で 0/90/180/270° 回転描画に対応（1200×1920 縦パネル時は 1920×1200 横画面として 5 倍拡大中央配置） | 実測済み・実装済み（実機起動確認待ち） |
+| フレームバッファ | DTB に `simple-framebuffer` ノードは無く、`/firmware/coreboot` (`reg = 0xFFED9000`) の **coreboot Table (`LBIO`, `LB_TAG_FORWARD=0x11`, `LB_TAG_FRAMEBUFFER=0x12`)** を実測確認。`physical_address = 0`（Depthcharge 退出時に SimpleFB 未引き継ぎ）かつ MT8183 表示制御レジスタは NDA 非公開のため、クリーンルーム方針に従い内蔵 LCD の自力駆動は見送り | 実測確定（SimpleFB 不在・内蔵 LCD 見送り） |
+| LCD パネル向き | `/soc/dsi@14014000/panel@0` (`compatible = "boe,tv101wum-nl6"`, **`rotation = 270`**)。`simplefb.c` に 0/90/180/270° 回転描画を実装済み（SimpleFB が渡される環境向け） | 実測済み・実装済み（実機では SimpleFB 不在） |
 | initrd (`/chosen`) | Depthcharge FIT `ramdisk-1`（`vm_map_ram` WB マップ） | QEMU 検証済み |
-| USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID, EP 2)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は 1 段 HS ハブ（TT / Hub Interrupt IN EP 設定含む）＋複合 HID Boot Keyboard 対応 | **実機認識成功 (`slot 2, ep 2, port 1.1`, `xhci_kbd_present=1`)**・実機キー入力確認中 |
+| USB xHCI + 内蔵ハブ + キーボード | `/soc/usb@11201000/xhci@11200000` (`mediatek,mt8183-xhci`, `0x11200000`, `dma-coherent` 無し → `DC CVAC`/`DC CIVAC` 必須)。Root Port 1 に内蔵 **Genesys Logic USB 2.0 HS ハブ (`05e3:0610`)** があり、配下 `1-1.1` に着脱式キーボード **`Google Inc. Hammer` (`18d1:503c`, Full-Speed 複合 HID, EP 2)**、`1-1.2` に USB-C ポートが接続。`xhci.c` は最大 2 段ハブ（TT / Route String 対応）＋複合 HID Boot Keyboard 対応 | **実機認識・EP0 `GET_REPORT` 成功 (`slot 2, ep 2, port 1.1`)**・Interrupt IN (`ep=5`) 継続調査中 |
+| USB 仮想シリアルコンソール (`CDC-ACM`) | 外付け USB-C ハブ経由で接続したマイコンを USB-IF CDC-ACM (`Class 0x02/0x02` + Data `0x0A`, Bulk IN/OUT) として認識し、リアルタイムの入出力コンソール化 | **実機稼働確認済み（`nish>` 対話起動成功）** |
 | eMMC / Wi-Fi / PMIC RTC / 音声 | 実測構成: eMMC `mtk-msdc 0x11230000`・Wi-Fi `ath10k` (`0x11240000` SDIO)・PMIC/RTC `mt6358`・CrOS EC `11012000.spi`。いずれも未対応（今後の課題） | 未着手 |
 
 ---
@@ -186,7 +187,19 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
   - **キー押下時のみ暗転ハングする現象と GICv3 初期化の修正**: 無操作時は毎回 PSCI で自動再起動するのに、`Hammer` で `a` を 1 回押したときだけ暗転ハングする再現性の高い症状を観測。`trap.c` の `gicv3_init()` がファームウェア (Depthcharge) 起動時に有効のまま残された SPI (`GICD_ICENABLER`) や SGI/PPI (`GICR_ICENABLER0`) の Enable / Pending / Active をクリアせずに GICv3 と `DAIF.I` を有効化しており、`trap_irq_handler()` も想定外レベルトリガ IRQ をマスクせず EOI していたため、キー押下由来の割り込みで無限 IRQ 嵐になりうる問題を発見。ARM GICv3 §12.9 に従い初期化時に全 SPI・全 SGI/PPI を一旦無効化／クリアして PPI 30 のみ有効化し、想定外 IRQ 受信時も該当ビットをマスクするよう修正（併せて `xhci.c` で `IMAN.IP`・`USBSTS.EINT` も初期化時にクリア）。**実機にて `a`・`b`・`c` 押下後もハングせず自動再起動・`xhci-diag: get_report rc=0` 成功を確認！**
   - **内蔵 LCD 公開仕様の調査結果（クリーンルーム判断）**: MediaTek MT8183（および IoT 兄弟チップ MT8385 / Genio 500、関連世代 MT8173 / MT8365 / MT8195）の公式公開データシートにはピン配置・電気特性のみで、表示パイプライン (`MMSYS` / `DISP_OVL` / `DISP_RDMA` / `MIPI DSI` / `DISP_PWM`) のレジスタ仕様および `BOE TV101WUM-NL6` のベンダー固有 DCS 初期化列はいずれも NDA 非公開であることを確認。`doc/clean-room.md` に従い内蔵 LCD の自力駆動は見送り、公開仕様のみで完結する USB (xHCI / HID / 将来的な USB CDC-ACM・CDC-ECM) と `ramoops` を正とする。
   - **HID `GET_REPORT` フォールバック＋`ISP` ビット追加**: 実機で `ep=5` Interrupt IN の `trdp` が進まない一方、EP0 の `HID GET_REPORT` (`HID 1.11 §7.2.1`) は `rc=0` で成功したため、Interrupt IN TRB へ `TRB_CTRL_ISP` を追加しつつ、Interrupt IN 未着時は 25ms 間隔で `GET_REPORT` をポーリングして生 9 バイト変化 (`xhci: gr raw=...`) とキーデコードを行うフォールバックを実装（実機では `gr=320/0` で全 320 回エラー 0 だが全 0 を返すことを確認。74B HID レポート記述子実測により Report ID 無し・Byte 0..7 標準 Boot Keyboard＋Byte 8 Vendor キーと確定）。
-  - **2 段ハブ対応＋USB-IF CDC-ACM 仮想シリアルコンソール実装**: 外付け USB-C ハブ経由で ESP32-C3 / RP2040 Pico 等の USB CDC-ACM デバイスを繋いでリアルタイムコンソール（ThinkPad 側への Wi-Fi / シリアル出力）を行えるよう、`xhci.c` へ多段ハブ（Intel xHCI 1.2 §6.2.2 Route String / TT 継承、最大 2 段）と USB CDC 1.2 / PSTN 1.2 (`SET_LINE_CODING` / `SET_CONTROL_LINE_STATE` + Bulk IN/OUT) ドライバを追加。CDC-ACM 検出時は `ramoops` 初期ログを全量流したうえで PSCI 再起動せず `nish>` シェルへ直行する（QEMU 2 段ハブ構成で検証済み）。
+  - **2 段ハブ対応＋USB-IF CDC-ACM 仮想シリアルコンソール実装と実機 `nish>` 起動達成（2026-12-31）**: 外付け USB-C ハブ（`1a86:8095`）経由でマイコンを接続し、USB-IF CDC-ACM でシリアル接続できるようにするため、`xhci.c` へ多段ハブ（Intel xHCI 1.2 §6.2.2 Route String / TT 継承、最大 2 段）と USB CDC 1.2 / PSTN 1.2 (`SET_LINE_CODING` / `SET_CONTROL_LINE_STATE` + Bulk IN/OUT) ドライバを追加。CDC-ACM 検出時は `ramoops` の初期ログを全量流したうえで PSCI 再起動せず通常起動へ進む構成とし、**実機 IdeaPad Duet (MT8183) 上で `[kernel] starting sbin/getty` → `[fat] /mnt/sd mounted` → `Nish, the KosabaOS shell.` → `nish>` プロンプトのリアルタイム起動・対話動作を達成した！**
+  - **ボード調査用対話モニタ (`kernel/boards/krane/diag.c`) 追加**: 共通層を触らず `uart.c` の行頭 `~` エスケープから呼べる調査コマンド群（`~help` / `~cpu` / `~mem` / `~dtb [filter]` / `~gic` / `~xhci` / `~usb` / `~kbd [proto1]` / `~peek <hex> [n]` / `~reboot` / `~mon`）を追加（QEMU で全コマンド検証済み）。`nish>` から再起動なしで実機の DTB・GICv3・xHCI (`MFINDEX` / `xECP` / Slot / EP)・Hammer `ep=5`・coreboot LBIO 表をリアルタイム調査でき、`~reboot` 一発で ChromeOS へ戻れる。
+
+### 実機ブート達成までの道のり（ダイジェスト）
+
+実機到着から `nish>` が対話起動するまでの流れを時系列で整理すると以下の通り（すべて公開仕様と実機実測のみのクリーンルーム開発で完走）：
+
+1. **実機準備・実測採取**: タブレット型特有の物理ボタン操作（音量上下同時押し＋電源）で Developer Mode へ移行し、`dev_boot_usb=1` 有効化と `/sys/firmware/fdt`・`lsusb`・`dmesg`・`cbmem`・`/proc/iomem` を採取。
+2. **USB 起動イメージ運用の確立**: ChromeOS 専用 GPT＋受け渡し用 FAT32 の 2 パーティション構成・`cgpt repair`・Microsoft Basic Data GUID 化・`update.sh` / `kflash.sh` による 1 行更新フローを整備。
+3. **画面出力の切り分けとクリーンルーム判断**: `cbmem` 実測で `LB_TAG_FRAMEBUFFER.physical_address == 0` を確認し、Depthcharge 領域への色帯描画でも反応無し。公開データシート調査により MT8183 表示制御レジスタおよびパネル初期化列が NDA 非公開と確定したため、内蔵 LCD の自力駆動は見送り。
+4. **`ramoops` + PSCI による実機初起動**: シリアル無し・画面無しの制約を `ramoops:console` (`0xfff5b000`) への永続ログ出力＋ARM PSCI `SYSTEM_RESET` 自動再起動で突破。Ubuntu GCC 既定 PIE の罠（`-fno-pie` + `.data.rel.ro`）も解消し、実機 MT8183 上で `EL2 -> EL1`・39-bit MMU・GICv3・PSCI までの初起動に成功。
+5. **xHCI＋内蔵ハブ＋キーボードの段階的開通と GICv3 修正**: `PORTSC.PP` 給電投入 → `T_RSTRCY` 待ち＋DMA 4KB 整列 → 内蔵ハブ (`05e3:0610`) → `SetAddress()` 回復待ち → `Hammer` (`18d1:503c`) 認識成功。続けて Event Ring 読み捨て・`SET_IDLE` STALL・キー押下時暗転ハングの原因だった GICv3 残存 SPI/PPI 未クリア（`trap.c`）を順に解消。
+6. **マイコン経由の USB シリアル接続で `nish>` 到達**: 2 段ハブ対応＋USB-IF CDC-ACM（Bulk IN/OUT）を実装し、外付け USB-C ハブに繋いだマイコンでシリアル接続できるようにしたことで、実機 MT8183 上の KosabaOS が `getty` → `/mnt/sd` マウント → `nish>` シェルまで到達し、リアルタイムに対話できる状態に到達した。
 - **調査中: Depthcharge 再生成 DTB (90,534B → 85,082B) での `xhci`・`/chosen` 未検出**:
   - 同じ DTB 上で `ramoops`・`coreboot`・`/memory`・`gic`・`/psci` は読めているが、構造ブロック `sz_s = 0xEA5C` の途中 `stop ≈ 0x7xxx` で `tok = 0x00000000` に到達していることが判明。引き続き確認中。
 

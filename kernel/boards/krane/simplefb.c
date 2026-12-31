@@ -165,7 +165,7 @@ void display_probe(void)
         xhci_init();
         if (xhci_cdc_present()) {
             uart_replay_ramoops_to_cdc();
-            kputs("krane: USB CDC-ACM console active — continuing to nish shell\n");
+            kputs("krane: USB CDC-ACM console active (type ~help or ~reboot at line start)\n");
             return;
         }
         if (boot_ramoops_console_pa != 0ULL) {

@@ -26,4 +26,9 @@ void xhci_cdc_putc(char c);
 void xhci_cdc_flush(void);
 int xhci_cdc_try_getc(void);
 
+/* 対話モニタ (diag.c) 向け xHCI / USB ライブ調査 */
+void xhci_diag_full(void);
+void xhci_diag_usb(void);
+void xhci_diag_kbd(int set_proto1);
+
 #endif
