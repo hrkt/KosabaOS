@@ -221,9 +221,10 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 | ファームウェア引き継ぎ表 | coreboot Table 公開仕様（`LBIO` / `LB_TAG_FORWARD=0x11` / `LB_TAG_FRAMEBUFFER=0x12`） | `boot.c`（`parse_coreboot_fb`） |
 | 永続ログ領域 | Linux pstore / ramoops 公開 ABI（`ramoops.rst`、`DBGC` ヘッダ） | `boot.c`・`uart.c`（`ramoops:console` 書き出し） |
 | USB ホストコントローラ | Intel eXtensible Host Controller Interface (xHCI) Specification Rev 1.2 | `xhci.c`（§4.2 初期化、§4.5–4.6 リング・コマンド、§4.19.4 / §5.4.8 `PORTSC.PP`・ポートリセット、§5.3–5.5 レジスタ、§6.1–6.4 コンテキスト・TRB） |
-| USB バス・ハブ | Universal Serial Bus Specification Rev 2.0 | `xhci.c`（§7.1.7 給電安定待ち、§9.3–9.6 標準記述子・リクエスト、§11.23–11.24 1 段ハブ制御） |
+| USB バス・ハブ | Universal Serial Bus Specification Rev 2.0 | `xhci.c`（§7.1.7 給電安定待ち、§9.3–9.6 標準記述子・リクエスト、§11.23–11.24 多段ハブ制御） |
 | USB HID キーボード | USB Device Class Definition for HID v1.11 / HID Usage Tables v1.12 | `xhci.c`（§7.2.1 `GET_REPORT`、§7.2.5 `SET_PROTOCOL`、Appendix B.1 8B Boot Keyboard レポート、§10 Page `0x07` キー配列） |
 | USB 仮想シリアル | USB Class Definitions for Communication Devices (CDC) Rev 1.2 / PSTN Subclass Rev 1.2 | `xhci.c`（Comm `0x02/0x02`・Data `0x0A` Bulk IN/OUT、`SET_LINE_CODING` `0x20`・`SET_CONTROL_LINE_STATE` `0x22`） |
+| コンソールファイル転送 | RFC 4648 §4 (Base64) / IEEE 802.3 CRC32 | `diag.c`・`krane-xfer.py`（`~put` / `~get` 符号化・整合性検証） |
 | PCIe 設定空間（QEMU 検証用） | PCI Local Bus Specification Rev 3.0 / PCIe Base Specification §7.2.2 (ECAM) | `xhci.c`（QEMU `qemu-xhci` 検証パス） |
 | シリアル（参考・QEMU 用） | NS16550A データシート / ARM PrimeCell PL011 TRM (ARM DDI 0183G) | `uart.c` |
 | ファイルシステム（USB 受け渡し） | Microsoft FAT32 File System Specification (`fatgen103`) | `make_krane_usb.sh`（P2 `KOSABA_XFER` 64 MiB FAT32 生成） |
@@ -240,3 +241,65 @@ sudo dd if=krane.kpart of=/dev/sdX1 bs=4M status=progress conv=fsync
 - QEMU `qemu-system-aarch64`（`-machine virt,gic-version=3`、`-device qemu-xhci`、`-device usb-hub`、`-device usb-kbd`）
 - `fsck.vfat`（`make_krane_usb.sh` 生成 FAT32 の整合性検証）
 - `vbutil_kernel` / `cgpt`（ChromeOS 署名・GPT 生成ツール）
+
+---
+
+## 6. 外部ブートシム・フレームバッファ引き継ぎ契約（`simple-framebuffer` 連携仕様）
+
+Depthcharge が `LB_TAG_FRAMEBUFFER.physical_address = 0` を渡す制約に対し、別プロジェクトのブートシム（例：外部チェーンローダ／FB 初期化シム）から標準の DTB `simple-framebuffer` を経由して KosabaOS (`build/krane/kernel.bin`) を起動するための境界仕様。KosabaOS 側は公開仕様の Linux ARM64 Boot Protocol と Devicetree `simple-framebuffer` のみを受け取る。
+
+### 6.1 `kernel.bin` のリンク・配置・起動前提
+
+- **リンクアドレスと自己リロケーション**（`kernel/boards/krane/kernel.ld` / `start.S` / `board.h`）:
+  - 固定アドレス **`0x42000000`** でリンク（`-fno-pie`、アイデンティティマップ前提）。
+  - ただし `start.S` が先頭で位置独立な自己リロケーションを行うため、別物理アドレスに配置したままオフセット `0` へジャンプしても自動で `0x42000000` へ移設して起動する（DTB が `[0x42000000, 0x44000000)` と重なっていた場合も自動で `0x49E00000` へ退避）。
+  - **カーネル占有 RAM 範囲**:
+    - `0x40000000` 〜 `0x417FFFFF`（24 MiB）：ユーザー VA 空間（物理はプールから割当）
+    - `0x42000000` 〜 `0x43FFFFFF`（32 MiB）：カーネル像（`.text`〜`.bss`・カーネルスタック 32KB・トラップスタック 16KB・RAM FS 8MB を含む、`__bss_end <= 0x44000000`）
+    - `0x44000000` 〜 `0x49FFFFFF`（96 MiB）：ページプール
+    - `0x4A000000` 〜 `0x4FFFFFFF`：initrd 退避先（`/chosen` の `linux,initrd-*` がページプールと重なった場合のみ退避）
+- **ARM64 Linux Image ヘッダ**:
+  - 先頭 64 バイトに標準ヘッダを保持（`+0x00: b _start_entry`, `+0x08: text_offset = 0x02000000`, `+0x10: __image_size`, `+0x18: flags = 2`, `+0x38: "ARM\x64"` = `0x644D5241`）。先頭オフセット `0` へそのままジャンプしてよい。
+- **エントリ時の CPU 状態**:
+  - `x0` = DTB 物理アドレス（`x1..x3` は 0 推奨）。
+  - 例外レベルは **EL2 / EL1 のどちらでも可**（EL2 なら `start.S` が `HCR_EL2` / `CNTHCTL_EL2` / `ICC_SRE_EL2` を整えて EL1h へ降格）。
+  - MMU オフ・キャッシュクリーン済み・DAIF マスク済み（Linux ARM64 Boot Protocol 準拠）。
+
+### 6.2 `simple-framebuffer` ノード仕様（KosabaOS 受け入れ条件）
+
+`kernel/boards/krane/boot.c` は以下のプロパティを持つ `simple-framebuffer` ノードを最優先で検出し、`vm_map_fb()` で **2 MiB 単位の Normal Non-Cacheable** としてマップする：
+
+- `compatible = "simple-framebuffer";`
+- `reg = <0x0 FB_PA 0x0 FB_SIZE>;`（`FB_SIZE >= stride * height`、2 MiB 境界整列推奨）
+- `width = <1200>;` / `height = <1920>;` / `stride = <4800>;`（縦長パネルのまま渡せば、KosabaOS がパネルの `rotation = <270>` を読んで自動回転描画する）
+- `format = "x8r8g8b8";`（`"a8r8g8b8"` / `"x8b8g8r8"` / `"a8b8g8r8"` / `"r5g6b5"` にも対応）
+
+### 6.3 現行 FIT (`.its`)・署名手順との整合
+
+- `tools/image/make_krane_fit.py` が `mkimage` 不要で `krane.itb` と `krane.its` を生成する（`kernel-1` は `load = <0x42000000>` / `entry = <0x42000000>` / `compression = "none"`、`ramdisk-1` は `rootfs.img`、`fdt-1` は `mt8183-kukui-krane-minimal.dtb` または `--dtb` 指定の `krane.dtb`）。
+- ChromeOS 署名は `vbutil_kernel --pack krane.kpart --keyblock ... --signprivate ... --version 1 --vmlinuz krane.itb --bootloader bootloader.bin --config kcmdline --arch arm`（`bootloader.bin` = 512B ゼロ埋め、`kcmdline` = `console=ttyS0,115200n8 earlycon=uart8250,mmio32,0x11002000`）。
+- シム併用時はシム側に結合用 `.its` テンプレートを置き、`kernel-1` をシム＋`kernel.bin`（または別イメージ渡し）にして同じ `vbutil_kernel` 手順で署名できる。
+
+### 6.4 実機デバッグ手段と `/memory`・`/reserved-memory` 実測マップ
+
+- **デバッグ手段**:
+  - MT8183 UART0 (`0x11002000`) は未接続（クロック停止によるハングの恐れがあるため無条件アクセスは非推奨）。
+  - シム単体（Phase 1 等）の進捗確認には **`ramoops:console`（物理 `0xFFF5B000`・256 KiB、先頭 12B `"DBGC"` ヘッダ）＋ PSCI `SYSTEM_RESET` (`0x84000009` via `smc #0`)** がそのまま使える（ChromeOS 側の `/sys/fs/pstore/console-ramoops-0` で回収）。
+  - KosabaOS 起動後は USB CDC-ACM リアルタイムコンソールと `~mem` / `~dtb` / `~peek` / `~reboot` モニタで対話確認できる。
+- **実機 `/sys/firmware/fdt` および `cbmem -c` 実測メモリマップ（4 GiB）**:
+
+| 物理アドレス範囲 | サイズ | 用途・出所 |
+|---|---|---|
+| `0x040000000` 〜 `0x049FFFFFF` | 160 MiB | KosabaOS ユーザー VA / カーネル (`0x42000000..0x43FFFFFF`) / ページプール (`0x44000000..0x49FFFFFF`) |
+| `0x04A000000` 〜 `0x04FFFFFFF` | 96 MiB | KosabaOS initrd 退避先（必要時） |
+| `0x050000000` 〜 `0x0528FFFFF` | 41 MiB | `/reserved-memory/memory@50000000`（SCP `shared-dma-pool`, `no-map`） |
+| `0x054600000` 〜 `0x05465FFFF` | 384 KiB | TF-A **BL31**（`/memory` からも除外） |
+| `0x05F800000` 付近 | 約 85 KiB | Depthcharge 展開 DTB |
+| `0x080000000` 〜 `0x0811809BF` | 18.3 MiB | Depthcharge 本体（カーネル遷移後は解放可） |
+| `0x0FFED9000` 〜 `0x0FFFFFFFF` | 約 1.15 MiB | coreboot Table (`0xFFED9000`)・`ramoops` (`0xFFEDB000 + 0x100000`, `console=0xFFF5B000`)・CBMEM |
+| `0x100000000` 〜 `0x13FFFFFFF` | 1 GiB | 上位 RAM（4 GiB 超領域） |
+
+- **フレームバッファ配置のおすすめ候補（2 MiB 整列・`1200×1920×4B ≈ 9.2 MiB` → 10〜16 MiB 確保）**:
+  - **`0x60000000` 〜 `0x7E000000`**（例：`0x70000000`, サイズ `0x01000000` = 16 MiB）
+  - または **`0xFC000000` 〜 `0xFE000000`**（例：`0xFD000000`, サイズ `0x01000000` = 16 MiB）
+  - いずれも 32-bit DMA 範囲内（`< 4 GiB`）、全予約領域・KosabaOS 占有範囲と非重複であり、`vm_map_fb()`（`kernel/arch/arm64/vm.c`）が **2 MiB 単位の Normal Non-Cacheable ブロック**でそのままマップできる帯域（`l1_idx == 1` または `ramoops` と同じ `l1_idx == 3`）。
